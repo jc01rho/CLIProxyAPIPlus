@@ -384,6 +384,7 @@ func (cfg *Config) SanitizeMistralKeys() {
 		entry.ProxyURL = strings.TrimSpace(entry.ProxyURL)
 		entry.Prefix = normalizeModelPrefix(entry.Prefix)
 		entry.BillingClass = normalizeBillingClass(entry.BillingClass)
+		entry.Wire = strings.ToLower(strings.TrimSpace(entry.Wire))
 		entry.Headers = NormalizeHeaders(entry.Headers)
 		entry.ExcludedModels = NormalizeExcludedModels(entry.ExcludedModels)
 		if entry.APIKey != "" {
