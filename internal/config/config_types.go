@@ -1203,6 +1203,7 @@ type MistralKey struct {
 	BaseURL        string            `yaml:"base-url,omitempty" json:"base-url,omitempty"`
 	ProxyURL       string            `yaml:"proxy-url,omitempty" json:"proxy-url,omitempty"`
 	BillingClass   BillingClass      `yaml:"billing-class,omitempty" json:"billing-class,omitempty"`
+	Wire           string            `yaml:"wire,omitempty" json:"wire,omitempty"`
 	Models         []MistralModel    `yaml:"models,omitempty" json:"models,omitempty"`
 	Headers        map[string]string `yaml:"headers,omitempty" json:"headers,omitempty"`
 	ExcludedModels []string          `yaml:"excluded-models,omitempty" json:"excluded-models,omitempty"`

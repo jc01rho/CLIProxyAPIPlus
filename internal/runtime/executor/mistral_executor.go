@@ -74,18 +74,32 @@ func (e *MistralExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, 
 
 	from := opts.SourceFormat
 	to := sdktranslator.FromString("openai")
-	translated := sdktranslator.TranslateRequest(from, to, baseModel, bytes.Clone(req.Payload), false)
+	vibeWire := isMistralVibeWire(auth)
+	translated := sdktranslator.TranslateRequest(from, to, baseModel, bytes.Clone(req.Payload), vibeWire)
 
-	translated = stripMistralUnsupportedFields(translated)
-	translated = normalizeMistralReasoningEffort(baseModel, translated)
+	var vibeSessionID string
+	if vibeWire {
+		var buildErr error
+		translated, vibeSessionID, buildErr = buildMistralVibeRequestBody(baseModel, translated, req.Payload)
+		if buildErr != nil {
+			return resp, buildErr
+		}
+	} else {
+		translated = stripMistralUnsupportedFields(translated)
+		translated = normalizeMistralReasoningEffort(baseModel, translated)
+	}
 
 	url := e.resolveBaseURL(auth) + mistralChatEndpoint
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(translated))
 	if err != nil {
 		return resp, err
 	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Authorization", "Bearer "+apiKey)
+	if vibeWire {
+		applyMistralVibeHeaders(httpReq, apiKey, vibeSessionID)
+	} else {
+		httpReq.Header.Set("Content-Type", "application/json")
+		httpReq.Header.Set("Authorization", "Bearer "+apiKey)
+	}
 	var attrs map[string]string
 	if auth != nil {
 		attrs = auth.Attributes
@@ -129,13 +143,28 @@ func (e *MistralExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, 
 		err = statusErr{code: httpResp.StatusCode, msg: string(b)}
 		return resp, err
 	}
-	body, err := io.ReadAll(httpResp.Body)
-	if err != nil {
-		helps.RecordAPIResponseError(ctx, e.cfg, err)
-		return resp, err
+	var body []byte
+	if vibeWire {
+		rawStream, readErr := io.ReadAll(httpResp.Body)
+		if readErr != nil {
+			helps.RecordAPIResponseError(ctx, e.cfg, readErr)
+			return resp, readErr
+		}
+		helps.AppendAPIResponseChunk(ctx, e.cfg, rawStream)
+		body, err = aggregateMistralVibeSSE(bytes.NewReader(rawStream))
+		if err != nil {
+			helps.RecordAPIResponseError(ctx, e.cfg, err)
+			return resp, err
+		}
+	} else {
+		body, err = io.ReadAll(httpResp.Body)
+		if err != nil {
+			helps.RecordAPIResponseError(ctx, e.cfg, err)
+			return resp, err
+		}
+		helps.AppendAPIResponseChunk(ctx, e.cfg, body)
+		body = normalizeMistralArrayContent(body, false)
 	}
-	helps.AppendAPIResponseChunk(ctx, e.cfg, body)
-	body = normalizeMistralArrayContent(body, false)
 	reporter.Publish(ctx, helps.ParseOpenAIUsage(body))
 	reporter.EnsurePublished(ctx)
 
@@ -160,18 +189,32 @@ func (e *MistralExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.
 
 	from := opts.SourceFormat
 	to := sdktranslator.FromString("openai")
+	vibeWire := isMistralVibeWire(auth)
 	translated := sdktranslator.TranslateRequest(from, to, baseModel, bytes.Clone(req.Payload), true)
 
-	translated = stripMistralUnsupportedFields(translated)
-	translated = normalizeMistralReasoningEffort(baseModel, translated)
+	var vibeSessionID string
+	if vibeWire {
+		var buildErr error
+		translated, vibeSessionID, buildErr = buildMistralVibeRequestBody(baseModel, translated, req.Payload)
+		if buildErr != nil {
+			return nil, buildErr
+		}
+	} else {
+		translated = stripMistralUnsupportedFields(translated)
+		translated = normalizeMistralReasoningEffort(baseModel, translated)
+	}
 
 	url := e.resolveBaseURL(auth) + mistralChatEndpoint
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(translated))
 	if err != nil {
 		return nil, err
 	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Authorization", "Bearer "+apiKey)
+	if vibeWire {
+		applyMistralVibeHeaders(httpReq, apiKey, vibeSessionID)
+	} else {
+		httpReq.Header.Set("Content-Type", "application/json")
+		httpReq.Header.Set("Authorization", "Bearer "+apiKey)
+	}
 	var attrs map[string]string
 	if auth != nil {
 		attrs = auth.Attributes

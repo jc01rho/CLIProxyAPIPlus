@@ -446,6 +446,8 @@ func (s *Service) registerExecutorForAuth(a *coreauth.Auth, forceReplace bool) {
 		s.registerExecutor(executor.NewOpenCodeExecutor(cfg))
 	case constant.Mimocode:
 		s.registerExecutor(executor.NewMimocodeExecutor(cfg))
+	case constant.Mistral:
+		s.registerExecutor(executor.NewMistralExecutor(cfg))
 	case constant.DeepAI:
 		s.registerExecutor(executor.NewDeepAIExecutor(cfg))
 	case "kimi", "kimi-ai", "kimi.ai", "kimi.com":

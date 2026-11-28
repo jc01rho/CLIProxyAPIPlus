@@ -818,6 +818,9 @@ func (s *ConfigSynthesizer) synthesizeMistralKeys(ctx *SynthesisContext) []*core
 		if mk.BillingClass != "" {
 			attrs["billing_class"] = string(mk.BillingClass)
 		}
+		if wire := strings.ToLower(strings.TrimSpace(mk.Wire)); wire != "" {
+			attrs["wire"] = wire
+		}
 		if mk.BaseURL != "" {
 			attrs["base_url"] = mk.BaseURL
 		}
