@@ -243,6 +243,12 @@ routing:
   #     keep the binding and return the error (or retry the same credential) instead.
   # Ignored when routing.session-affinity is false.
   session-affinity-rebind-on: "any"
+  # Move an established session back to a higher-priority credential as soon as one is
+  # available again (default false keeps the session on the credential it failed over to).
+  # A retry inside the same request never returns to a credential it already tried, so
+  # overflow such as a per-key concurrency 429 still lands on the lower-priority tier.
+  # Ignored when routing.session-affinity is false or session-affinity-rebind-on is "never".
+  session-affinity-promote-priority: false
 
   # Exclude matching provider/auth/model combinations during UTC cron windows.
   # Excluded requests fail over to another available credential. Model patterns

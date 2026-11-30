@@ -660,6 +660,13 @@ type RoutingConfig struct {
 	// Ignored when SessionAffinity is false.
 	SessionAffinityRebindOn string `yaml:"session-affinity-rebind-on,omitempty" json:"session-affinity-rebind-on,omitempty"`
 
+	// SessionAffinityPromotePriority moves an established session back to a higher-priority
+	// credential as soon as one is available again, instead of keeping the session on the
+	// lower-priority credential it failed over to. A retry inside the same request never
+	// returns to a credential it already tried, so overflow still lands on the lower tier.
+	// Default: false. Ignored when SessionAffinity is false or SessionAffinityRebindOn is "never".
+	SessionAffinityPromotePriority bool `yaml:"session-affinity-promote-priority,omitempty" json:"session-affinity-promote-priority,omitempty"`
+
 	// TokenThresholdRules routes requests by estimated input-token ranges.
 	TokenThresholdRules []TokenThresholdRule `yaml:"token-threshold-rules,omitempty" json:"token-threshold-rules,omitempty"`
 
