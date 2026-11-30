@@ -2933,6 +2933,38 @@ func TestServiceApplyConfigRuntimeSessionAffinityDisabledSubagentsChangeIsNoOp(t
 	}
 }
 
+func TestServiceApplyConfigRuntimeSessionAffinityPromotePriorityChangeRecreatesSelector(t *testing.T) {
+	manager := coreauth.NewManager(nil, &coreauth.RoundRobinSelector{}, nil)
+	service := &Service{cfg: &config.Config{}, coreManager: manager}
+	apply := func(rebindOn string, promote bool) coreauth.Selector {
+		t.Helper()
+		commit := service.commitConfigUpdate(&config.Config{Routing: internalconfig.RoutingConfig{
+			Strategy:                       "weighted-round-robin",
+			SessionAffinity:                true,
+			SessionAffinityTTL:             "1h",
+			SessionAffinityRebindOn:        rebindOn,
+			SessionAffinityPromotePriority: promote,
+		}})
+		if !service.applyConfigRuntime(context.Background(), commit, false) {
+			t.Fatalf("config runtime apply failed (promote=%v)", promote)
+		}
+		return manager.Selector()
+	}
+
+	initialSelector := apply("any", false)
+	if apply("any", false) != initialSelector {
+		t.Fatal("unchanged SessionAffinityPromotePriority should preserve selector")
+	}
+	if apply("any", true) == initialSelector {
+		t.Fatal("enabling SessionAffinityPromotePriority should recreate selector")
+	}
+
+	neverSelector := apply("never", false)
+	if apply("never", true) != neverSelector {
+		t.Fatal("SessionAffinityPromotePriority has no effect under rebind-on never and must preserve selector")
+	}
+}
+
 func TestServiceApplyConfigRuntimeSessionAffinityRebindOnChangeRecreatesSelector(t *testing.T) {
 	manager := coreauth.NewManager(nil, &coreauth.RoundRobinSelector{}, nil)
 	service := &Service{cfg: &config.Config{}, coreManager: manager}

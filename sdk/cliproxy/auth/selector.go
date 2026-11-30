@@ -2125,6 +2125,21 @@ type SessionAffinitySelector struct {
 	// removedAt maps an auth ID to the removalSeq of its latest InvalidateAuth.
 	removedAt     map[string]uint64
 	rebindOnNever bool
+	// promotePriority moves a bound session to a higher-priority credential once one
+	// is available again instead of keeping it on its lower-priority binding.
+	promotePriority bool
+}
+
+// shouldPromoteBoundAuth reports whether priority promotion is enabled and the
+// available candidates include a credential that outranks the bound one. Retries
+// exclude credentials already tried in the request, so an overflow retry never
+// promotes back to the credential that just failed.
+func (s *SessionAffinitySelector) shouldPromoteBoundAuth(bound *Auth, available []*Auth) bool {
+	if s == nil || !s.promotePriority || bound == nil {
+		return false
+	}
+	top := highestPriorityAuths(available)
+	return len(top) > 0 && authPriority(top[0]) > authPriority(bound)
 }
 
 // sessionAffinityRemovalMarkMetadataKey carries the removal mark taken by Pick
@@ -2290,6 +2305,9 @@ type SessionAffinityConfig struct {
 	TTL              time.Duration
 	SubagentAffinity *bool
 	RebindOn         string
+	// PromotePriority returns an established session to a higher-priority credential
+	// once one is available again. It has no effect with RebindOn "never".
+	PromotePriority bool
 }
 
 // NewSessionAffinitySelector creates a new session-aware selector.
@@ -2320,6 +2338,7 @@ func NewSessionAffinitySelectorWithConfig(cfg SessionAffinityConfig) *SessionAff
 		subagentAffinity:  subagentAffinity,
 		rebindOnQuotaOnly: rebindMode == SessionAffinityRebindOnQuota,
 		rebindOnNever:     rebindMode == SessionAffinityRebindOnNever,
+		promotePriority:   cfg.PromotePriority && rebindMode != SessionAffinityRebindOnNever,
 	}
 }
 
@@ -2338,6 +2357,8 @@ func (s *SessionAffinitySelector) Trees() *cliproxysession.InMemorySessionTreeSt
 // available is reused even when a higher-priority credential recovers. Credential priority
 // applies to cold bindings, requests without a session, and genuine bound-credential
 // failover, so the fallback selector only ever receives the highest available priority tier.
+// With PromotePriority enabled, a binding that is outranked by an available higher-priority
+// credential is moved to that tier instead of staying sticky.
 //
 // Note: The cache key includes provider, session ID, and model to handle cases where
 // a session uses multiple models (e.g., gemini-2.5-pro and gemini-3-flash-preview)
@@ -2462,10 +2483,27 @@ func (s *SessionAffinitySelector) Pick(ctx context.Context, provider, model stri
 	bind := func(authID string, recordSelection bool) {
 		s.bindIfAuthPresent(authID, removalMark, func() { bindSession(authID, recordSelection) })
 	}
+	// promote rebinds the session to the highest available priority tier when the
+	// bound credential is outranked. It returns nil to keep the existing binding.
+	promote := func(bound *Auth) *Auth {
+		if !s.shouldPromoteBoundAuth(bound, available) {
+			return nil
+		}
+		promoted, errPromote := s.pickWithAffinityReservation(ctx, provider, model, opts, fallbackAuths, nil, &reservation)
+		if errPromote != nil || promoted == nil {
+			return nil
+		}
+		bind(promoted.ID, true)
+		entry.Infof("session-affinity: promoted to higher-priority auth | session=%s from=%s auth=%s provider=%s model=%s", truncateSessionID(primaryID), bound.ID, promoted.ID, provider, model)
+		return promoted
+	}
 
 	if cachedAuthID, ok := s.cache.GetAndRefresh(cacheKey); ok {
 		for _, auth := range available {
 			if auth.ID == cachedAuthID {
+				if promoted := promote(auth); promoted != nil {
+					return promoted, nil
+				}
 				bind(auth.ID, true)
 				entry.Debugf("session-affinity: cache hit | session=%s auth=%s provider=%s model=%s", truncateSessionID(primaryID), auth.ID, provider, model)
 				return s.pickWithAffinityReservation(ctx, provider, model, opts, available, auth, &reservation)
@@ -2526,6 +2564,9 @@ func (s *SessionAffinitySelector) Pick(ctx context.Context, provider, model stri
 			for _, auth := range available {
 				if auth.ID == cachedAuthID {
 					if !isSubagent || s.subagentAffinity {
+						if promoted := promote(auth); promoted != nil {
+							return promoted, nil
+						}
 						bind(auth.ID, true)
 						if isFork {
 							entry.Infof("session-affinity: fork cache hit | session=%s parent=%s auth=%s provider=%s model=%s", truncateSessionID(primaryID), truncateSessionID(fallbackID), auth.ID, provider, model)
@@ -2614,9 +2655,17 @@ func (s *SessionAffinitySelector) pickLCP(ctx context.Context, provider, model s
 	matchMissed := true
 	if match, ok := s.matcher.MatchFingerprintsWithContext(namespace, fingerprints, tailFingerprints, envDigest, minPrefixLength); ok {
 		matchMissed = false
+		promoting := false
 		for _, auth := range available {
 			if auth == nil || auth.ID != match.AuthID {
 				continue
+			}
+			if s.shouldPromoteBoundAuth(auth, available) {
+				// Fall through to the highest-priority pick below, which rebinds the
+				// matched conversation to the promoted credential.
+				promoting = true
+				entry.Infof("session-affinity: LCP hit outranked, promoting to higher-priority auth | session=%s from=<redacted> provider=%s model=%s", truncateSessionID(match.SessionID), provider, model)
+				break
 			}
 			if match.SessionID != "" {
 				opts.Metadata[cliproxyexecutor.LCPAffinitySessionIDMetadataKey] = match.SessionID
@@ -2683,7 +2732,7 @@ func (s *SessionAffinitySelector) pickLCP(ctx context.Context, provider, model s
 			entry.Infof("session-affinity: LCP cache hit but bound auth unavailable, refusing failover | session=%s bound_auth=%s code=%s provider=%s model=%s", truncateSessionID(match.SessionID), match.AuthID, errBound.Code, provider, model)
 			return nil, true, errBound
 		}
-		if !match.IsFork && s.shouldPreserveBindingWhenUnavailable(ctx, availabilityCandidates, model, opts, match.AuthID, now) {
+		if !promoting && !match.IsFork && s.shouldPreserveBindingWhenUnavailable(ctx, availabilityCandidates, model, opts, match.AuthID, now) {
 			preservedAuthID = match.AuthID
 		}
 	}
