@@ -1569,6 +1569,14 @@ func isStaleExecutionResult(result Result, current *Auth) bool {
 	if current == nil {
 		return false
 	}
+	if result.OperatorVerify {
+		if result.RegistrationEpoch > 0 && current.RegistrationEpoch != result.RegistrationEpoch {
+			return true
+		}
+		if (result.CredentialVersion > 0 || current.CredentialVersion > 1) && current.CredentialVersion != result.CredentialVersion {
+			return true
+		}
+	}
 	staleEpoch := result.RegistrationEpoch > 0 && result.RegistrationEpoch < current.RegistrationEpoch
 	if staleEpoch {
 		return true
@@ -1614,14 +1622,20 @@ func isStaleExecutionResult(result Result, current *Auth) bool {
 
 // MarkResult records an execution result and notifies hooks.
 func (m *Manager) MarkResult(ctx context.Context, result Result) {
+	_ = m.markResult(ctx, result)
+}
+
+// markResult records an execution result, notifies hooks, and reports whether
+// this result marked the credential as InferenceVerified.
+func (m *Manager) markResult(ctx context.Context, result Result) bool {
 	if result.AuthID == "" {
-		return
+		return false
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if antigravityTargetRejected(result) {
-		return
+		return false
 	}
 	routedModel := antigravityResultModel(ctx, result)
 	if routedModel != "" {
@@ -1631,7 +1645,7 @@ func (m *Manager) MarkResult(ctx context.Context, result Result) {
 		if policy := m.ResultPolicy(); policy != nil {
 			result = policy.ApplyResultPolicy(ctx, result)
 			if result.AuthID == "" {
-				return
+				return false
 			}
 		}
 	}
@@ -1642,13 +1656,19 @@ func (m *Manager) MarkResult(ctx context.Context, result Result) {
 	var handoffSnapshots []*Auth
 	cooldownStateChanged := false
 	scheduleUnauthorizedRefresh := false
+	releasedCredentialQuota := false
+	appliedVerification := false
+	// resultCredentialScoped reports whether the result updates every shard of the auth.
+	resultCredentialScoped := func() bool {
+		return result.CredentialScope || scheduleUnauthorizedRefresh || releasedCredentialQuota
+	}
 	// resultTargetModels lists the scheduler shards a non-credential-scoped result updates.
 	resultTargetModels := func() []string {
-		if result.CredentialScope || scheduleUnauthorizedRefresh || modelKey == "" {
+		if resultCredentialScoped() || modelKey == "" {
 			return nil
 		}
 		targetModels := []string{modelKey}
-		if routeKey := canonicalModelKey(result.RouteModel); routeKey != "" && routeKey != modelKey {
+		if routeKey := canonicalModelKey(result.RouteModel); routeKey != "" && !sameCanonicalModelKey(routeKey, modelKey) {
 			targetModels = append(targetModels, routeKey)
 		}
 		return targetModels
@@ -1673,7 +1693,7 @@ func (m *Manager) MarkResult(ctx context.Context, result Result) {
 			releaseMutation()
 			m.hook.OnResult(ctx, result)
 			m.publishErrorEvent(result, nil)
-			return
+			return false
 		}
 		if modelKey == "" && strings.TrimSpace(result.RouteModel) != "" {
 			if m != nil {
@@ -1727,12 +1747,25 @@ func (m *Manager) MarkResult(ctx context.Context, result Result) {
 		retainCredentialRetry := !wasTerminalUnauthorized && result.ExecutionSeq > 0 &&
 			!auth.credentialRetryAfter.IsZero() && auth.credentialRetryAfter.After(now) &&
 			auth.cooldownRecordedSeq > 0 && result.ExecutionSeq <= auth.cooldownRecordedSeq
+		retainCredentialQuota := !wasTerminalUnauthorized && result.ExecutionSeq > 0 &&
+			auth.Quota.Reason == "credential_quota" && auth.Quota.NextRecoverAt.After(now) &&
+			auth.cooldownRecordedSeq > 0 && result.ExecutionSeq <= auth.cooldownRecordedSeq
 
 		isDisabled := auth.Disabled || auth.Status == StatusDisabled
 		if result.Success {
-			if result.CompletedResponse && !result.SkipQuotaObservation && !isDisabled && !wasTerminalUnauthorized && !(auth.Quota.Reason == "credential_quota" && auth.Quota.NextRecoverAt.After(now)) && !retainModelCooldown && !retainAuthCooldown && !retainCredentialRetry {
+			if result.OperatorVerify && result.CompletedResponse && !result.SkipQuotaObservation &&
+				!isDisabled && !wasTerminalUnauthorized &&
+				!retainModelCooldown && !retainAuthCooldown && !retainCredentialRetry && !retainCredentialQuota &&
+				auth.Quota.Reason == "credential_quota" && auth.Quota.NextRecoverAt.After(now) {
+				// A completed, operator-triggered account-pinned verify dispatched after the
+				// credential_quota cooldown was recorded proves the quota is available again.
+				releaseCredentialQuota(auth, auth.Clone(), now, false)
+				releasedCredentialQuota = true
+			}
+			if result.CompletedResponse && !result.SkipQuotaObservation && !isDisabled && !wasTerminalUnauthorized && !(auth.Quota.Reason == "credential_quota" && auth.Quota.NextRecoverAt.After(now)) && !retainModelCooldown && !retainAuthCooldown && !retainCredentialRetry && !retainCredentialQuota {
 				auth.InferenceVerified = true
 				auth.LastInferenceVerifiedAt = now
+				appliedVerification = true
 			}
 			if isDisabled {
 				// A disabled credential (operator action or terminal TOS) stays
@@ -1744,6 +1777,13 @@ func (m *Manager) MarkResult(ctx context.Context, result Result) {
 					state := ensureModelState(auth, modelKey)
 					modelState = state
 					resetModelState(state, now)
+				}
+			} else if releasedCredentialQuota {
+				// releaseCredentialQuota already cleared the credential_quota layer and
+				// reinstated any independent per-model shadow or auth-level cooldowns;
+				// skip the generic success reset so those independent timers survive.
+				if modelKey != "" {
+					modelState = existingModelState(auth, modelKey)
 				}
 			} else if auth.Quota.Reason == "credential_quota" && auth.Quota.NextRecoverAt.After(now) {
 				// Retain active credential-scoped cooldown
@@ -2411,7 +2451,7 @@ func (m *Manager) MarkResult(ctx context.Context, result Result) {
 		// scheduler first so a concurrent pick cannot select an auth that m.auths
 		// already marks as cooling; the update after Save carries the store delta.
 		if m.scheduler != nil {
-			m.scheduler.upsertAuthResult(auth.Clone(), resultTargetModels(), result.CredentialScope || scheduleUnauthorizedRefresh)
+			m.scheduler.upsertAuthResult(auth.Clone(), resultTargetModels(), resultCredentialScoped())
 		}
 		_ = m.persistLocked(ctx, auth)
 		authSnapshot = auth.Clone()
@@ -2423,15 +2463,7 @@ func (m *Manager) MarkResult(ctx context.Context, result Result) {
 	m.mu.Unlock()
 	releaseMutation()
 	if m.scheduler != nil && authSnapshot != nil {
-		credentialScopedResult := result.CredentialScope || scheduleUnauthorizedRefresh
-		var targetModels []string
-		if !credentialScopedResult && modelKey != "" {
-			targetModels = append(targetModels, modelKey)
-			if routeKey := canonicalModelKey(result.RouteModel); routeKey != "" && !sameCanonicalModelKey(routeKey, modelKey) {
-				targetModels = append(targetModels, routeKey)
-			}
-		}
-		m.scheduler.upsertAuthResult(authSnapshot, targetModels, credentialScopedResult)
+		m.scheduler.upsertAuthResult(authSnapshot, resultTargetModels(), resultCredentialScoped())
 	}
 	if authSnapshot != nil && cooldownStateChanged {
 		m.persistCooldownStates(context.Background())
@@ -2470,6 +2502,7 @@ func (m *Manager) MarkResult(ctx context.Context, result Result) {
 	m.hook.OnResult(ctx, result)
 	m.publishErrorEvent(result, authSnapshot)
 	m.updateSessionAffinity(result)
+	return appliedVerification
 }
 
 func (m *Manager) updateSessionAffinity(result Result) {
