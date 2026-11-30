@@ -102,7 +102,8 @@ func normalizedRoutingRuntimeState(cfg *config.Config) routingRuntimeState {
 		case coreauth.SessionAffinityRebindOnNever:
 			state.sessionAffinityRebindOn = coreauth.SessionAffinityRebindOnNever
 		}
-		state.sessionAffinityPromote = cfg.Routing.SessionAffinityPromotePriority
+		state.sessionAffinityPromote = cfg.Routing.SessionAffinityPromotePriority &&
+			state.sessionAffinityRebindOn != coreauth.SessionAffinityRebindOnNever
 	}
 	return state
 }
