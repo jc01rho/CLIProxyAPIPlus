@@ -63,6 +63,11 @@ type VertexCompatKey struct {
 	// Nil or a negative value means "use the global request-retry". 0 disables additional retry rounds.
 	RequestRetry *int `yaml:"request-retry,omitempty" json:"request-retry,omitempty"`
 
+	// QuotaCooldownSeconds sets the minimum cooldown applied after a quota (429) failure
+	// for this credential. Nil or zero keeps the default exponential backoff (5m start);
+	// a positive value makes the very first quota failure cool down for at least that long.
+	QuotaCooldownSeconds *int `yaml:"quota-cooldown-seconds,omitempty" json:"quota-cooldown-seconds,omitempty"`
+
 	// RequestScopedErrors configures custom classification rules for upstream errors.
 	RequestScopedErrors []RequestScopedErrorRule `yaml:"request-scoped-errors,omitempty" json:"request-scoped-errors,omitempty"`
 

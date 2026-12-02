@@ -1556,3 +1556,58 @@ func TestConfigSynthesizer_EmptyConnectionPoolBlockOptsIn(t *testing.T) {
 		t.Fatalf("keyless OpenAI-compatible entry lost its group connection-pool block: %+v", keylessAuths)
 	}
 }
+
+func TestConfigSynthesizer_QuotaCooldownSeconds(t *testing.T) {
+	day := 43200
+	zero := 0
+	synth := NewConfigSynthesizer()
+	ctx := &SynthesisContext{
+		Config: &config.Config{
+			GeminiKey: []config.GeminiKey{
+				{APIKey: "gemini-day", QuotaCooldownSeconds: &day},
+				{APIKey: "gemini-zero", QuotaCooldownSeconds: &zero},
+				{APIKey: "gemini-unset"},
+			},
+			ClaudeKey: []config.ClaudeKey{{APIKey: "claude-day", QuotaCooldownSeconds: &day}},
+			CodexKey:  []config.CodexKey{{APIKey: "codex-day", QuotaCooldownSeconds: &day}},
+			OpenAICompatibility: []config.OpenAICompatibility{{
+				Name:                 "compat",
+				BaseURL:              "https://compat.api",
+				QuotaCooldownSeconds: &day,
+				APIKeyEntries:        []config.OpenAICompatibilityAPIKey{{APIKey: "compat-key"}},
+			}},
+			VertexCompatAPIKey: []config.VertexCompatKey{
+				{APIKey: "vertex-day", BaseURL: "https://vertex.api", QuotaCooldownSeconds: &day},
+			},
+		},
+		Now:         time.Now(),
+		IDGenerator: NewStableIDGenerator(),
+	}
+
+	auths, errSynthesize := synth.Synthesize(ctx)
+	if errSynthesize != nil {
+		t.Fatalf("Synthesize() error = %v", errSynthesize)
+	}
+
+	want := map[string]time.Duration{
+		"gemini-day": 12 * time.Hour, "claude-day": 12 * time.Hour, "codex-day": 12 * time.Hour,
+		"compat-key": 12 * time.Hour, "vertex-day": 12 * time.Hour,
+		"gemini-zero": 0, "gemini-unset": 0,
+	}
+	seen := 0
+	for _, auth := range auths {
+		key := auth.Attributes["api_key"]
+		expected, ok := want[key]
+		if !ok {
+			continue
+		}
+		seen++
+		got, _ := auth.QuotaCooldownOverride()
+		if got != expected {
+			t.Errorf("%s: QuotaCooldownOverride() = %v, want %v", key, got, expected)
+		}
+	}
+	if seen != len(want) {
+		t.Fatalf("synthesized %d of %d expected credentials", seen, len(want))
+	}
+}

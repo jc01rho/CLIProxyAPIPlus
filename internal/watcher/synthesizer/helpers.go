@@ -97,6 +97,15 @@ func addRequestRetryToMetadata(requestRetry *int, metadata map[string]any) {
 	metadata["request_retry"] = *requestRetry
 }
 
+// addQuotaCooldownToMetadata copies a per-credential quota cooldown floor into metadata.
+// Nil or non-positive values are treated as unset and are not written.
+func addQuotaCooldownToMetadata(seconds *int, metadata map[string]any) {
+	if seconds == nil || *seconds <= 0 || metadata == nil {
+		return
+	}
+	metadata["quota_cooldown_seconds"] = *seconds
+}
+
 // addRequestScopedErrorsToMetadata copies per-credential request-scoped error rules into metadata.
 func addRequestScopedErrorsToMetadata(rules []config.RequestScopedErrorRule, metadata map[string]any) {
 	if len(rules) == 0 || metadata == nil {
