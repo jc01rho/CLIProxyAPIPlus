@@ -1160,17 +1160,37 @@ func (m *MerklePrefixMatcher) CurrentGeneration() uint64 {
 // BindFingerprintsWithSessionID records a precomputed request sequence for an auth,
 // preserving preferredSessionID when non-empty so mirrored namespaces share one business session ID.
 func (m *MerklePrefixMatcher) BindFingerprintsWithSessionID(namespace string, fingerprints, tailFingerprints []string, envDigest string, minPrefixLength int, authID, preferredSessionID string) MerklePrefixBindResult {
-	res, _ := m.bindFingerprintsWithSessionIDGuarded(namespace, fingerprints, tailFingerprints, envDigest, minPrefixLength, authID, preferredSessionID, 0, false)
+	res, _ := m.bindFingerprintsWithSessionIDGuarded(namespace, fingerprints, tailFingerprints, envDigest, minPrefixLength, authID, preferredSessionID, 0, false, nil)
 	return res
+}
+
+// BindUnmatchedFingerprintsWithContext binds a sequence whose earlier match
+// missed. It re-matches under the matcher lock: when a concurrent request of
+// the same conversation bound the session to another auth in the meantime and
+// accept reports that auth usable, the sequence is bound to that auth instead
+// of authID, so one LCP session never spans two credentials. A nil accept
+// binds authID unconditionally. The result's AuthID names the bound auth.
+func (m *MerklePrefixMatcher) BindUnmatchedFingerprintsWithContext(namespace string, fingerprints, tailFingerprints []string, envDigest string, minPrefixLength int, authID string, accept func(boundAuthID string) bool) MerklePrefixBindResult {
+	res, _ := m.bindFingerprintsWithSessionIDGuarded(namespace, fingerprints, tailFingerprints, envDigest, minPrefixLength, authID, "", 0, false, accept)
+	return res
+}
+
+// BindUnmatchedFingerprintsWithSessionIDIfNotReleased is
+// BindUnmatchedFingerprintsWithContext with a preferred session ID and the
+// release fence of BindFingerprintsWithSessionIDIfNotReleased: nothing is bound
+// when the auth that would be bound, or the resolved session, was invalidated
+// after minGeneration.
+func (m *MerklePrefixMatcher) BindUnmatchedFingerprintsWithSessionIDIfNotReleased(namespace string, fingerprints, tailFingerprints []string, envDigest string, minPrefixLength int, authID, preferredSessionID string, minGeneration uint64, accept func(boundAuthID string) bool) (MerklePrefixBindResult, bool) {
+	return m.bindFingerprintsWithSessionIDGuarded(namespace, fingerprints, tailFingerprints, envDigest, minPrefixLength, authID, preferredSessionID, minGeneration, true, accept)
 }
 
 // BindFingerprintsWithSessionIDIfNotReleased records a precomputed request sequence
 // unless authID or the resolved session was invalidated after minGeneration.
 func (m *MerklePrefixMatcher) BindFingerprintsWithSessionIDIfNotReleased(namespace string, fingerprints, tailFingerprints []string, envDigest string, minPrefixLength int, authID, preferredSessionID string, minGeneration uint64) (MerklePrefixBindResult, bool) {
-	return m.bindFingerprintsWithSessionIDGuarded(namespace, fingerprints, tailFingerprints, envDigest, minPrefixLength, authID, preferredSessionID, minGeneration, true)
+	return m.bindFingerprintsWithSessionIDGuarded(namespace, fingerprints, tailFingerprints, envDigest, minPrefixLength, authID, preferredSessionID, minGeneration, true, nil)
 }
 
-func (m *MerklePrefixMatcher) bindFingerprintsWithSessionIDGuarded(namespace string, fingerprints, tailFingerprints []string, envDigest string, minPrefixLength int, authID, preferredSessionID string, minGeneration uint64, checkRelease bool) (MerklePrefixBindResult, bool) {
+func (m *MerklePrefixMatcher) bindFingerprintsWithSessionIDGuarded(namespace string, fingerprints, tailFingerprints []string, envDigest string, minPrefixLength int, authID, preferredSessionID string, minGeneration uint64, checkRelease bool, accept func(boundAuthID string) bool) (MerklePrefixBindResult, bool) {
 	trimmedNS := strings.TrimSpace(namespace)
 	trimmedAuthID := strings.TrimSpace(authID)
 	trimmedPreferred := strings.TrimSpace(preferredSessionID)
@@ -1190,10 +1210,17 @@ func (m *MerklePrefixMatcher) bindFingerprintsWithSessionIDGuarded(namespace str
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.prepareLocked()
+	now := m.now()
+	if accept != nil {
+		if match, okMatch := m.matchLocked(namespace, fingerprints, tailFingerprints, envDigest, minPrefixLength, now, false); okMatch && !match.IsFork &&
+			match.AuthID != "" && match.AuthID != "home-pending" && match.AuthID != trimmedAuthID && accept(match.AuthID) {
+			trimmedAuthID = match.AuthID
+		}
+	}
 	if checkRelease && m.isReleasedAfterLocked(trimmedNS, fingerprints, minPrefixLength, trimmedAuthID, trimmedPreferred, minGeneration) {
 		return MerklePrefixBindResult{}, false
 	}
-	return m.bindLockedWithSessionID(namespace, fingerprints, tailFingerprints, envDigest, minPrefixLength, trimmedAuthID, trimmedPreferred, m.now()), true
+	return m.bindLockedWithSessionID(namespace, fingerprints, tailFingerprints, envDigest, minPrefixLength, trimmedAuthID, trimmedPreferred, now), true
 }
 
 // Touch refreshes an existing sequence or binds it to authID when it is a new extension.
