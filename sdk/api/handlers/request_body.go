@@ -78,6 +78,47 @@ func requestBodyLimits(c *gin.Context) (int64, int64) {
 	return MaxEncodedRequestBodyBytes, MaxDecodedRequestBodyBytes
 }
 
+// maxRequestBodyPreallocBytes caps initial buffer preallocation from Content-Length
+// to prevent unbounded memory allocation from spoofed headers while covering typical
+// multi-megabyte base64 payloads in a single allocation.
+const maxRequestBodyPreallocBytes = 4 << 20
+
+// ReadRawRequestBody reads the raw HTTP request body without Content-Encoding decoding,
+// preallocating from Content-Length when available to avoid io.ReadAll slice-doubling copies.
+// The encoded body limit from requestBodyLimits still applies.
+func ReadRawRequestBody(c *gin.Context) ([]byte, error) {
+	encodedLimit, _ := requestBodyLimits(c)
+	return readEncodedRequestBody(c, encodedLimit)
+}
+
+func readAllWithContentLengthHint(r io.Reader, contentLength, maxBytes int64) ([]byte, error) {
+	if contentLength <= 0 {
+		return io.ReadAll(r)
+	}
+	prealloc := contentLength
+	if maxBytes > 0 && prealloc > maxBytes {
+		prealloc = maxBytes
+	}
+	if prealloc > maxRequestBodyPreallocBytes {
+		prealloc = maxRequestBodyPreallocBytes
+	}
+	// Allocate one extra byte so an exact Content-Length body hits EOF without triggering slice growth.
+	buf := make([]byte, 0, int(prealloc)+1)
+	for {
+		if len(buf) == cap(buf) {
+			buf = append(buf, 0)[:len(buf)]
+		}
+		n, err := r.Read(buf[len(buf):cap(buf)])
+		buf = buf[:len(buf)+n]
+		if err != nil {
+			if err == io.EOF {
+				err = nil
+			}
+			return buf, err
+		}
+	}
+}
+
 // ReadRequestBody reads the incoming request body and decodes supported
 // Content-Encoding values before handlers inspect JSON fields.
 func ReadRequestBody(c *gin.Context) ([]byte, error) {
@@ -116,7 +157,7 @@ func readEncodedRequestBody(c *gin.Context, maxBytes int64) ([]byte, error) {
 		// Mirror gin's GetRawData contract for a missing body.
 		return nil, errors.New("cannot read nil body")
 	}
-	raw, err := io.ReadAll(limitRequestBodyReader(c.Request.Body, maxBytes))
+	raw, err := readAllWithContentLengthHint(limitRequestBodyReader(c.Request.Body, maxBytes), c.Request.ContentLength, maxBytes)
 	if err != nil {
 		var maxBytesErr *http.MaxBytesError
 		if errors.As(err, &maxBytesErr) {

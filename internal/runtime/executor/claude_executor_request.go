@@ -181,7 +181,15 @@ func isManagedClaudeBeta(beta string) bool {
 // The values follow cortexkit/anthropic-auth b9a8bd928 and its wire vectors
 // (testdata/claude_oauth_wire/vectors.json), which are reconstructed, not
 // captured from Claude Code.
+//
+// entrypoint is the cc_entrypoint the request claims: sdk-cli (non-interactive
+// Claude Code) omits redact-thinking-2026-02-12, which cli sends.
 func claudeCodeCLIBetas(body []byte, requested map[string]bool, callerOrder []string, oauthToken bool) string {
+	return claudeCodeCLIBetasForEntrypoint(body, requested, callerOrder, oauthToken, config.ClaudeCloakEntrypointCLI)
+}
+
+func claudeCodeCLIBetasForEntrypoint(body []byte, requested map[string]bool, callerOrder []string, oauthToken bool, entrypoint string) string {
+	redactThinking := !strings.EqualFold(strings.TrimSpace(entrypoint), config.ClaudeCloakEntrypointSDKCLI)
 	model := ojson.GetBytes(body, "model").String()
 	auxiliary := len(body) > 0 && helps.IsClaudeProbeOrHelperRequest(body)
 	baseline := claudeCodeMainBetas
@@ -212,6 +220,10 @@ func claudeCodeCLIBetas(body []byte, requested map[string]bool, callerOrder []st
 			}
 		case claudeOAuthBeta:
 			if !oauthToken {
+				continue
+			}
+		case claudeRedactThinkingBeta:
+			if !redactThinking {
 				continue
 			}
 		case claudeExtendedCacheTTLBeta:
@@ -1368,7 +1380,7 @@ func applyClaudeHeadersWithNativeProfile(
 	credentialUsesBearer := claudeCredentialUsesOAuth(auth, apiKey)
 	useAPIKey := !credentialUsesBearer
 	fp := resolveClaudeFingerprintPolicy(cfg, auth, apiKey)
-	wirePolicy, _ := resolveClaudeWirePolicy(cfg, auth, apiKey, confirmedClaudeCode)
+	wirePolicy, cloakSettings := resolveClaudeWirePolicy(cfg, auth, apiKey, confirmedClaudeCode)
 	if wirePolicy.Uncloak {
 		confirmedClaudeCode = false
 		helperProfile = false
@@ -1419,7 +1431,11 @@ func applyClaudeHeadersWithNativeProfile(
 	// removals below apply only to caller-supplied lists.
 	builtBaseline := !preserveCallerFingerprint && !(confirmedClaudeCode && incomingBetas != "") && !countTokens
 	if !preserveCallerFingerprint {
-		baseBetas = claudeCodeCLIBetas(body, requestedMap, claudeCallerBetaOrder(incomingBetas, extraBetas), useOAuthBetas)
+		cloakEntrypoint := config.ClaudeCloakEntrypointCLI
+		if wirePolicy.Cloak && !confirmedClaudeCode && cloakSettings.entrypoint != "" {
+			cloakEntrypoint = cloakSettings.entrypoint
+		}
+		baseBetas = claudeCodeCLIBetasForEntrypoint(body, requestedMap, claudeCallerBetaOrder(incomingBetas, extraBetas), useOAuthBetas, cloakEntrypoint)
 		if countTokens {
 			baseBetas = claudeCountTokensBetasForCredential(useOAuthBetas)
 			if advisorNeeded {
@@ -1831,6 +1847,11 @@ func applyClaudeHeadersWithNativeProfile(
 		}
 	} else {
 		helps.ApplyClaudeLegacyDeviceHeaders(r, incomingHeaders, cfg, confirmedClaudeCode)
+	}
+	if wirePolicy.Cloak && !confirmedClaudeCode && cloakSettings.entrypoint != "" {
+		if currentUA := r.Header.Get("User-Agent"); currentUA != "" {
+			r.Header.Set("User-Agent", helps.ClaudeUserAgentWithEntrypoint(currentUA, cloakSettings.entrypoint))
+		}
 	}
 	var attrs map[string]string
 	if auth != nil {

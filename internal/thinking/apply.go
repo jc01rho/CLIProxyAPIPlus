@@ -385,7 +385,7 @@ func applyThinkingDocCore(ctx context.Context, doc *ojson.Doc, docValid bool, so
 		if log.IsLevelEnabled(log.DebugLevel) && (modelInfo.Thinking != nil || modelInfo.UserDefined) {
 			if config := extractCodexUsageConfigDoc(doc, docValid); hasThinkingConfig(config) {
 				fields := log.Fields{
-					"provider": providerFormat,
+					"provider": providerKey,
 					"model":    modelInfo.ID,
 					"mode":     config.Mode,
 					"budget":   config.Budget,
@@ -462,7 +462,7 @@ func applyThinkingDocCore(ctx context.Context, doc *ojson.Doc, docValid bool, so
 			config = ThinkingConfig{Mode: ModeLevel, Level: ThinkingLevel(strings.TrimSpace(suffixResult.RawSuffix))}
 		}
 		log.WithFields(log.Fields{
-			"provider": providerFormat,
+			"provider": providerKey,
 			"model":    model,
 			"mode":     config.Mode,
 			"budget":   config.Budget,
@@ -481,7 +481,7 @@ func applyThinkingDocCore(ctx context.Context, doc *ojson.Doc, docValid bool, so
 		}
 		if hasThinkingConfig(config) {
 			log.WithFields(log.Fields{
-				"provider": providerFormat,
+				"provider": providerKey,
 				"model":    modelInfo.ID,
 				"mode":     config.Mode,
 				"budget":   config.Budget,
@@ -532,7 +532,7 @@ func applyThinkingDocCore(ctx context.Context, doc *ojson.Doc, docValid bool, so
 	}
 
 	log.WithFields(log.Fields{
-		"provider": providerFormat,
+		"provider": providerKey,
 		"model":    modelInfo.ID,
 		"mode":     validated.Mode,
 		"budget":   validated.Budget,
@@ -689,7 +689,7 @@ func applyUserDefinedModelDoc(doc *ojson.Doc, docValid bool, modelInfo *registry
 	if suffixResult.HasSuffix {
 		config = parseSuffixToConfig(suffixResult.RawSuffix, toFormat, modelID)
 		log.WithFields(log.Fields{
-			"provider": toFormat,
+			"provider": providerKey,
 			"model":    modelID,
 			"mode":     config.Mode,
 			"budget":   config.Budget,
@@ -705,7 +705,7 @@ func applyUserDefinedModelDoc(doc *ojson.Doc, docValid bool, modelInfo *registry
 		}
 		if hasThinkingConfig(config) {
 			log.WithFields(log.Fields{
-				"provider": toFormat,
+				"provider": providerKey,
 				"model":    modelID,
 				"mode":     config.Mode,
 				"budget":   config.Budget,
@@ -747,7 +747,7 @@ func applyUserDefinedModelDoc(doc *ojson.Doc, docValid bool, modelInfo *registry
 		config.Level = ClampLevel(config.Level, modelInfo, toFormat)
 	}
 	log.WithFields(log.Fields{
-		"provider": toFormat,
+		"provider": providerKey,
 		"model":    modelID,
 		"mode":     config.Mode,
 		"budget":   config.Budget,
