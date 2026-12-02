@@ -3565,6 +3565,7 @@ func (s *SessionAffinitySelector) pickLCP(ctx context.Context, provider, model s
 		boundOK     bool
 		primaryGen  uint64
 		agMirrorGen uint64
+		adoptedAuth *Auth
 	)
 	preferredBindSessionID := ""
 	if ok && !match.IsFork && !(preferExactModel && matchedNamespace == agNamespace && crossAccount) {
@@ -3588,7 +3589,23 @@ func (s *SessionAffinitySelector) pickLCP(ctx context.Context, provider, model s
 				}
 			}
 		} else {
-			bindRes, boundOK = s.matcher.BindFingerprintsWithSessionIDIfNotReleased(namespace, fingerprints, tailFingerprints, envDigest, minPrefixLength, bindAuthID, preferredBindSessionID, startGen)
+			if ok {
+				bindRes, boundOK = s.matcher.BindFingerprintsWithSessionIDIfNotReleased(namespace, fingerprints, tailFingerprints, envDigest, minPrefixLength, bindAuthID, preferredBindSessionID, startGen)
+			} else {
+				// No LCP match was found above. A concurrent request of the same
+				// conversation may bind the session between that miss and this bind,
+				// so the matcher re-matches under its own lock and binds to that auth
+				// when it is still usable; one session never spans two credentials.
+				// removedAt is read directly: bindIfAuthPresent holds its read lock.
+				bindRes, boundOK = s.matcher.BindUnmatchedFingerprintsWithSessionIDIfNotReleased(namespace, fingerprints, tailFingerprints, envDigest, minPrefixLength, bindAuthID, preferredBindSessionID, startGen, func(boundAuthID string) bool {
+					return isRealHomeBoundAuthID(boundAuthID) && s.removedAt[boundAuthID] <= removalMark &&
+						availableAuthByID(available, boundAuthID) != nil && isAntigravityAuthID(auths, boundAuthID) == mirrorAG
+				})
+				if boundOK && bindRes.AuthID != "" && bindRes.AuthID != bindAuthID {
+					bindAuthID = bindRes.AuthID
+					adoptedAuth = availableAuthByID(available, bindAuthID)
+				}
+			}
 			primaryGen = bindRes.AccessNumber
 			if boundOK && mirrorAG && bindRes.SessionID != "" {
 				if agBind, okAG := s.matcher.BindFingerprintsWithSessionIDIfNotReleased(agNamespace, fingerprints, tailFingerprints, envDigest, minPrefixLength, bindAuthID, bindRes.SessionID, startGen); okAG {
@@ -3597,6 +3614,9 @@ func (s *SessionAffinitySelector) pickLCP(ctx context.Context, provider, model s
 			}
 		}
 	})
+	if adoptedAuth != nil {
+		auth = adoptedAuth
+	}
 	if !boundOK && opts.Metadata != nil {
 		opts.Metadata[lcpSkipOnResultTouchMetadataKey] = true
 	}
