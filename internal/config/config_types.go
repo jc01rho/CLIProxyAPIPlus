@@ -704,6 +704,9 @@ type RoutingConfig struct {
 	// Supported values: "round-robin" (default), "weighted-round-robin", "fill-first".
 	Strategy string `yaml:"strategy,omitempty" json:"strategy,omitempty"`
 
+	// Mode is a reserved routing selector switch. Management accepts
+	// "provider-based" (default) and "key-based", but no selector reads it yet;
+	// credential selection follows Strategy.
 	Mode             string            `yaml:"mode,omitempty" json:"mode,omitempty"`
 	FallbackModels   map[string]string `yaml:"fallback-models,omitempty" json:"fallback-models,omitempty"`
 	FallbackChain    []string          `yaml:"fallback-chain,omitempty" json:"fallback-chain,omitempty"`

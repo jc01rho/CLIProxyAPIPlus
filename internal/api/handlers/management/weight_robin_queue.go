@@ -20,15 +20,17 @@ func (h *Handler) GetWeightRobinQueue(c *gin.Context) {
 		return
 	}
 
-	weightedSelector, ok := auth.UnwrapWeightedRobin(selector)
-	if !ok {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "current selector is not weight-robin"})
-		return
-	}
-
 	model := c.Query("model")
 	provider := c.Query("provider")
 	allAuths := manager.List()
-	snapshot := weightedSelector.QueueState(provider, model, allAuths)
-	c.JSON(http.StatusOK, snapshot)
+
+	if weightedSelector, ok := auth.UnwrapWeightedRobin(selector); ok {
+		c.JSON(http.StatusOK, weightedSelector.QueueState(provider, model, allAuths))
+		return
+	}
+	if smoothSelector := auth.UnwrapWeightedRoundRobinSelector(selector); smoothSelector != nil {
+		c.JSON(http.StatusOK, smoothSelector.QueueState(provider, model, allAuths))
+		return
+	}
+	c.JSON(http.StatusBadRequest, gin.H{"error": "current selector is not weight-robin or weighted-round-robin"})
 }
