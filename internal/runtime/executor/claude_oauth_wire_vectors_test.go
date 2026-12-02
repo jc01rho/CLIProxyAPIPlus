@@ -154,14 +154,9 @@ func TestClaudeOAuthWireVectors_CCHSignature(t *testing.T) {
 }
 
 // Feeding each vector's final body through the header builder must reproduce
-// the vector's identity headers and beta list. Excluded on purpose: fast mode,
-// which CPA never enables for proxied requests; betas the OpenCode host itself
-// appended (fine-grained-tool-streaming), which CPA forwards only when its own
-// caller sends them; the server-side-fallback date: CPA sends the array
-// fallbacks body measured with server-side-fallback-2026-06-01, the vectors send
-// fallbacks:"default" with server-side-fallback-2026-07-01; and the paired
-// fallback-credit beta, which CPA sends for OAuth requests carrying fallbacks
-// while the vectors' host never requests it.
+// the vector's identity headers. The Anthropic-Beta list is deliberately not
+// compared: it follows upstream's Claude Code 2.1.321 assembly (owner decision
+// 2026-12-02), while the vectors carry cortexkit's reconstructed 2.1.302 lists.
 func TestClaudeOAuthWireVectors_Headers(t *testing.T) {
 	vectors := loadClaudeOAuthWireVectors(t)
 	for _, tc := range vectors.Cases {
@@ -187,15 +182,6 @@ func TestClaudeOAuthWireVectors_Headers(t *testing.T) {
 			}
 			if got := req.Header.Get("x-client-request-id"); !uuidRe.MatchString(got) {
 				t.Errorf("x-client-request-id = %q, want a UUID", got)
-			}
-			normalize := func(betas string) string {
-				for _, beta := range []string{"fine-grained-tool-streaming-2025-05-14", claudeFastModeBeta, claudeFallbackCreditBeta} {
-					betas = withoutClaudeBeta(betas, beta)
-				}
-				return strings.ReplaceAll(betas, "server-side-fallback-2026-07-01", claudeServerSideFallbackBeta)
-			}
-			if got, want := normalize(req.Header.Get("Anthropic-Beta")), normalize(claudeWireVectorHeader(wire, "anthropic-beta")); got != want {
-				t.Errorf("anthropic-beta\n got %s\nwant %s", got, want)
 			}
 		})
 	}

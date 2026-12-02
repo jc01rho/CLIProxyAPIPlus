@@ -30,90 +30,53 @@ import (
 )
 
 const (
-	claudeTokenCountingBeta        = "token-counting-2024-11-01"
-	claudeFastModeBeta             = "fast-mode-2026-02-01"
-	claudeOAuthBeta                = "oauth-2025-04-20"
-	claudeCodeBeta                 = "claude-code-20250219"
-	claudeContext1MBeta            = "context-1m-2025-08-07"
-	claudeMidConvSystemBeta        = "mid-conversation-system-2026-04-07"
-	claudePerTurnControlBeta       = "per-turn-control-2026-07-01"
-	claudePerTurnTimingBeta        = "timing-2026-09-09"
-	claudeMidConvToolChangesBeta   = "mid-conversation-tool-changes-2026-07-01"
-	claudeInlineToolsBeta          = "inline-tools-2026-09-15"
-	claudeMidConvSystemClearAtBeta = "mid-conversation-system-clear-at-2026-08-21"
-	claudeDangerousToolUseBeta     = "dangerous-tool-use-2026-09-03"
-	claudeAdvisorToolBeta          = "advisor-tool-2026-03-01"
-	claudeAdvancedToolUseBeta      = "advanced-tool-use-2025-11-20"
-	claudeEffortBeta               = "effort-2025-11-24"
-	claudeServerSideFallbackBeta   = "server-side-fallback-2026-07-01"
-	// claudeServerSideFallbackLegacyBeta is the date CPA used before the
-	// reference client settled on 07-01 (anthropic-auth server-fallback.ts
-	// SERVER_SIDE_FALLBACK_BETA). A caller still sending it is not native Claude
-	// Code, so probe and helper paths strip it like the current value.
-	claudeServerSideFallbackLegacyBeta = "server-side-fallback-2026-06-01"
-	claudeFallbackCreditBeta           = "fallback-credit-2026-06-01"
-	claudeStructuredOutputsBeta        = "structured-outputs-2025-12-15"
-	claudeThinkingDisplayUpdatesBeta   = "thinking-display-updates-2026-08-18"
-	claudeThinkingBindingBeta          = "thinking-binding-controls-2026-08-01"
-	claudeThinkingResumptionBeta       = "thinking-resumption-2026-07-17"
-	claudeExtendedCacheTTLBeta         = "extended-cache-ttl-2025-04-11"
-	claudePromptCachingEvictBeta       = "prompt-caching-evict-2026-05-12"
-	claudeCacheDiagnosisBeta           = "cache-diagnosis-2026-04-07"
-	claudeRedactThinkingBeta           = "redact-thinking-2026-02-12"
-	claudePromptCachingScopeBeta       = "prompt-caching-scope-2026-01-05"
-	claudeAFKModeBeta                  = "afk-mode-2026-01-31"
+	claudeTokenCountingBeta          = "token-counting-2024-11-01"
+	claudeFastModeBeta               = "fast-mode-2026-02-01"
+	claudeOAuthBeta                  = "oauth-2025-04-20"
+	claudeCodeBeta                   = "claude-code-20250219"
+	claudeContext1MBeta              = "context-1m-2025-08-07"
+	claudeMidConvSystemBeta          = "mid-conversation-system-2026-04-07"
+	claudePerTurnControlBeta         = "per-turn-control-2026-07-01"
+	claudePerTurnTimingBeta          = "timing-2026-09-09"
+	claudeMidConvToolChangesBeta     = "mid-conversation-tool-changes-2026-07-01"
+	claudeInlineToolsBeta            = "inline-tools-2026-09-15"
+	claudeMidConvSystemClearAtBeta   = "mid-conversation-system-clear-at-2026-08-21"
+	claudeDangerousToolUseBeta       = "dangerous-tool-use-2026-09-03"
+	claudeAdvisorToolBeta            = "advisor-tool-2026-03-01"
+	claudeAdvancedToolUseBeta        = "advanced-tool-use-2025-11-20"
+	claudeEffortBeta                 = "effort-2025-11-24"
+	claudeServerSideFallbackBeta     = "server-side-fallback-2026-06-01"
+	claudeFallbackCreditBeta         = "fallback-credit-2026-06-01"
+	claudeStructuredOutputsBeta      = "structured-outputs-2025-12-15"
+	claudeThinkingDisplayUpdatesBeta = "thinking-display-updates-2026-08-18"
+	claudeThinkingBindingBeta        = "thinking-binding-controls-2026-08-01"
+	claudeThinkingResumptionBeta     = "thinking-resumption-2026-07-17"
+	claudeExtendedCacheTTLBeta       = "extended-cache-ttl-2025-04-11"
+	claudePromptCachingEvictBeta     = "prompt-caching-evict-2026-05-12"
+	claudeCacheDiagnosisBeta         = "cache-diagnosis-2026-04-07"
+	claudeRedactThinkingBeta         = "redact-thinking-2026-02-12"
+	claudeAFKModeBeta                = "afk-mode-2026-01-31"
+	claudeThinkingTokenCountBeta     = "thinking-token-count-2026-05-13"
+	claudeMessageThreadsBeta         = "message-threads-2026-08-12"
 )
 
-// claudeCodeMainBetas is the anthropic-beta list Claude Code 2.1.302 sends on
-// a conversation turn (x-claude-code-request-class: main), before the
-// body-dependent and caller-requested betas. It follows
-// cortexkit/anthropic-auth b9a8bd928 (model-capabilities.ts), whose wire
-// vectors are reconstructed rather than captured.
-var claudeCodeMainBetas = []string{
-	claudeCodeBeta,
-	claudeOAuthBeta,
-	"interleaved-thinking-2025-05-14",
-	"thinking-token-count-2026-05-13",
-	"context-management-2025-06-27",
-	claudePromptCachingScopeBeta,
-	claudeMidConvToolChangesBeta,
-	claudeAdvancedToolUseBeta,
-	claudeMidConvSystemClearAtBeta,
-	claudeEffortBeta,
-	claudeThinkingBindingBeta,
-	claudeThinkingDisplayUpdatesBeta,
-	claudeExtendedCacheTTLBeta,
-	claudeCacheDiagnosisBeta,
-}
-
-// claudeCodeTitleBetas is the 2.1.302 list for auxiliary requests other than
-// one-token quota probes (session titles and similar helpers).
-var claudeCodeTitleBetas = []string{
-	claudeOAuthBeta,
+// claudeCodeCLIConstantBetas are the betas Claude Code sends on every
+// /v1/messages request from the "cli" entrypoint, in wire order, excluding the
+// leading claude-code-20250219.
+//
+// redact-thinking-2026-02-12 is emitted for cc_entrypoint=cli and omitted for
+// cc_entrypoint=sdk-cli. It is also dropped for requests that carry
+// thinking.display, see claudeThinkingDisplaySet.
+var claudeCodeCLIConstantBetas = []string{
 	"interleaved-thinking-2025-05-14",
 	claudeRedactThinkingBeta,
-	"thinking-token-count-2026-05-13",
 	"context-management-2025-06-27",
-	claudePromptCachingScopeBeta,
-	claudeMidConvToolChangesBeta,
-	claudeMidConvSystemClearAtBeta,
-	claudeEffortBeta,
-	claudeCacheDiagnosisBeta,
-}
-
-// claudeCodeQuotaBetas is the 2.1.302 list for one-token quota probes.
-var claudeCodeQuotaBetas = []string{
-	claudeOAuthBeta,
-	"interleaved-thinking-2025-05-14",
-	claudeRedactThinkingBeta,
-	"thinking-token-count-2026-05-13",
-	"context-management-2025-06-27",
-	claudePromptCachingScopeBeta,
+	"prompt-caching-scope-2026-01-05",
 }
 
 // claudeCodeTrailingBetas are caller-supplied betas that real Claude Code emits
-// after the baseline list. They are forwarded when the caller asks for them and
-// dropped otherwise.
+// after effort-2025-11-24, in that relative order. They are forwarded when the
+// caller asks for them and dropped otherwise.
 var claudeCodeTrailingBetas = []string{
 	claudeServerSideFallbackBeta,
 	claudeFallbackCreditBeta,
@@ -152,9 +115,10 @@ var claudeManagedBetaSet = func() map[string]bool {
 		claudeCacheDiagnosisBeta,
 		claudeRedactThinkingBeta,
 		claudeAFKModeBeta,
+		claudeThinkingTokenCountBeta,
+		claudeMessageThreadsBeta,
 	}
-	managed = append(managed, claudeCodeMainBetas...)
-	managed = append(managed, claudeCodeTitleBetas...)
+	managed = append(managed, claudeCodeCLIConstantBetas...)
 	managed = append(managed, claudeCodeTrailingBetas...)
 	set := make(map[string]bool, len(managed))
 	for _, beta := range managed {
@@ -167,200 +131,178 @@ func isManagedClaudeBeta(beta string) bool {
 	return claudeManagedBetaSet[strings.TrimSpace(beta)]
 }
 
-// claudeCodeCLIBetas assembles the Anthropic-Beta header the way Claude Code
-// 2.1.302 does. The request class picks the baseline list: a conversation turn
-// uses claudeCodeMainBetas, a one-token quota probe claudeCodeQuotaBetas, and
-// any other helper claudeCodeTitleBetas. Per model, per-turn-control follows
-// prompt-caching-scope on Fable 5.1, Opus 5.5, Sonnet 5.5 and Haiku 5.5, and
-// Haiku 5.5 moves claude-code-20250219 to directly after prompt-caching-scope.
-// requested holds the betas the caller asked for; features that real Claude
-// Code only enables on demand (context-1m, timing, inline tools, advisor,
-// dangerous tool use, thinking resumption, fast mode, afk, cache eviction,
-// server-side fallback, fallback credit) follow the body or that request.
+// claudeCodeCLIBetas assembles the Anthropic-Beta baseline the way Claude Code
+// 2.1.321 does: the list is per-request, not a fixed string. requested holds the
+// betas the caller asked for, which decide the capability flags below.
 //
-// The values follow cortexkit/anthropic-auth b9a8bd928 and its wire vectors
-// (testdata/claude_oauth_wire/vectors.json), which are reconstructed, not
-// captured from Claude Code.
+// Verified against api.anthropic.com with native 2.1.258 captures on interactive,
+// non-interactive, subagent, and multi-model paths (Sonnet, Opus, Fable, Haiku).
+// Claude Code 2.1.321 (measured 2026-11-09 on cli and sdk-cli entrypoints for
+// Fable 5.2, Fable 5.1, Opus 5.5, Sonnet 5.5, Haiku 5.5 and the Haiku 4.5 quota
+// probe) no longer sends mid-conversation-system even with role=system turns,
+// moves thinking-token-count behind advisor-tool, sends effort ahead of
+// dangerous-tool-use, and adds message-threads for bodies carrying thread.
+// Feature-gated betas are emitted only for the model capability or body shape
+// that actually sends them, in the same relative order:
 //
-// entrypoint is the cc_entrypoint the request claims: sdk-cli (non-interactive
-// Claude Code) omits redact-thinking-2026-02-12, which cli sends.
-func claudeCodeCLIBetas(body []byte, requested map[string]bool, callerOrder []string, oauthToken bool) string {
-	return claudeCodeCLIBetasForEntrypoint(body, requested, callerOrder, oauthToken, config.ClaudeCloakEntrypointCLI)
+//	 1 claude-code-20250219              after prompt-caching-scope on Haiku 5.5; never on quota probes
+//	 2 oauth-2025-04-20                  OAuth credentials only
+//	 3 context-1m-2025-08-07             [1m] model variants only
+//	 4 interleaved-thinking-2025-05-14
+//	 5 redact-thinking-2026-02-12        cli entrypoint, no thinking.display
+//	 6 context-management-2025-06-27
+//	 7 prompt-caching-scope-2026-01-05
+//	 8 mid-conversation-system-2026-04-07  requested only, on models accepting a role=system turn
+//	 9 per-turn-control-2026-07-01        per-turn-control models, or requested
+//	10 timing-2026-09-09                  per-turn timing body, or requested
+//	11 mid-conversation-tool-changes-2026-07-01  models accepting a role=system turn, except Sonnet 5
+//	12 inline-tools-2026-09-15            inline tool_addition blocks, or requested
+//	13 advisor-tool-2026-03-01            requests declaring advisor tools or requesting advisor beta
+//	14 thinking-token-count-2026-05-13    every request except quota probes
+//	15 advanced-tool-use-2025-11-20       requests using tool search or another advanced tool-use feature
+//	16 mid-conversation-system-clear-at-2026-08-21  progress-display models, messages with clear_at, or requested
+//	17 effort-2025-11-24                  effort-supporting models with active thinking
+//	18 dangerous-tool-use-2026-09-03      safeguards body, or requested
+//	19 server-side-fallback-2026-06-01    requests with fallbacks or requested
+//	20 fallback-credit-2026-06-01         requests with fallback tokens, fallbacks, or requested
+//	21 structured-outputs-2025-12-15      structured output requests
+//	22 thinking-binding-controls-2026-08-01  thinking.block_binding, adaptive progress-display models, or requested
+//	23 thinking-display-updates-2026-08-18 requests with thinking.display=updates
+//	24 thinking-resumption-2026-07-17     requested only; the flag defaults off
+//	25 fast-mode-2026-02-01               speed:fast requests only
+//	26 afk-mode-2026-01-31                auto-mode sessions, forwarded when the caller sends it
+//	27 extended-cache-ttl-2025-04-11      OAuth credentials (omitted on subagent & probe)
+//	28 prompt-caching-evict-2026-05-12    evict_on_complete, or requested
+//	29 cache-diagnosis-2026-04-07         requests with diagnostics only
+//	30 message-threads-2026-08-12         requests with a thread object, or requested
+//
+// An empty body keeps the optimistic role=system default, matching the cloaking
+// policy for unknown and future model IDs.
+func claudeCodeCLIBetas(body []byte, requested map[string]bool, oauthToken bool) string {
+	return claudeCodeCLIBetasForEntrypoint(body, requested, oauthToken, config.ClaudeCloakEntrypointCLI)
 }
 
-func claudeCodeCLIBetasForEntrypoint(body []byte, requested map[string]bool, callerOrder []string, oauthToken bool, entrypoint string) string {
-	redactThinking := !strings.EqualFold(strings.TrimSpace(entrypoint), config.ClaudeCloakEntrypointSDKCLI)
-	model := ojson.GetBytes(body, "model").String()
-	auxiliary := len(body) > 0 && helps.IsClaudeProbeOrHelperRequest(body)
-	baseline := claudeCodeMainBetas
-	if auxiliary {
-		baseline = claudeCodeTitleBetas
-		if claudeIsQuotaProbe(body) {
-			baseline = claudeCodeQuotaBetas
-		}
+func claudeCodeCLIBetasForEntrypoint(body []byte, requested map[string]bool, oauthToken bool, entrypoint string) string {
+	betas := make([]string, 0, len(claudeCodeCLIConstantBetas)+len(claudeCodeTrailingBetas)+12)
+	isProbeOrHelper := helps.IsClaudeProbeOrHelperRequest(body)
+	isQuotaProbe := helps.IsClaudeQuotaProbeRequest(body)
+	model := ojson.GetBytesNoCopy(body, "model").String()
+	claudeCodeAfterScope := isClaudeHaiku55Model(model)
+	if !isQuotaProbe && !claudeCodeAfterScope {
+		betas = append(betas, claudeCodeBeta)
 	}
-	haiku55 := isClaudeHaiku55Model(model)
-	structured := claudeHasJSONSchemaOutput(body)
-
-	betas := make([]string, 0, len(baseline)+12)
-	seen := make(map[string]bool, len(baseline)+12)
-	add := func(beta string) {
-		if beta == "" || seen[beta] {
-			return
-		}
-		seen[beta] = true
-		betas = append(betas, beta)
+	if oauthToken {
+		betas = append(betas, claudeOAuthBeta)
 	}
-
-	for _, beta := range baseline {
-		switch beta {
-		case claudeCodeBeta:
-			if haiku55 {
-				continue
-			}
-		case claudeOAuthBeta:
-			if !oauthToken {
-				continue
-			}
-		case claudeRedactThinkingBeta:
-			if !redactThinking {
-				continue
-			}
-		case claudeExtendedCacheTTLBeta:
-			includeExtended := (oauthToken && !helps.IsClaudeSubagentRequest(nil, body)) ||
-				requested[claudeExtendedCacheTTLBeta] ||
-				helps.ClaudePayloadHas1hTTL(body)
-			if !includeExtended {
-				continue
-			}
-		}
-		add(beta)
-		if beta == claudePromptCachingScopeBeta {
-			if haiku55 && baseline[0] == claudeCodeBeta {
-				add(claudeCodeBeta)
-			}
-			if claudeIncludePerTurnControl(body, requested) {
-				add(claudePerTurnControlBeta)
-			}
-		}
+	if requested[claudeContext1MBeta] {
+		betas = append(betas, claudeContext1MBeta)
 	}
-
-	// structured-outputs sits immediately before cache-diagnosis, which ends the
-	// main and title lists; a list without it (the quota list) appends instead.
-	// This mirrors the splice in cortexkit selectClaudeCodeBetas.
-	if structured && !seen[claudeStructuredOutputsBeta] {
-		index := -1
-		for i, beta := range betas {
-			if beta == claudeCacheDiagnosisBeta {
-				index = i
-				break
-			}
-		}
-		if index < 0 {
-			add(claudeStructuredOutputsBeta)
-		} else {
-			betas = append(betas, "")
-			copy(betas[index+1:], betas[index:])
-			betas[index] = claudeStructuredOutputsBeta
-			seen[claudeStructuredOutputsBeta] = true
-		}
-	}
-
-	if claudeRequestUsesFastMode(body, requested) {
-		add(claudeFastModeBeta)
-	}
-
-	// Betas selected by the body follow the baseline, in this fixed order.
-	for _, beta := range claudeBodyAssembledBetas {
-		if claudeBetaFromBody(beta, body, auxiliary, oauthToken) {
-			add(beta)
-		}
-	}
-
-	// Caller-requested betas trail everything, in the order the caller sent
-	// them, which is where cortexkit selectClaudeCodeBetas appends extraBetas.
-	// Each keeps the inclusion rule it had when it was spliced mid-list.
-	for _, beta := range callerOrder {
-		beta = strings.TrimSpace(beta)
-		if beta == "" || seen[beta] || !requested[beta] || !claudeBetaCallerEmittable(beta, auxiliary) {
+	redactThinking := !claudeThinkingDisplaySet(body) && !strings.EqualFold(strings.TrimSpace(entrypoint), config.ClaudeCloakEntrypointSDKCLI)
+	for _, beta := range claudeCodeCLIConstantBetas {
+		if beta == claudeRedactThinkingBeta && !redactThinking {
 			continue
 		}
-		add(beta)
+		betas = append(betas, beta)
 	}
-	return strings.Join(betas, ",")
-}
-
-// claudeBodyAssembledBetas are the betas this fork derives from the request
-// body instead of from Claude Code's per-request-class lists. They follow the
-// baseline.
-var claudeBodyAssembledBetas = []string{
-	claudeAdvisorToolBeta,
-	claudeInlineToolsBeta,
-	claudePerTurnTimingBeta,
-	claudeDangerousToolUseBeta,
-	claudeServerSideFallbackBeta,
-	claudeFallbackCreditBeta,
-	claudeStructuredOutputsBeta,
-}
-
-// claudeBetaCallerEmittable reports whether a caller-requested beta is emitted
-// on this request class. context-1m needs OAuth; server-side-fallback is not a
-// helper-only feature.
-func claudeBetaCallerEmittable(beta string, auxiliary bool) bool {
-	switch beta {
-	case claudeContext1MBeta:
-		return true
-	case claudeServerSideFallbackBeta:
-		return !auxiliary
-	case claudeThinkingResumptionBeta, claudeAFKModeBeta, claudePromptCachingEvictBeta:
-		return true
+	if !isQuotaProbe && claudeCodeAfterScope {
+		betas = append(betas, claudeCodeBeta)
 	}
-	return containsString(claudeBodyAssembledBetas, beta)
-}
-
-// claudeBetaFromBody reports whether the body alone selects beta.
-func claudeBetaFromBody(beta string, body []byte, auxiliary, oauthToken bool) bool {
-	switch beta {
-	case claudeAdvisorToolBeta:
-		return claudeBodyHasAdvisorTool(body)
-	case claudeInlineToolsBeta:
-		return claudeIncludeInlineTools(body, nil)
-	case claudePerTurnTimingBeta:
-		return claudeIncludePerTurnTiming(body, nil)
-	case claudeDangerousToolUseBeta:
-		return ojson.GetBytes(body, "safeguards").Exists()
-	case claudeServerSideFallbackBeta:
-		return !auxiliary && ojson.GetBytes(body, "fallbacks").Exists()
-	case claudeFallbackCreditBeta:
-		return ojson.GetBytes(body, "fallback_credit_token").Exists() ||
-			(oauthToken && ojson.GetBytes(body, "fallbacks").Exists())
-	case claudeStructuredOutputsBeta:
-		return claudeHasJSONSchemaOutput(body)
-	}
-	return false
-}
-
-// claudeIsQuotaProbe reports a one-token auxiliary probe, which Claude Code
-// sends with the smaller quota beta list.
-func claudeIsQuotaProbe(body []byte) bool {
-	return ojson.GetBytes(body, "max_tokens").Int() == 1 &&
-		!ojson.GetBytes(body, "stream").Bool() &&
-		!ojson.GetBytes(body, "thinking").Exists() &&
-		len(ojson.GetBytes(body, "tools").Array()) == 0 &&
-		!claudeHasJSONSchemaOutput(body)
-}
-
-func claudeHasJSONSchemaOutput(body []byte) bool {
-	return ojson.GetBytes(body, "output_config.format.type").String() == "json_schema"
-}
-
-func containsString(values []string, want string) bool {
-	for _, value := range values {
-		if value == want {
-			return true
+	if !claudeUsesLegacySystemReminder(body) {
+		if requested[claudeMidConvSystemBeta] {
+			betas = append(betas, claudeMidConvSystemBeta)
+		}
+		if claudeIncludePerTurnControl(body, requested) {
+			betas = append(betas, claudePerTurnControlBeta)
+		}
+		if claudeIncludePerTurnTiming(body, requested) {
+			betas = append(betas, claudePerTurnTimingBeta)
+		}
+		if !isClaudeSonnet5Model(model) {
+			betas = append(betas, claudeMidConvToolChangesBeta)
+		}
+		if claudeIncludeInlineTools(body, requested) {
+			betas = append(betas, claudeInlineToolsBeta)
+		}
+	} else {
+		// Legacy models have no mid-conversation slot. A caller that still names
+		// these betas keeps them, in the same relative order, ahead of effort.
+		if claudeIncludePerTurnControl(body, requested) {
+			betas = append(betas, claudePerTurnControlBeta)
+		}
+		if claudeIncludePerTurnTiming(body, requested) {
+			betas = append(betas, claudePerTurnTimingBeta)
 		}
 	}
-	return false
+	if requested[claudeAdvisorToolBeta] || claudeBodyHasAdvisorTool(body) {
+		betas = append(betas, claudeAdvisorToolBeta)
+	}
+	if !isQuotaProbe || requested[claudeThinkingTokenCountBeta] {
+		betas = append(betas, claudeThinkingTokenCountBeta)
+	}
+	if requested[claudeAdvancedToolUseBeta] || claudeBodyUsesAdvancedToolUse(body) {
+		betas = append(betas, claudeAdvancedToolUseBeta)
+	}
+	if !claudeUsesLegacySystemReminder(body) && claudeIncludeMidConvClearAt(body, requested) {
+		betas = append(betas, claudeMidConvSystemClearAtBeta)
+	}
+	if claudeRequestSupportsEffort(body, requested) {
+		betas = append(betas, claudeEffortBeta)
+	}
+	if requested[claudeDangerousToolUseBeta] || ojson.GetBytesNoCopy(body, "safeguards").Exists() {
+		betas = append(betas, claudeDangerousToolUseBeta)
+	}
+	if !isProbeOrHelper && (requested[claudeServerSideFallbackBeta] || ojson.GetBytesNoCopy(body, "fallbacks").Exists()) {
+		betas = append(betas, claudeServerSideFallbackBeta)
+	}
+	shouldIncludeFallbackCredit := requested[claudeFallbackCreditBeta] ||
+		ojson.GetBytesNoCopy(body, "fallback_credit_token").Exists() ||
+		(oauthToken && ojson.GetBytesNoCopy(body, "fallbacks").Exists())
+	if shouldIncludeFallbackCredit {
+		betas = append(betas, claudeFallbackCreditBeta)
+	}
+	for _, beta := range claudeCodeTrailingBetas {
+		if beta == claudeServerSideFallbackBeta || beta == claudeFallbackCreditBeta {
+			continue
+		}
+		if requested[beta] {
+			betas = append(betas, beta)
+		}
+	}
+	thinkingType := ojson.GetBytesNoCopy(body, "thinking.type").String()
+	if requested[claudeThinkingBindingBeta] || ojson.GetBytesNoCopy(body, "thinking.block_binding").Exists() ||
+		(claudeModelUsesProgressDisplay(ojson.GetBytesNoCopy(body, "model").String()) && thinkingType == "adaptive") {
+		betas = append(betas, claudeThinkingBindingBeta)
+	}
+	if !isProbeOrHelper && thinkingType != "disabled" && (requested[claudeThinkingDisplayUpdatesBeta] || claudeThinkingDisplayUpdates(body)) {
+		betas = append(betas, claudeThinkingDisplayUpdatesBeta)
+	}
+	if requested[claudeThinkingResumptionBeta] {
+		betas = append(betas, claudeThinkingResumptionBeta)
+	}
+	if claudeRequestUsesFastMode(body, requested) {
+		betas = append(betas, claudeFastModeBeta)
+	}
+	if requested[claudeAFKModeBeta] {
+		betas = append(betas, claudeAFKModeBeta)
+	}
+	if !isProbeOrHelper {
+		includeExtended := (oauthToken && !helps.IsClaudeSubagentRequest(nil, body)) ||
+			requested[claudeExtendedCacheTTLBeta] ||
+			helps.ClaudePayloadHas1hTTL(body)
+		if includeExtended {
+			betas = append(betas, claudeExtendedCacheTTLBeta)
+		}
+	}
+	if requested[claudePromptCachingEvictBeta] || bytes.Contains(body, []byte(`"evict_on_complete"`)) {
+		betas = append(betas, claudePromptCachingEvictBeta)
+	}
+	if diagnostics := ojson.GetBytesNoCopy(body, "diagnostics"); diagnostics.IsObject() {
+		betas = append(betas, claudeCacheDiagnosisBeta)
+	}
+	if requested[claudeMessageThreadsBeta] || ojson.GetBytesNoCopy(body, "thread").IsObject() {
+		betas = append(betas, claudeMessageThreadsBeta)
+	}
+	return strings.Join(betas, ",")
 }
 
 func isClaudeHaikuModel(model string) bool {
@@ -375,6 +317,8 @@ func claudeCanonicalModel(model string) string {
 	return model
 }
 
+// claudeModelHasPerTurnEffort reports models whose 2.1.321 catalog capability
+// per_turn_effort puts per-turn-control-2026-07-01 on every first-party request.
 func isClaudeOpus55Model(model string) bool {
 	model = claudeCanonicalModel(model)
 	return model == "claude-opus-5-5" || strings.HasPrefix(model, "claude-opus-5-5[")
@@ -401,16 +345,6 @@ func isClaudeHaiku55Model(model string) bool {
 // isClaudeFable51OnlyModel reports Fable 5.1 specifically, excluding Mythos
 // 5.1, which shares the fable family checks elsewhere but does not run the
 // preserved-thinking prefix check.
-func isClaudeFable52Model(model string) bool {
-	model = claudeCanonicalModel(model)
-	for _, prefix := range []string{"claude-fable-5-2", "claude-fable-5.2"} {
-		if model == prefix || strings.HasPrefix(model, prefix+"-") || strings.HasPrefix(model, prefix+"[") {
-			return true
-		}
-	}
-	return false
-}
-
 func isClaudeFable51OnlyModel(model string) bool {
 	m := claudeCanonicalModel(model)
 	for _, target := range []string{"fable-5-1", "fable-5.1"} {
@@ -526,10 +460,22 @@ func applyClaudePreservedThinkingBindingDoc(doc *ojson.Doc) bool {
 	return doc.Set("thinking.block_binding.prefix_mismatch_behavior", "drop_block") == nil
 }
 
-// claudeModelUsesProgressDisplay reports the 2.1.280 interactive CLI models that
-// send thinking.display=updates unless the caller already chose a display mode.
+// claudeModelUsesProgressDisplay reports the interactive CLI models that send
+// thinking.display=updates unless the caller already chose a display mode.
+// Claude Code 2.1.321 added Fable 5.2 and Haiku 5.5.
 func claudeModelUsesProgressDisplay(model string) bool {
-	return isClaudeOpus55Model(model) || isClaudeFable51Model(model) || isClaudeSonnet5Model(model) || isClaudeSonnet55Model(model)
+	return isClaudeOpus55Model(model) || isClaudeFable51Model(model) || isClaudeFable52Model(model) ||
+		isClaudeSonnet5Model(model) || isClaudeSonnet55Model(model) || isClaudeHaiku55Model(model)
+}
+
+func isClaudeFable52Model(model string) bool {
+	model = claudeCanonicalModel(model)
+	for _, prefix := range []string{"claude-fable-5-2", "claude-fable-5.2"} {
+		if model == prefix || strings.HasPrefix(model, prefix+"-") || strings.HasPrefix(model, prefix+"[") {
+			return true
+		}
+	}
+	return false
 }
 
 // applyClaudeCloakThinkingDisplay fills the latest CLI display only when the
@@ -561,13 +507,12 @@ func applyClaudeCloakThinkingDisplayDoc(doc *ojson.Doc, callerOwned bool) bool {
 	return doc.Set("thinking.display", "updates") == nil
 }
 
-// claudeModelHasPerTurnEffort reports the models whose Claude Code 2.1.302 beta
-// lists carry per-turn-control-2026-07-01: Fable 5.1, Opus 5.5, Sonnet 5.5 and
-// Haiku 5.5 (cortexkit/anthropic-auth b9a8bd928 model-capabilities.ts).
 func claudeModelHasPerTurnEffort(model string) bool {
-	return isClaudeOpus55Model(model) || isClaudeSonnet55Model(model) || isClaudeHaiku55Model(model) ||
+	return isClaudeOpus55Model(model) ||
 		strings.HasPrefix(claudeCanonicalModel(model), "claude-fable-5-1") ||
-		isClaudeFable52Model(model)
+		isClaudeFable52Model(model) ||
+		isClaudeSonnet55Model(model) ||
+		isClaudeHaiku55Model(model)
 }
 
 // claudeModelHasPerTurnTiming reports models whose catalog lists per_turn_timing.
@@ -578,10 +523,14 @@ func claudeModelHasPerTurnTiming(model string) bool {
 	if isClaudeHaiku55Model(model) {
 		return false
 	}
-	return isClaudeOpus55Model(model) || strings.HasPrefix(model, "claude-fable-5-1") || strings.HasPrefix(model, "claude-mythos-5-1") ||
-		strings.HasPrefix(model, "claude-mythos-5-2") || strings.HasPrefix(model, "claude-mythos-5.2")
+	return claudeModelHasPerTurnEffort(model) ||
+		strings.HasPrefix(model, "claude-mythos-5-1") ||
+		strings.HasPrefix(model, "claude-mythos-5-2") ||
+		strings.HasPrefix(model, "claude-mythos-5.2")
 }
 
+// claudeIncludePerTurnControl also covers the models Claude Code 2.1.321 sends
+// per-turn-control-2026-07-01 for on every main-thread request.
 func claudeIncludePerTurnControl(body []byte, requested map[string]bool) bool {
 	if requested[claudePerTurnControlBeta] {
 		return true
@@ -649,7 +598,8 @@ func claudeRequestSupportsEffort(body []byte, requested map[string]bool) bool {
 			return false
 		}
 		model := strings.ToLower(strings.TrimSpace(ojson.GetBytesNoCopy(body, "model").String()))
-		if isClaudeHaikuModel(model) {
+		// Haiku 5.5 is the first Haiku that Claude Code 2.1.321 sends effort for.
+		if isClaudeHaikuModel(model) && !isClaudeHaiku55Model(model) {
 			return false
 		}
 		thinkingType := strings.ToLower(strings.TrimSpace(ojson.GetBytesNoCopy(body, "thinking.type").String()))
@@ -1006,23 +956,6 @@ func claudeBodyIndicatesFastModeCredits(body []byte) bool {
 
 // claudeRequestedBetas collects every beta the caller asked for, from the
 // Anthropic-Beta header and from betas lifted out of the request body.
-// claudeCallerBetaOrder lists the betas the caller asked for, header first and
-// then the extras, so the emitted header can append them in caller order.
-func claudeCallerBetaOrder(incomingBetas string, extraBetas []string) []string {
-	order := make([]string, 0, len(extraBetas)+4)
-	for _, beta := range strings.Split(incomingBetas, ",") {
-		if beta = strings.TrimSpace(beta); beta != "" {
-			order = append(order, beta)
-		}
-	}
-	for _, beta := range extraBetas {
-		if beta = strings.TrimSpace(beta); beta != "" {
-			order = append(order, beta)
-		}
-	}
-	return order
-}
-
 func claudeRequestedBetas(incomingBetas string, extraBetas []string) map[string]bool {
 	requested := make(map[string]bool)
 	for _, beta := range strings.Split(incomingBetas, ",") {
@@ -1426,16 +1359,12 @@ func applyClaudeHeadersWithNativeProfile(
 	advisorNeeded := requestedMap[claudeAdvisorToolBeta] || claudeBodyHasAdvisorTool(body)
 
 	baseBetas := incomingBetas
-	// builtBaseline marks a header the proxy assembled from the 2.1.302 lists;
-	// those lists already encode the request class, so the older per-model
-	// removals below apply only to caller-supplied lists.
-	builtBaseline := !preserveCallerFingerprint && !(confirmedClaudeCode && incomingBetas != "") && !countTokens
 	if !preserveCallerFingerprint {
 		cloakEntrypoint := config.ClaudeCloakEntrypointCLI
 		if wirePolicy.Cloak && !confirmedClaudeCode && cloakSettings.entrypoint != "" {
 			cloakEntrypoint = cloakSettings.entrypoint
 		}
-		baseBetas = claudeCodeCLIBetasForEntrypoint(body, requestedMap, claudeCallerBetaOrder(incomingBetas, extraBetas), useOAuthBetas, cloakEntrypoint)
+		baseBetas = claudeCodeCLIBetasForEntrypoint(body, requestedMap, useOAuthBetas, cloakEntrypoint)
 		if countTokens {
 			baseBetas = claudeCountTokensBetasForCredential(useOAuthBetas)
 			if advisorNeeded {
@@ -1449,7 +1378,7 @@ func applyClaudeHeadersWithNativeProfile(
 			baseBetas = withClaudeAdvisorToolBeta(baseBetas)
 		}
 		// Measured Haiku helper requests already carry their own cache-ttl beta
-		// choice (omitting extended-cache-ttl on 2.1.220/2.1.280 probes/title
+		// choice (omitting extended-cache-ttl on 2.1.220/2.1.280/2.1.321 probes/title
 		// helpers), while helpers arriving via ANTHROPIC_BASE_URL still need
 		// oauth-2025-04-20 when CPA authenticates upstream with OAuth.
 		// Native Claude Code subagents and probes also omit extended-cache-ttl.
@@ -1474,7 +1403,7 @@ func applyClaudeHeadersWithNativeProfile(
 	if preserveCallerFingerprint && advisorNeeded {
 		baseBetas = withClaudeAdvisorToolBeta(baseBetas)
 	}
-	if !builtBaseline && !claudeRequestSupportsEffort(body, nil) {
+	if !claudeRequestSupportsEffort(body, nil) {
 		baseBetas = withoutClaudeBeta(baseBetas, claudeEffortBeta)
 	}
 	existingSet := make(map[string]bool)
@@ -1571,36 +1500,27 @@ func applyClaudeHeadersWithNativeProfile(
 				baseBetas = withoutClaudeBeta(baseBetas, claudeExtendedCacheTTLBeta)
 			}
 		}
-		// Caller-supplied lists keep the native Claude Code 2.1.280 model and
-		// turn gating; a proxy-built 2.1.302 list is already shaped per class.
 		reqProbeOrHelper := helps.IsClaudeProbeOrHelperRequest(body)
-		if preserveThreadCapabilities {
-			// Caller-declared Thread capabilities stay verbatim on the first turn.
-		} else if !builtBaseline {
-			baseBetas = withClaude280BetaGating(baseBetas, body, helperProfile)
-		} else {
-			// No 2.1.302 vector covers disabled thinking or a pre-5.5 Haiku; keep
-			// the measured 2.1.280 removals there.
-			if ojson.GetBytes(body, "thinking.type").String() == "disabled" {
+		if !preserveThreadCapabilities {
+			// Per-turn gating remains unchanged outside caller-declared Threads.
+			if !claudeRequestSupportsEffort(body, nil) {
+				baseBetas = withoutClaudeBeta(baseBetas, claudeEffortBeta)
+			}
+			if reqProbeOrHelper && !helperProfile {
+				baseBetas = withoutClaudeBeta(baseBetas, claudeServerSideFallbackBeta)
 				baseBetas = withoutClaudeBeta(baseBetas, claudeThinkingDisplayUpdatesBeta)
-				baseBetas = withoutClaudeBeta(baseBetas, claudeEffortBeta)
+				baseBetas = withoutClaudeBeta(baseBetas, claudeExtendedCacheTTLBeta)
 			}
-			if model := ojson.GetBytes(body, "model").String(); isClaudeHaikuModel(model) && !isClaudeHaiku55Model(model) {
-				baseBetas = withoutClaudeBeta(baseBetas, claudeEffortBeta)
+			if ojson.GetBytesNoCopy(body, "thinking.type").String() == "disabled" {
+				baseBetas = withoutClaudeBeta(baseBetas, claudeThinkingDisplayUpdatesBeta)
 			}
-		}
-		// Probes and helpers never carry these, whoever supplied the list.
-		if claudeIsQuotaProbe(body) && !helperProfile {
-			baseBetas = withoutClaudeBeta(baseBetas, claudeEffortBeta)
-		}
-		if reqProbeOrHelper && !helperProfile {
-			baseBetas = withoutClaudeBeta(baseBetas, claudeServerSideFallbackBeta)
-			baseBetas = withoutClaudeBeta(baseBetas, claudeServerSideFallbackLegacyBeta)
-			baseBetas = withoutClaudeBeta(baseBetas, claudeThinkingDisplayUpdatesBeta)
-			baseBetas = withoutClaudeBeta(baseBetas, claudeExtendedCacheTTLBeta)
-		}
-		if helps.IsClaudeSubagentRequest(incomingHeaders, body) && !helps.ClaudeSubagentRequests1h(incomingHeaders, body) {
-			baseBetas = withoutClaudeBeta(baseBetas, claudeExtendedCacheTTLBeta)
+			if helps.IsClaudeSubagentRequest(incomingHeaders, body) && !helps.ClaudeSubagentRequests1h(incomingHeaders, body) {
+				baseBetas = withoutClaudeBeta(baseBetas, claudeExtendedCacheTTLBeta)
+			}
+			reqModel := strings.ToLower(strings.TrimSpace(ojson.GetBytesNoCopy(body, "model").String()))
+			if isClaudeHaikuModel(reqModel) && !ojson.GetBytesNoCopy(body, "fallbacks").Exists() && !helperProfile {
+				baseBetas = withoutClaudeBeta(baseBetas, claudeServerSideFallbackBeta)
+			}
 		}
 		if !reqProbeOrHelper && !countTokens && helps.ClaudePayloadHas1hTTL(body) {
 			baseBetas = withClaudeExtendedCacheTTLBeta(baseBetas)
@@ -1876,25 +1796,6 @@ func applyClaudeHeadersWithNativeProfile(
 		applyTransportNegotiation()
 	}
 	return nil
-}
-
-// withClaude280BetaGating applies the Claude Code 2.1.280 model and turn
-// removals to a beta list the caller supplied (confirmed passthrough and
-// caller-owned modes). A list the proxy builds from the 2.1.302 tables does not
-// go through it.
-func withClaude280BetaGating(betas string, body []byte, helperProfile bool) string {
-	if !claudeRequestSupportsEffort(body, nil) {
-		betas = withoutClaudeBeta(betas, claudeEffortBeta)
-	}
-	if ojson.GetBytes(body, "thinking.type").String() == "disabled" {
-		betas = withoutClaudeBeta(betas, claudeThinkingDisplayUpdatesBeta)
-	}
-	reqModel := strings.ToLower(strings.TrimSpace(ojson.GetBytes(body, "model").String()))
-	if isClaudeHaikuModel(reqModel) && !ojson.GetBytes(body, "fallbacks").Exists() && !helperProfile {
-		betas = withoutClaudeBeta(betas, claudeServerSideFallbackBeta)
-		betas = withoutClaudeBeta(betas, claudeServerSideFallbackLegacyBeta)
-	}
-	return betas
 }
 
 // doClaudeUpstreamRequest is the single send boundary for every Claude upstream
