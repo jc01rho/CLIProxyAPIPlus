@@ -69,6 +69,47 @@ func UnwrapWeightedRoundRobinSelector(selector Selector) *WeightedRoundRobinSele
 	return nil
 }
 
+// QueueState returns a snapshot of the configured weights for the smooth
+// weighted round-robin strategy. Unlike WeightedRobinSelector it keeps no
+// shuffled cycle, so Cycle/AliasCycles stay empty and only the per-credential
+// weights and availability are reported.
+func (s *WeightedRoundRobinSelector) QueueState(provider, model string, allAuths []*Auth) QueueStateSnapshot {
+	now := time.Now()
+	snapshot := QueueStateSnapshot{}
+	entries := make([]QueueStateEntry, 0, len(allAuths))
+	for _, a := range allAuths {
+		if a == nil || strings.TrimSpace(a.ID) == "" {
+			continue
+		}
+		if provider != "" && !strings.EqualFold(a.Provider, provider) {
+			continue
+		}
+		blocked, _, _ := isAuthBlockedForModel(a, model, now)
+		weight := authWeight(a)
+		if weight > 0 && !blocked {
+			snapshot.TotalWeight += int(weight)
+		}
+		entries = append(entries, QueueStateEntry{
+			AuthID:    a.ID,
+			Name:      a.Label,
+			Provider:  a.Provider,
+			Weight:    int(weight),
+			Position:  -1,
+			InCycle:   weight > 0,
+			Available: !blocked && weight > 0,
+			Models:    collectAuthModelKeys(a),
+		})
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].Weight != entries[j].Weight {
+			return entries[i].Weight > entries[j].Weight
+		}
+		return entries[i].AuthID < entries[j].AuthID
+	})
+	snapshot.Entries = entries
+	return snapshot
+}
+
 type smoothWeightedState struct {
 	current map[string]int64
 	weights map[string]int64

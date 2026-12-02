@@ -272,7 +272,10 @@ routing:
   #     models: ["deepseek-*", "my-deepseek-alias"]
 
   # Optional fallback routing, model allowlist, and token-range billing policies.
-  # mode: ""
+  # mode is accepted as "provider-based" (default) or "key-based" and is persisted
+  # by the Management API, but no selector currently reads it: credential choice is
+  # driven by strategy below. Keep it at the default unless a future release adds
+  # key-based routing semantics.
   # fallback-models: {"old-model": "new-model"}
   # fallback-chain: ["fallback-a", "fallback-b"]
   # fallback-max-depth: 2
