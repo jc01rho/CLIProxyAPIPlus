@@ -26,6 +26,8 @@ func CanonicalCredentialMetadataKey(key string) string {
 		return "openapi_models"
 	case "proxy-url":
 		return "proxy_url"
+	case "quota-cooldown-seconds":
+		return "quota_cooldown_seconds"
 	case "request-retry":
 		return "request_retry"
 	case "request-scoped-errors":

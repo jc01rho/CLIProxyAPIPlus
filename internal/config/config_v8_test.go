@@ -1426,3 +1426,27 @@ func TestV8RoutingSessionAffinityRebindOnModelsRoundTrip(t *testing.T) {
 		t.Fatalf("SessionAffinityRebindOnModels = %#v, want %#v", cfg.Routing.SessionAffinityRebindOnModels, want)
 	}
 }
+
+func TestV8GroupQuotaCooldownSeconds(t *testing.T) {
+	raw := `api-keys:
+  openai-compatibility:
+    - name: free
+      base-url: https://free.example.invalid
+      quota-cooldown-seconds: 43200
+      keys:
+        - api-key: inherited
+        - api-key: overridden
+          quota-cooldown-seconds: 3600
+`
+	cfg, err := ParseConfigBytes([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.OpenAICompatibility) != 1 {
+		t.Fatalf("OpenAICompatibility = %d entries, want 1", len(cfg.OpenAICompatibility))
+	}
+	entry := cfg.OpenAICompatibility[0]
+	if entry.QuotaCooldownSeconds == nil || *entry.QuotaCooldownSeconds != 43200 {
+		t.Fatalf("group quota-cooldown-seconds = %v, want 43200", entry.QuotaCooldownSeconds)
+	}
+}

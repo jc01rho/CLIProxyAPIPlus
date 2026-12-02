@@ -509,7 +509,7 @@ func isKnownDefaultValueWithConfigDir(path []string, node *yaml.Node, configDir 
 	}
 
 	// Credential weights and retry overrides are pointer-backed: zero is explicit.
-	if len(path) > 0 && (path[len(path)-1] == "weight" || path[len(path)-1] == "request-retry") && node != nil && node.Kind == yaml.ScalarNode && node.Tag == "!!int" {
+	if len(path) > 0 && (path[len(path)-1] == "weight" || path[len(path)-1] == "request-retry" || path[len(path)-1] == "quota-cooldown-seconds") && node != nil && node.Kind == yaml.ScalarNode && node.Tag == "!!int" {
 		return false
 	}
 

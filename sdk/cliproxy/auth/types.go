@@ -1019,6 +1019,23 @@ func (a *Auth) RequestRetryOverride() (int, bool) {
 	return 0, false
 }
 
+// QuotaCooldownOverride returns the auth-scoped minimum quota cooldown when present.
+// The value is read from metadata key "quota_cooldown_seconds" (or "quota-cooldown-seconds").
+// Non-positive values are treated as unset.
+func (a *Auth) QuotaCooldownOverride() (time.Duration, bool) {
+	if a == nil || a.Metadata == nil {
+		return 0, false
+	}
+	for _, key := range []string{"quota_cooldown_seconds", "quota-cooldown-seconds"} {
+		if val, ok := a.Metadata[key]; ok {
+			if parsed, okParse := parseIntAny(val); okParse && parsed > 0 {
+				return time.Duration(parsed) * time.Second, true
+			}
+		}
+	}
+	return 0, false
+}
+
 func parseBoolAny(val any) (bool, bool) {
 	switch typed := val.(type) {
 	case bool:

@@ -1982,12 +1982,13 @@ func (m *Manager) markResult(ctx context.Context, result Result) bool {
 							if !disableCooling {
 								reusedOpenWindow := false
 								var baseBackoffBefore int
+								quotaFloor, _ := auth.QuotaCooldownOverride()
 								if result.RetryAfter != nil {
 									cooldown := *result.RetryAfter
 									if cooldown < minQuotaCooldownFloor {
 										cooldown = minQuotaCooldownFloor
 									}
-									next = now.Add(cooldown).Round(0)
+									next = now.Add(max(cooldown, quotaFloor)).Round(0)
 								} else {
 									quotaForFailure := state.Quota
 									if result.CredentialScope {
@@ -2000,7 +2001,7 @@ func (m *Manager) markResult(ctx context.Context, result Result) bool {
 									}
 									reusedOpenWindow = quotaForFailure.NextRecoverAt.After(now)
 									baseBackoffBefore = quotaForFailure.BackoffLevel
-									next, backoffLevel = quotaCooldownAfterFailure(quotaForFailure, now)
+									next, backoffLevel = quotaCooldownAfterFailure(quotaForFailure, now, quotaFloor)
 								}
 								credentialNext = next
 								if isForceResult {
@@ -2010,12 +2011,12 @@ func (m *Manager) markResult(ctx context.Context, result Result) bool {
 										if auth.credQuotaForceUntil.After(now) {
 											ownModelForceDeadline = auth.credQuotaForceUntil
 										} else {
-											ownModelForceDeadline, _ = quotaCooldownAfterFailure(QuotaState{BackoffLevel: baseBackoffBefore}, now)
+											ownModelForceDeadline, _ = quotaCooldownAfterFailure(QuotaState{BackoffLevel: baseBackoffBefore}, now, quotaFloor)
 										}
 									} else if prevModelForceUntil.After(now) {
 										ownModelForceDeadline = prevModelForceUntil
 									} else {
-										ownModelForceDeadline, _ = quotaCooldownAfterFailure(QuotaState{BackoffLevel: baseBackoffBefore}, now)
+										ownModelForceDeadline, _ = quotaCooldownAfterFailure(QuotaState{BackoffLevel: baseBackoffBefore}, now, quotaFloor)
 									}
 								}
 								if prevStateQuotaActive && (prevStateRecoverAt.After(next) || (!result.CredentialScope && result.RetryAfter == nil)) {
@@ -5258,28 +5259,30 @@ func applyAuthFailureState(auth *Auth, resultErr *Error, retryAfter *time.Durati
 			auth.Quota.Reason = "quota"
 			var next time.Time
 			if !disableCooling {
+				quotaFloor, _ := auth.QuotaCooldownOverride()
 				if retryAfter != nil {
 					// Provider Retry-After always wins, even inside an existing quota window,
 					// but sub-second Retry-After values are floored to avoid retry storms.
+					// A configured per-credential quota cooldown raises that floor further.
 					cooldown := *retryAfter
 					if cooldown < minQuotaCooldownFloor {
 						cooldown = minQuotaCooldownFloor
 					}
-					next = now.Add(cooldown).Round(0)
+					next = now.Add(max(cooldown, quotaFloor)).Round(0)
 					if isForceAuth {
 						ownAuthForceDeadline = next
 					}
 				} else {
 					reusedOpenAuthWindow := auth.Quota.NextRecoverAt.After(now)
 					baseAuthBackoff := auth.Quota.BackoffLevel
-					next, auth.Quota.BackoffLevel = quotaCooldownAfterFailure(auth.Quota, now)
+					next, auth.Quota.BackoffLevel = quotaCooldownAfterFailure(auth.Quota, now, quotaFloor)
 					if isForceAuth {
 						if !reusedOpenAuthWindow {
 							ownAuthForceDeadline = next
 						} else if prevAuthForceUntil.After(now) {
 							ownAuthForceDeadline = prevAuthForceUntil
 						} else {
-							ownAuthForceDeadline, _ = quotaCooldownAfterFailure(QuotaState{BackoffLevel: baseAuthBackoff}, now)
+							ownAuthForceDeadline, _ = quotaCooldownAfterFailure(QuotaState{BackoffLevel: baseAuthBackoff}, now, quotaFloor)
 						}
 					}
 				}
@@ -5384,12 +5387,17 @@ func applyAuthFailureState(auth *Auth, resultErr *Error, retryAfter *time.Durati
 // a quota failure observed at now. Failures that land while a previous quota
 // window is still open reuse that window instead of escalating, so a burst of
 // concurrent in-flight failures advances the backoff ladder at most once per
-// window.
-func quotaCooldownAfterFailure(quota QuotaState, now time.Time) (time.Time, int) {
+// window. A positive floor (per-credential quota-cooldown-seconds) lifts the
+// computed cooldown so even the first failure waits at least that long, while
+// the backoff level still advances as usual.
+func quotaCooldownAfterFailure(quota QuotaState, now time.Time, floor time.Duration) (time.Time, int) {
 	if quota.NextRecoverAt.After(now) {
 		return quota.NextRecoverAt, quota.BackoffLevel
 	}
 	cooldown, nextLevel := nextQuotaCooldown(quota.BackoffLevel, false)
+	if cooldown > 0 && cooldown < floor {
+		cooldown = floor
+	}
 	var next time.Time
 	if cooldown > 0 {
 		next = now.Add(cooldown).Round(0)
