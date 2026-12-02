@@ -146,6 +146,24 @@ type ClaudeConfig struct {
 	// URLs request the org:create_api_key scope in addition to ClaudeOAuthScope.
 	// Nil defaults to true to match native Claude Code.
 	OAuthIncludeCreateAPIKey *bool `yaml:"oauth-include-create-api-key,omitempty" json:"oauth-include-create-api-key,omitempty"`
+	// Cloak configures provider-wide defaults for cloaked Claude requests
+	// (such as entrypoint flavor and optional top-level system-prompt prefix).
+	// Per-credential auth attributes and per-key cloak blocks override these values.
+	Cloak ClaudeCloakDefaults `yaml:"cloak,omitempty" json:"cloak,omitempty"`
+}
+
+// ClaudeCloakDefaults holds shared opt-in cloak defaults under upstream.claude.cloak.
+type ClaudeCloakDefaults struct {
+	// Entrypoint selects the cloaked Claude Code flavor: "cli" (default) or "sdk-cli".
+	// Switching this keeps the identity prompt, cc_entrypoint billing tag, User-Agent suffix,
+	// and entrypoint-specific Anthropic-Beta headers aligned.
+	Entrypoint string `yaml:"entrypoint,omitempty" json:"entrypoint,omitempty"`
+	// SystemPromptPrefix supplies optional extra top-level system text block(s) inserted
+	// after the billing and identity blocks on cloaked requests.
+	SystemPromptPrefix string `yaml:"system-prompt-prefix,omitempty" json:"system-prompt-prefix,omitempty"`
+	// SystemPromptPrefixFile loads optional extra top-level system text block(s) from a file
+	// when SystemPromptPrefix is empty.
+	SystemPromptPrefixFile string `yaml:"system-prompt-prefix-file,omitempty" json:"system-prompt-prefix-file,omitempty"`
 }
 
 // RequestGzipEnabled reports whether large OAuth request bodies are gzipped.
@@ -278,6 +296,17 @@ type ProxyConnectionPoolConfig struct {
 	MaxIdleConnsPerHost *int `yaml:"max-idle-conns-per-host,omitempty" json:"max-idle-conns-per-host,omitempty"`
 }
 
+const (
+	// AntigravityAICodeEndpointModeV1Internal routes Antigravity inference to legacy daily-cloudcode-pa (v1internal).
+	AntigravityAICodeEndpointModeV1Internal = "v1internal"
+	// AntigravityAICodeEndpointModeAuto routes Antigravity inference to aicode.googleapis.com (v1alpha)
+	// only when an upstream migration or endpoint flag selects it and the credential can obtain auth/aicode scope.
+	AntigravityAICodeEndpointModeAuto = "auto"
+	// AntigravityAICodeEndpointModeV1Alpha routes Antigravity inference to aicode.googleapis.com (v1alpha),
+	// subject to upstream credential eligibility. Discovery prefers v1alpha and does not fall back on denials.
+	AntigravityAICodeEndpointModeV1Alpha = "v1alpha"
+)
+
 // AntigravityConfig configures provider-wide Antigravity request behavior.
 type AntigravityConfig struct {
 	// SensitiveWords is a list of words to obfuscate with invisible combining grapheme joiners in system instructions.
@@ -303,6 +332,16 @@ type AntigravityConfig struct {
 	// requests locally, before they reach Google, once a credential has used up its token
 	// bucket.
 	LocalRateLimit AntigravityLocalRateLimitConfig `yaml:"local-rate-limit,omitempty" json:"local-rate-limit,omitempty"`
+
+	// AICodeEndpointMode selects the upstream Antigravity inference protocol.
+	// Supported values: "" / "v1internal" (default), "auto", "v1alpha".
+	// Overridden at runtime by the USE_AICODE=true|false environment variable.
+	AICodeEndpointMode string `yaml:"aicode-endpoint-mode,omitempty" json:"aicode-endpoint-mode,omitempty"`
+
+	// SkipRefreshOnTOSViolation disables periodic background OAuth /token refresh
+	// for Antigravity credentials suspended with 403 TOS_VIOLATION. Defaults to
+	// false to preserve existing self-healing refresh behavior.
+	SkipRefreshOnTOSViolation bool `yaml:"skip-refresh-on-tos-violation,omitempty" json:"skip-refresh-on-tos-violation,omitempty"`
 }
 
 // AntigravityLocalRateLimitConfig tunes the per-credential token bucket. Zero values keep
@@ -510,7 +549,8 @@ type DiscoveryInterfacesConfig struct {
 	Exclude []string `yaml:"exclude" json:"exclude"`
 }
 
-// KVStoreConfig holds configuration for the local persistent bbolt KV store.
+// KVStoreConfig holds configuration for the local persistent bbolt KV store
+// and global cache retention defaults.
 type KVStoreConfig struct {
 	// Disabled turns off the local bbolt KV store when true (fallback to in-memory).
 	// Defaults to false (bbolt enabled by default in non-Home mode).
@@ -519,6 +559,46 @@ type KVStoreConfig struct {
 	// Path is the file system path to the bbolt database file.
 	// When empty, it defaults to "<auth-dir>/kv.db".
 	Path string `yaml:"path,omitempty" json:"path,omitempty"`
+
+	// ThoughtSignatureTTL specifies how long cached thought signatures and
+	// Antigravity thought-signature ownership leases remain valid (Go duration
+	// string with whole-second precision, minimum "1s", e.g. "24h", "168h", "720h";
+	// defaults to 168h / 7 days).
+	ThoughtSignatureTTL string `yaml:"thought-signature-ttl,omitempty" json:"thought-signature-ttl,omitempty"`
+}
+
+func parseThoughtSignatureTTL(raw string) (time.Duration, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return DefaultThoughtSignatureTTL, nil
+	}
+	parsed, errParse := time.ParseDuration(trimmed)
+	if errParse != nil {
+		return 0, fmt.Errorf("server.kv-store.thought-signature-ttl %q is invalid: %w", trimmed, errParse)
+	}
+	if parsed < time.Second {
+		return 0, fmt.Errorf("server.kv-store.thought-signature-ttl must be at least 1s")
+	}
+	if parsed%time.Second != 0 {
+		return 0, fmt.Errorf("server.kv-store.thought-signature-ttl must use whole-second precision")
+	}
+	return parsed, nil
+}
+
+// Validate checks KVStoreConfig settings.
+func (c KVStoreConfig) Validate() error {
+	_, errParse := parseThoughtSignatureTTL(c.ThoughtSignatureTTL)
+	return errParse
+}
+
+// EffectiveThoughtSignatureTTL returns the configured thought-signature TTL,
+// or DefaultThoughtSignatureTTL when empty or invalid.
+func (c KVStoreConfig) EffectiveThoughtSignatureTTL() time.Duration {
+	parsed, errParse := parseThoughtSignatureTTL(c.ThoughtSignatureTTL)
+	if errParse != nil || parsed <= 0 {
+		return DefaultThoughtSignatureTTL
+	}
+	return parsed
 }
 
 // EffectivePath returns the trimmed Path or DefaultKVStorePath ("kv.db") when empty.
@@ -549,6 +629,15 @@ func (cfg *Config) EffectiveKVStorePath() string {
 		return filepath.Join(DefaultAuthDir, DefaultKVStorePath)
 	}
 	return cfg.KVStore.EffectivePathForAuthDir(cfg.AuthDir)
+}
+
+// EffectiveThoughtSignatureTTL returns the configured thought-signature cache TTL,
+// or DefaultThoughtSignatureTTL when unset or invalid.
+func (cfg *Config) EffectiveThoughtSignatureTTL() time.Duration {
+	if cfg == nil {
+		return DefaultThoughtSignatureTTL
+	}
+	return cfg.KVStore.EffectiveThoughtSignatureTTL()
 }
 
 // DiscoveryConfig controls local network mDNS / DNS-SD service advertising.
@@ -662,6 +751,12 @@ type RoutingConfig struct {
 	//     keep the binding and return the error (or retry the same credential) instead.
 	// Ignored when SessionAffinity is false.
 	SessionAffinityRebindOn string `yaml:"session-affinity-rebind-on,omitempty" json:"session-affinity-rebind-on,omitempty"`
+
+	// SessionAffinityRebindOnModels lists models that always use the "never" rebind policy
+	// regardless of SessionAffinityRebindOn. Unlisted models keep the global policy.
+	// Matching ignores case and thinking suffixes (e.g. "claude-fable-5-2(high)" matches
+	// "claude-fable-5-2"). Empty by default. Ignored when SessionAffinity is false.
+	SessionAffinityRebindOnModels []string `yaml:"session-affinity-rebind-on-models,omitempty" json:"session-affinity-rebind-on-models,omitempty"`
 
 	// SessionAffinityPromotePriority moves an established session back to a higher-priority
 	// credential as soon as one is available again, instead of keeping the session on the
@@ -829,6 +924,18 @@ type CloakConfig struct {
 	// CacheUserID controls whether Claude user_id values are cached per API key.
 	// When false, a fresh random user_id is generated for every request.
 	CacheUserID *bool `yaml:"cache-user-id,omitempty" json:"cache-user-id,omitempty"`
+
+	// Entrypoint selects the cloaked Claude Code flavor: "cli" (default) or "sdk-cli".
+	// Overrides upstream.claude.cloak.entrypoint for this credential.
+	Entrypoint string `yaml:"entrypoint,omitempty" json:"entrypoint,omitempty"`
+
+	// SystemPromptPrefix supplies optional extra top-level system text block(s) inserted
+	// after the billing and identity blocks on cloaked requests.
+	SystemPromptPrefix string `yaml:"system-prompt-prefix,omitempty" json:"system-prompt-prefix,omitempty"`
+
+	// SystemPromptPrefixFile loads optional extra top-level system text block(s) from a file
+	// when SystemPromptPrefix is empty.
+	SystemPromptPrefixFile string `yaml:"system-prompt-prefix-file,omitempty" json:"system-prompt-prefix-file,omitempty"`
 }
 
 // ClaudeKey represents the configuration for a Claude API key,
@@ -1526,6 +1633,11 @@ type GeminiKey struct {
 
 	// RequestScopedErrors configures custom classification rules for upstream errors.
 	RequestScopedErrors []RequestScopedErrorRule `yaml:"request-scoped-errors,omitempty" json:"request-scoped-errors,omitempty"`
+
+	// AllowVertexSignatures preserves Vertex AI bare-Tink thought signatures instead of
+	// replacing them with the bypass sentinel, for custom base-url relays that serve
+	// AI Studio paths backed by Vertex AI. Defaults to false.
+	AllowVertexSignatures bool `yaml:"allow-vertex-signatures,omitempty" json:"allow-vertex-signatures,omitempty"`
 }
 
 func (k GeminiKey) GetAPIKey() string { return k.APIKey }

@@ -15,6 +15,7 @@ import (
 
 	"github.com/MoeForge/moego/json"
 	"github.com/gin-gonic/gin"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/antigravity"
 	claudeauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/claude"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/codex"
 	xaiauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/xai"
@@ -405,6 +406,24 @@ func applyAuthFileFieldsPatch(targetAuth *coreauth.Auth, req map[string]json.Raw
 				}
 			}
 		}
+		if rootAuthFileField(fieldPath) == "model_aliases" {
+			if fieldPath != "model_aliases" {
+				return &authFileFieldPatchError{message: "model_aliases does not support nested fields"}
+			}
+			if value != nil {
+				items, okItems := value.([]any)
+				validItems := okItems
+				for _, item := range items {
+					if _, okObject := item.(map[string]any); !okObject {
+						validItems = false
+						break
+					}
+				}
+				if !validItems {
+					return &authFileFieldPatchError{message: "model_aliases must be an object array or null"}
+				}
+			}
+		}
 		if targetAuth.Metadata == nil {
 			targetAuth.Metadata = make(map[string]any)
 		}
@@ -719,6 +738,22 @@ func syncAuthFileMetadataFields(auth *coreauth.Auth, touchedRoots map[string]str
 	} else if _, ok := touchedRoots["id_token"]; ok {
 		syncAuthFilePlanTypeAttribute(auth)
 	}
+	if _, ok := touchedRoots["model_aliases"]; ok {
+		syncAuthFileModelAliasesAttribute(auth)
+	} else if _, ok := touchedRoots["models"]; ok {
+		syncAuthFileModelAliasesAttribute(auth)
+	}
+}
+
+func syncAuthFileModelAliasesAttribute(auth *coreauth.Auth) {
+	if auth == nil {
+		return
+	}
+	aliases := synthesizer.ExtractOAuthModelAliasesFromMetadata(auth.Metadata)
+	if len(aliases) == 0 {
+		aliases = coreauth.PluginOAuthModelAliasesFromAttributes(auth.Attributes)
+	}
+	coreauth.SetOAuthModelAliasesAttribute(auth, aliases)
 }
 
 func syncAuthFilePlanTypeAttribute(auth *coreauth.Auth) {
@@ -906,32 +941,6 @@ func syncAuthFileHeaderAttributes(auth *coreauth.Auth) {
 	for name, value := range coreauth.ExtractCustomHeadersFromMetadata(auth.Metadata) {
 		auth.Attributes["header:"+name] = value
 	}
-}
-
-// syncAuthFileModelAliasesAttribute re-derives Attributes["model_aliases"]
-// from Metadata["model_aliases"] using the shared setter, so the value stays
-// parseable by OAuthModelAliasesFromAttributes. Removing the Metadata key
-// removes the Attributes mirror as well.
-func syncAuthFileModelAliasesAttribute(auth *coreauth.Auth) {
-	if auth == nil {
-		return
-	}
-	value := auth.Metadata["model_aliases"]
-	if value == nil {
-		if auth.Attributes != nil {
-			delete(auth.Attributes, "model_aliases")
-		}
-		return
-	}
-	raw, errMarshal := json.Marshal(value)
-	if errMarshal != nil {
-		return
-	}
-	var aliases []internalConfig.OAuthModelAlias
-	if errUnmarshal := json.Unmarshal(raw, &aliases); errUnmarshal != nil {
-		return
-	}
-	coreauth.SetOAuthModelAliasesAttribute(auth, aliases)
 }
 
 func syncAuthFilePriorityAttribute(auth *coreauth.Auth) {
@@ -1226,6 +1235,25 @@ func isTargetedOAuthSave(ctx context.Context) bool {
 func (h *Handler) saveTokenRecord(ctx context.Context, record *coreauth.Auth) (string, error) {
 	if record == nil {
 		return "", fmt.Errorf("token record is nil")
+	}
+	if binding, _ := record.Metadata[antigravity.LoginAccountBindingKey].(string); binding != "" {
+		allowLegacy := isTargetedOAuthSave(ctx)
+		path := strings.TrimSpace(record.Attributes[coreauth.AttributePath])
+		if cfg := h.configSnapshot(); path == "" && cfg != nil && strings.TrimSpace(cfg.AuthDir) != "" {
+			path = filepath.Join(cfg.AuthDir, record.FileName)
+		}
+		if path != "" {
+			if errOwner := antigravity.CheckLoginCredentialFile(path, record.Metadata, allowLegacy); errOwner != nil {
+				return "", errOwner
+			}
+		}
+		if h.authManager != nil {
+			if existing, ok := h.authManager.GetByID(record.ID); ok && existing != nil {
+				if errOwner := antigravity.CheckLoginCredentialOwner(record.Metadata, existing.Metadata, allowLegacy); errOwner != nil {
+					return "", errOwner
+				}
+			}
+		}
 	}
 	h.mergeExistingAuthFileMetadata(record)
 	store := h.tokenStoreWithBaseDir()

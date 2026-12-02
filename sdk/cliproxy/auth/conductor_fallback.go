@@ -895,7 +895,13 @@ func (m *Manager) executeStreamWithRetry(
 			if _, okContinuity := m.canRunCodexContinuity(ctx, providers); okContinuity && isPositiveQuotaRejectionError(errStream) {
 				eligibility := authSelectionEligibilityForRequest(ctx, opts)
 				pinnedAuthID := pinnedAuthIDFromMetadata(opts.Metadata)
-				if !m.retryAllowedForRequest(ctx, attempt, providers, retryModel, eligibility, pinnedAuthID, defaultRequestRetry, opts.Headers) {
+				var retryAllowed bool
+				if m.HomeEnabled() {
+					retryAllowed = m.homeRetryAllowed(attempt, homeRetryLimit)
+				} else {
+					retryAllowed = m.retryAllowedForRequest(ctx, attempt, providers, retryModel, eligibility, pinnedAuthID, defaultRequestRetry, opts.Headers)
+				}
+				if !retryAllowed {
 					continuity.terminated = true
 					break
 				}

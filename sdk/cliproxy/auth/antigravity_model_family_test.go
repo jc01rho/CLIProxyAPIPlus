@@ -58,7 +58,10 @@ func TestShouldAttemptAntigravityCreditsFallbackSkipsClaudeAndGPTRoutes(t *testi
 	manager.SetOAuthModelAlias(map[string][]internalconfig.OAuthModelAlias{
 		antigravityModelAliasChannel: {{Name: "claude-opus-4-6", Alias: "opus"}},
 	})
-	quotaErr := &Error{HTTPStatus: http.StatusTooManyRequests, Message: "quota exhausted"}
+	// A plain 429 "quota exhausted" is an Antigravity terminal policy stop
+	// upstream (never credits-eligible), so use the credits-eligible capacity
+	// 503 to exercise the Claude/GPT route guard itself.
+	quotaErr := &Error{HTTPStatus: http.StatusServiceUnavailable, Message: "MODEL_CAPACITY_EXHAUSTED"}
 
 	for _, model := range []string{"claude-opus-4-6", "gpt-5.5", "opus"} {
 		if shouldAttemptAntigravityCreditsFallback(manager, quotaErr, []string{"antigravity"}, model) {
