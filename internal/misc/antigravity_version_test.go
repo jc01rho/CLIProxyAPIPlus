@@ -66,25 +66,26 @@ func TestAntigravityUserAgentIsAgyCLIIdentity(t *testing.T) {
 	}
 }
 
-func TestAntigravityHubUserAgentUsesHubFamily(t *testing.T) {
-	const hub2360UA = "antigravity/hub/2.36.0 (aidev_client; os_type=darwin; arch=arm64; cl=1031268331)"
+func TestAntigravityUserAgentUsesHubFamily(t *testing.T) {
+	const hub2370UA = "antigravity/hub/2.37.0 (aidev_client; os_type=darwin; arch=arm64; cl=1033035865)"
 	for _, tc := range []struct {
 		version string
 		want    string
 	}{
-		{"2.23.0", hub2360UA},
-		{"2.24.0", hub2360UA},
-		{"2.29.0", hub2360UA},
-		{"2.32.1", hub2360UA},
-		{"2.32.2", hub2360UA},
-		{"2.33.0", hub2360UA},
-		{"2.34.0", hub2360UA},
-		{"2.35.0", hub2360UA},
-		{"2.35.1", hub2360UA},
-		{"2.35.2", hub2360UA},
-		{"2.36.0", hub2360UA},
-		{"2.30.0", hub2360UA},
-		{"2.37.0", hub2360UA},
+		{"2.23.0", hub2370UA},
+		{"2.24.0", hub2370UA},
+		{"2.29.0", hub2370UA},
+		{"2.32.1", hub2370UA},
+		{"2.32.2", hub2370UA},
+		{"2.33.0", hub2370UA},
+		{"2.34.0", hub2370UA},
+		{"2.35.0", hub2370UA},
+		{"2.35.1", hub2370UA},
+		{"2.35.2", hub2370UA},
+		{"2.36.0", hub2370UA},
+		{"2.37.0", hub2370UA},
+		{"2.30.0", hub2370UA},
+		{"2.38.0", hub2370UA},
 	} {
 		t.Run(tc.version, func(t *testing.T) {
 			restore := overrideAntigravityVersionCacheForTest(t, tc.version, time.Now().Add(time.Hour))
@@ -110,11 +111,11 @@ func TestAntigravityHubUserAgentPinsUnmappedVersionUsingNumericSemverOrder(t *te
 }
 
 func TestAntigravityFallbackVersionHasMatchingChangelist(t *testing.T) {
-	if antigravityFallbackVersion != "2.36.0" {
-		t.Fatalf("antigravityFallbackVersion = %q, want %q", antigravityFallbackVersion, "2.36.0")
+	if antigravityFallbackVersion != "2.37.0" {
+		t.Fatalf("antigravityFallbackVersion = %q, want %q", antigravityFallbackVersion, "2.37.0")
 	}
-	if gotCL := antigravityHubChangelists[antigravityFallbackVersion]; gotCL != "1031268331" {
-		t.Fatalf("antigravityHubChangelists[%q] = %q, want %q", antigravityFallbackVersion, gotCL, "1031268331")
+	if gotCL := antigravityHubChangelists[antigravityFallbackVersion]; gotCL != "1033035865" {
+		t.Fatalf("antigravityHubChangelists[%q] = %q, want %q", antigravityFallbackVersion, gotCL, "1033035865")
 	}
 }
 
@@ -137,12 +138,12 @@ func TestAntigravityVersionFromUserAgentParsesLegacyFamily(t *testing.T) {
 }
 
 func TestAntigravityVersionFromUserAgentFallbackMatchesPinnedHubVersion(t *testing.T) {
-	restore := overrideAntigravityVersionCacheForTest(t, "2.37.0", time.Now().Add(time.Hour))
+	restore := overrideAntigravityVersionCacheForTest(t, "2.38.0", time.Now().Add(time.Hour))
 	defer restore()
 
 	for _, ua := range []string{"", "custom-client/1.0", "antigravity/hub/ "} {
-		if got := AntigravityVersionFromUserAgent(ua); got != "2.36.0" {
-			t.Fatalf("AntigravityVersionFromUserAgent(%q) = %q, want %q", ua, got, "2.36.0")
+		if got := AntigravityVersionFromUserAgent(ua); got != "2.37.0" {
+			t.Fatalf("AntigravityVersionFromUserAgent(%q) = %q, want %q", ua, got, "2.37.0")
 		}
 	}
 }
@@ -262,7 +263,7 @@ func TestStartAntigravityVersionUpdaterUsesConfiguredProxy(t *testing.T) {
 
 	manifest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/yaml")
-		_, _ = w.Write([]byte("version: 2.37.0\npath: Antigravity-arm64-mac.zip\n"))
+		_, _ = w.Write([]byte("version: 2.38.0\npath: Antigravity-arm64-mac.zip\n"))
 	}))
 	defer manifest.Close()
 
@@ -315,8 +316,8 @@ func TestStartAntigravityVersionUpdaterUsesConfiguredProxy(t *testing.T) {
 	if !proxied.Load() {
 		t.Fatal("expected antigravity manifest lookup to route through configured proxy")
 	}
-	if got := AntigravityLatestVersion(); got != "2.37.0" {
-		t.Fatalf("AntigravityLatestVersion() = %q, want %q", got, "2.37.0")
+	if got := AntigravityLatestVersion(); got != "2.38.0" {
+		t.Fatalf("AntigravityLatestVersion() = %q, want %q", got, "2.38.0")
 	}
 }
 
@@ -390,15 +391,15 @@ func TestStartAntigravityVersionUpdaterLegacyCallPreservesActiveProxiedUpdater(t
 	legacyCancel()
 
 	proxied.Store(false)
-	published.Store("2.36.0")
+	published.Store("2.38.0")
 	trigger <- struct{}{}
 	waitAntigravityVersionRefresh(t, notified)
 
 	if !proxied.Load() {
 		t.Fatal("legacy StartAntigravityVersionUpdater cleared the active updater proxy")
 	}
-	if got := AntigravityLatestVersion(); got != "2.36.0" {
-		t.Fatalf("AntigravityLatestVersion() = %q, want %q", got, "2.36.0")
+	if got := AntigravityLatestVersion(); got != "2.38.0" {
+		t.Fatalf("AntigravityLatestVersion() = %q, want %q", got, "2.38.0")
 	}
 }
 
@@ -409,7 +410,7 @@ func TestStartAntigravityVersionUpdaterRestartsWithNewContext(t *testing.T) {
 	defer restoreProxy()
 
 	var published atomic.Value
-	published.Store("2.37.0")
+	published.Store("2.38.0")
 	manifest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/yaml")
 		version, _ := published.Load().(string)
@@ -426,19 +427,19 @@ func TestStartAntigravityVersionUpdaterRestartsWithNewContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	StartAntigravityVersionUpdaterWithProxy(ctx, "")
 	waitAntigravityVersionRefresh(t, notified)
-	if got := AntigravityLatestVersion(); got != "2.37.0" {
+	if got := AntigravityLatestVersion(); got != "2.38.0" {
 		cancel()
-		t.Fatalf("AntigravityLatestVersion() = %q, want %q", got, "2.37.0")
+		t.Fatalf("AntigravityLatestVersion() = %q, want %q", got, "2.38.0")
 	}
 	cancel()
 
-	published.Store("2.38.0")
+	published.Store("2.39.0")
 	restartCtx, restartCancel := context.WithCancel(context.Background())
 	defer restartCancel()
 	StartAntigravityVersionUpdaterWithProxy(restartCtx, "")
 	waitAntigravityVersionRefresh(t, notified)
-	if got := AntigravityLatestVersion(); got != "2.38.0" {
-		t.Fatalf("AntigravityLatestVersion() = %q, want %q after restart", got, "2.38.0")
+	if got := AntigravityLatestVersion(); got != "2.39.0" {
+		t.Fatalf("AntigravityLatestVersion() = %q, want %q after restart", got, "2.39.0")
 	}
 }
 
@@ -492,7 +493,7 @@ func TestFetchAntigravityLatestVersionInvalidProxyDoesNotFallBackDirect(t *testi
 }
 
 func TestRefreshAntigravityVersionCancelledContextPreservesCache(t *testing.T) {
-	restoreCache := overrideAntigravityVersionCacheForTest(t, "2.37.0", time.Now().Add(time.Hour))
+	restoreCache := overrideAntigravityVersionCacheForTest(t, "2.38.0", time.Now().Add(time.Hour))
 	defer restoreCache()
 	restoreProxy := setAntigravityVersionProxyURLForTest("")
 	defer restoreProxy()
@@ -510,13 +511,13 @@ func TestRefreshAntigravityVersionCancelledContextPreservesCache(t *testing.T) {
 
 	refreshAntigravityVersion(ctx)
 
-	if got := AntigravityLatestVersion(); got != "2.37.0" {
-		t.Fatalf("AntigravityLatestVersion() = %q, want preserved cached %q", got, "2.37.0")
+	if got := AntigravityLatestVersion(); got != "2.38.0" {
+		t.Fatalf("AntigravityLatestVersion() = %q, want preserved cached %q", got, "2.38.0")
 	}
 }
 
-func TestAntigravityVersionMinimumFloor2360(t *testing.T) {
-	t.Run("stale manifest below 2.36.0 floors to 2.36.0 and CL 1031268331", func(t *testing.T) {
+func TestAntigravityVersionMinimumFloor2370(t *testing.T) {
+	t.Run("stale manifest below 2.37.0 floors to 2.37.0 and CL 1033035865", func(t *testing.T) {
 		restoreCache := overrideAntigravityVersionCacheForTest(t, "", time.Time{})
 		defer restoreCache()
 		restoreProxy := setAntigravityVersionProxyURLForTest("")
@@ -533,16 +534,16 @@ func TestAntigravityVersionMinimumFloor2360(t *testing.T) {
 
 		refreshAntigravityVersion(context.Background())
 
-		if got := AntigravityLatestVersion(); got != "2.36.0" {
-			t.Fatalf("AntigravityLatestVersion() = %q, want %q", got, "2.36.0")
+		if got := AntigravityLatestVersion(); got != "2.37.0" {
+			t.Fatalf("AntigravityLatestVersion() = %q, want %q", got, "2.37.0")
 		}
-		wantUA := "antigravity/hub/2.36.0 (aidev_client; os_type=darwin; arch=arm64; cl=1031268331)"
+		wantUA := "antigravity/hub/2.37.0 (aidev_client; os_type=darwin; arch=arm64; cl=1033035865)"
 		if gotUA := AntigravityHubUserAgent(); gotUA != wantUA {
 			t.Fatalf("AntigravityHubUserAgent() = %q, want %q", gotUA, wantUA)
 		}
 	})
 
-	t.Run("newer manifest above 2.36.0 still upgrades", func(t *testing.T) {
+	t.Run("manifest below the 2.37.0 floor keeps the floor", func(t *testing.T) {
 		restoreCache := overrideAntigravityVersionCacheForTest(t, "", time.Time{})
 		defer restoreCache()
 		restoreProxy := setAntigravityVersionProxyURLForTest("")
@@ -550,7 +551,7 @@ func TestAntigravityVersionMinimumFloor2360(t *testing.T) {
 
 		manifest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/yaml")
-			_, _ = w.Write([]byte("version: 2.37.0\npath: Antigravity-arm64-mac.zip\n"))
+			_, _ = w.Write([]byte("version: 2.36.0\npath: Antigravity-arm64-mac.zip\n"))
 		}))
 		defer manifest.Close()
 
@@ -561,6 +562,32 @@ func TestAntigravityVersionMinimumFloor2360(t *testing.T) {
 
 		if got := AntigravityLatestVersion(); got != "2.37.0" {
 			t.Fatalf("AntigravityLatestVersion() = %q, want %q", got, "2.37.0")
+		}
+		wantUA := "antigravity/hub/2.37.0 (aidev_client; os_type=darwin; arch=arm64; cl=1033035865)"
+		if gotUA := AntigravityHubUserAgent(); gotUA != wantUA {
+			t.Fatalf("AntigravityHubUserAgent() = %q, want %q", gotUA, wantUA)
+		}
+	})
+
+	t.Run("newer manifest above 2.37.0 still upgrades", func(t *testing.T) {
+		restoreCache := overrideAntigravityVersionCacheForTest(t, "", time.Time{})
+		defer restoreCache()
+		restoreProxy := setAntigravityVersionProxyURLForTest("")
+		defer restoreProxy()
+
+		manifest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/yaml")
+			_, _ = w.Write([]byte("version: 2.38.0\npath: Antigravity-arm64-mac.zip\n"))
+		}))
+		defer manifest.Close()
+
+		restoreURL := overrideAntigravityVersionURLsForTest(t, manifest.URL)
+		defer restoreURL()
+
+		refreshAntigravityVersion(context.Background())
+
+		if got := AntigravityLatestVersion(); got != "2.38.0" {
+			t.Fatalf("AntigravityLatestVersion() = %q, want %q", got, "2.38.0")
 		}
 	})
 }

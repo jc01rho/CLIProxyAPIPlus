@@ -163,7 +163,12 @@ func (h *BaseAPIHandler) providersForExecution(ctx context.Context, modelName, o
 		}
 		return []string{routeDecision.Provider}, normalizedModel, nil
 	}
-	return h.getRequestDetailsWithOptions(ctx, modelName, allowImageModel, execOptions.AllowSpeechModel)
+	providers, model, errMsg := h.getRequestDetailsWithOptions(ctx, modelName, allowImageModel, execOptions.AllowSpeechModel)
+	if h != nil && h.AuthManager != nil && errMsg != nil && errMsg.StatusCode == http.StatusBadRequest && len(RegisteredModelProviders(modelName, thinking.ParseSuffix(modelName).ModelName)) == 0 {
+		h.AuthManager.EnsureLazyAntigravityCatalog(ctx, modelName)
+		return h.getRequestDetailsWithOptions(ctx, modelName, allowImageModel, execOptions.AllowSpeechModel)
+	}
+	return providers, model, errMsg
 }
 
 func (h *BaseAPIHandler) getRequestDetailsWithOptions(ctx context.Context, modelName string, allowImageModel, allowSpeechModel bool) (providers []string, normalizedModel string, err *interfaces.ErrorMessage) {
