@@ -292,7 +292,7 @@ func AntigravityUserAgentForPlatform(platform string) string {
 	if platform == "host" {
 		platform = runtime.GOOS + "/" + runtime.GOARCH
 	}
-	if osName, arch, ok := strings.Cut(platform, "/"); ok {
+	if osName, arch, ok := strings.Cut(platform, "/"); ok && osName != "" && arch != "" && !strings.Contains(arch, "/") {
 		platformLabel = "os_type=" + osName + "; arch=" + arch
 	}
 	metadata := "aidev_client; " + platformLabel
