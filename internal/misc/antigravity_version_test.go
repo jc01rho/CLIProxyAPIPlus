@@ -606,3 +606,19 @@ func setAntigravityVersionProxyURLForTest(proxyURL string) func() {
 		antigravityVersionMu.Unlock()
 	}
 }
+
+func TestAntigravityUserAgentForPlatform(t *testing.T) {
+	host := "os_type=" + runtime.GOOS + "; arch=" + runtime.GOARCH
+	for _, tc := range []struct{ platform, want string }{
+		{"host", host},
+		{"linux/amd64", "os_type=linux; arch=amd64"},
+		{"/", antigravityHubPlatform},
+		{"linux/", antigravityHubPlatform},
+		{"/amd64", antigravityHubPlatform},
+		{"linux/amd64/extra", antigravityHubPlatform},
+	} {
+		if got := AntigravityUserAgentForPlatform(tc.platform); !strings.Contains(got, tc.want) {
+			t.Errorf("platform=%q UA=%q want to contain %q", tc.platform, got, tc.want)
+		}
+	}
+}
