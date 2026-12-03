@@ -41,6 +41,7 @@ type ClaudeExecutor struct {
 	// maxTokensCapProvider labels the provider in the "max_tokens lowered" log line.
 	maxTokensCapProvider string
 	oauthProfileFetcher  claudeOAuthProfileFetcher
+	oauthTokenRefresher  claudeOAuthTokenRefresher
 	// oauthToolAliases is shared by every ForAPIKey copy of this executor;
 	// constructors allocate it so copies made per request reuse one store.
 	oauthToolAliases *claudeOAuthToolAliasStore

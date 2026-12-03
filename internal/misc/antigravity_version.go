@@ -23,7 +23,7 @@ const (
 	// manifest has not been fetched yet or cannot be reached. Cloud Code rejects
 	// newer models for clients below 2.23.0, so this floor must stay at or above
 	// that version.
-	antigravityFallbackVersion = "2.36.0"
+	antigravityFallbackVersion = "2.37.0"
 	// AntigravityCLIVersion and AntigravityCLIChangeList are the agy CLI build the
 	// reference client (cortexkit/antigravity-auth fingerprint.ts AGY_CLI_VERSION,
 	// AGY_CLI_CHANGE_LIST) reports in every User-Agent.
@@ -55,6 +55,7 @@ var antigravityHubChangelists = map[string]string{
 	"2.35.1": "1029194470",
 	"2.35.2": "1029311855",
 	"2.36.0": "1031268331",
+	"2.37.0": "1033035865",
 }
 
 type antigravityHubUpdaterManifest struct {
@@ -180,9 +181,9 @@ func refreshAntigravityVersion(ctx context.Context) {
 	notifyAntigravityVersionRefreshed()
 }
 
-// clampAntigravityVersionFloor enforces antigravityFallbackVersion (2.36.0) as
+// clampAntigravityVersionFloor enforces antigravityFallbackVersion (2.37.0) as
 // the minimum Hub version floor so stale remote manifests or older cached
-// versions never downgrade below 2.36.0 / CL 1031268331 while newer releases
+// versions never downgrade below 2.37.0 / CL 1033035865 while newer releases
 // continue to upgrade normally.
 func clampAntigravityVersionFloor(version string) string {
 	parsed, ok := parseAntigravitySemVersion(version)
@@ -281,9 +282,20 @@ func AntigravityUserAgent() string {
 // sends it by default any more: every Antigravity request, model discovery and
 // quota RPCs included, carries the agy CLI identity cortexkit/antigravity-auth
 // sends. It stays for operators who pin a Hub identity per auth.
-func AntigravityHubUserAgent() string {
+func AntigravityHubUserAgent() string { return AntigravityUserAgentForPlatform("") }
+
+// AntigravityUserAgentForPlatform returns the Antigravity Hub User-Agent for a platform.
+// "host" resolves to the runtime host; an empty platform keeps the default label.
+func AntigravityUserAgentForPlatform(platform string) string {
 	version, changelist := resolveAntigravityHubVersionAndChangelist(AntigravityLatestVersion())
-	metadata := "aidev_client; " + antigravityHubPlatform
+	platformLabel := antigravityHubPlatform
+	if platform == "host" {
+		platform = runtime.GOOS + "/" + runtime.GOARCH
+	}
+	if osName, arch, ok := strings.Cut(platform, "/"); ok {
+		platformLabel = "os_type=" + osName + "; arch=" + arch
+	}
+	metadata := "aidev_client; " + platformLabel
 	if changelist != "" {
 		metadata += "; cl=" + changelist
 	}

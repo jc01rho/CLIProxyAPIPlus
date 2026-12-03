@@ -174,7 +174,13 @@ func (e *AntigravityExecutor) executeStreamOnce(ctx context.Context, auth *clipr
 	useCredits := cliproxyauth.AntigravityCreditsRequested(ctx) && antigravityCreditsRetryEnabled(e.cfg)
 
 	baseURL := resolveAntigravityRequestBaseURL(auth)
-	httpClient := newAntigravityHTTPClient(ctx, e.cfg, auth, 0)
+	httpClient, releaseTurn := newAntigravityTurnClient(ctx, e.cfg, auth)
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			releaseTurn()
+		}
+	}()
 	httpClient = reporter.TrackHTTPClient(httpClient)
 	httpClient = withAntigravityUserProjectRedirectGuard(httpClient, auth)
 
@@ -425,7 +431,9 @@ func (e *AntigravityExecutor) executeStreamOnce(ctx context.Context, auth *clipr
 	out := make(chan cliproxyexecutor.StreamChunk)
 	headersReady := make(chan http.Header, 1)
 	stopDeliverySupport := usage.SupportStreamDelivery(ctx)
+	handedOff = true
 	go func(initialResp *http.Response, initialAttempt int) {
+		defer releaseTurn()
 		resp := initialResp
 		attempt := initialAttempt
 		activeHeaders := initialResp.Header.Clone()
@@ -865,7 +873,7 @@ func (e *AntigravityExecutor) executeStreamOnce(ctx context.Context, auth *clipr
 				// Filter usage metadata for normal requests so only the terminal chunk retains
 				// client-visible usage statistics; 270s prompt-cache keepalives require early
 				// usageMetadata unmodified so the client can cancel immediately.
-				if !isKeepalive {
+				if !isKeepalive && (e.cfg == nil || !e.cfg.Antigravity.PreserveStreamUsageMetadata) {
 					p = helps.JSONPayload(helps.FilterSSEUsageMetadata(append([]byte("data: "), p...)))
 				}
 				if len(p) == 0 {
@@ -950,7 +958,7 @@ func (e *AntigravityExecutor) executeStreamOnce(ctx context.Context, auth *clipr
 				if isKeepalive {
 					return emitTranslatedPayload(p)
 				}
-				shells, action, finishReason := zeroOutputGuard.Observe(p)
+				shells, action, finishReason := zeroOutputGuard.ObserveWithEarlyUsage(p, e.cfg != nil && e.cfg.Antigravity.PreserveStreamUsageMetadata)
 				switch action {
 				case helps.GeminiZeroOutputContinue:
 					return true
@@ -1402,7 +1410,7 @@ func (e *AntigravityExecutor) executeStreamOnce(ctx context.Context, auth *clipr
 				default:
 					for _, shell := range shells {
 						shellFiltered := shell
-						if !isKeepalive {
+						if !isKeepalive && (e.cfg == nil || !e.cfg.Antigravity.PreserveStreamUsageMetadata) {
 							shellFiltered = helps.JSONPayload(helps.FilterSSEUsageMetadata(append([]byte("data: "), shell...)))
 						}
 						if len(shellFiltered) == 0 {
