@@ -454,20 +454,22 @@ func claudeTurnOriginForEntrypoint(entrypoint string) string {
 	}
 }
 
-// generateBillingHeader creates the x-anthropic-billing-header text block that
-// Claude Code prepends to its system prompt. cch is present only on signed paths.
-// generateBillingHeader builds a stateless billing block. promptIndex is the
-// number of user prompts in the request (claudeCountUserPrompts); a human turn
-// with a cc_prompt_id and a positive count ends with
-// cc_prompt_index=N; cc_turn_index=N; as the Claude Code 2.1.302 wire vectors
-// record. Stateful requests use generateBillingHeaderWithTurn instead.
+// generateBillingHeader creates a stateless x-anthropic-billing-header block,
+// the form Claude Code prepends to its system prompt; cch is present only on
+// signed paths. promptIndex is the number of user prompts in the request. As in
+// the Claude Code 2.1.302 wire vectors, cc_turn_origin=human and its
+// cc_prompt_index=N; cc_turn_index=N; counters are written only for a human
+// turn that carries a cc_prompt_id and a positive prompt count; otherwise no
+// turn origin is emitted. Stateful requests use generateBillingHeaderWithTurn.
 func generateBillingHeader(cchSigning bool, version, messageText, entrypoint, workload string, isSubagent bool, prevReq, promptID string, promptIndex int, turnOrigin ...string) string {
 	origin := ""
 	if len(turnOrigin) > 0 {
 		origin = strings.TrimSpace(turnOrigin[0])
 	}
-	includeTurnCounters := origin == "human" && promptIndex > 0
-	return generateBillingHeaderWithTurn(cchSigning, version, messageText, entrypoint, workload, isSubagent, prevReq, promptID, origin, promptIndex, promptIndex, includeTurnCounters)
+	if origin != "human" || promptID == "" || promptIndex <= 0 {
+		origin = ""
+	}
+	return generateBillingHeaderWithTurn(cchSigning, version, messageText, entrypoint, workload, isSubagent, prevReq, promptID, origin, promptIndex, promptIndex, origin != "")
 }
 
 func generateBillingHeaderWithTurn(cchSigning bool, version, messageText, entrypoint, workload string, isSubagent bool, prevReq, promptID, turnOrigin string, promptIndex, turnIndex int, includeTurnCounters bool) string {
@@ -767,48 +769,8 @@ func claudeCCHFallbackBillingHeader(ctx context.Context, cfg *config.Config, pay
 		isSubagent,
 		prevReq,
 		promptID,
-		claudeCountUserPrompts(payload),
+		0,
 	)
-}
-
-// claudeCountUserPrompts counts user messages that carry anything besides tool
-// results. A tool-result message continues the prompt before it, so its
-// request keeps that prompt's position, as Claude Code's cc_prompt_index does.
-func claudeCountUserPrompts(payload []byte) int {
-	return claudeCountUserPromptsIn(ojson.GetBytesNoCopy(payload, "messages"))
-}
-
-func claudeCountUserPromptsDoc(doc *ojson.Doc) int {
-	if doc == nil {
-		return 0
-	}
-	return claudeCountUserPromptsIn(doc.Get("messages"))
-}
-
-func claudeCountUserPromptsIn(messages ojson.Result) int {
-	count := 0
-	messages.ForEach(func(_, message ojson.Result) bool {
-		if message.Get("role").String() != "user" {
-			return true
-		}
-		content := message.Get("content")
-		if content.IsArray() {
-			blocks := content.Array()
-			onlyToolResults := len(blocks) > 0
-			for _, block := range blocks {
-				if block.Get("type").String() != "tool_result" {
-					onlyToolResults = false
-					break
-				}
-			}
-			if onlyToolResults {
-				return true
-			}
-		}
-		count++
-		return true
-	})
-	return count
 }
 
 func claudeCCHFallbackBillingHeaderDoc(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth, doc *ojson.Doc, entrypoint string) string {

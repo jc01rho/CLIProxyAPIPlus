@@ -488,7 +488,7 @@ func (m *Manager) Execute(ctx context.Context, providers []string, req cliproxye
 			return cliproxyexecutor.Response{}, lastErr
 		}
 		lastErr = m.normalizeSessionAffinityNeverTerminalError(lastErr, normalized, authSelectionModelFromOptions(opts, req.Model), opts)
-		if !continuitySession.terminated && hasAntigravityProvider(normalized) && shouldAttemptAntigravityCreditsFallbackForProvider(m, lastErrProvider, withoutPoolCooldownAnnotation(lastErr), normalized, req.Model) {
+		if !continuitySession.terminated && hasAntigravityProvider(normalized) && shouldAttemptAntigravityCreditsFallbackForRoute(m, lastErrProvider, withoutPoolCooldownAnnotation(lastErr), normalized, req.Model) {
 			if resp, ok, errCredits := m.tryAntigravityCreditsExecute(ctx, req, opts); errCredits != nil {
 				if isTerminalRequestStopError(errCredits) {
 					return cliproxyexecutor.Response{}, unwrapExecutionBoundaryError(errCredits)
@@ -637,7 +637,7 @@ func (m *Manager) ExecuteStream(ctx context.Context, providers []string, req cli
 		lastErrProvider := attemptProviderFromError(lastErr)
 		lastErr = unwrapExecutionBoundaryError(lastErr)
 		lastErr = m.normalizeSessionAffinityNeverTerminalError(lastErr, normalized, authSelectionModelFromOptions(opts, req.Model), opts)
-		if !continuitySession.terminated && hasAntigravityProvider(normalized) && shouldAttemptAntigravityCreditsFallbackForProvider(m, lastErrProvider, withoutPoolCooldownAnnotation(lastErr), normalized, req.Model) {
+		if !continuitySession.terminated && hasAntigravityProvider(normalized) && shouldAttemptAntigravityCreditsFallbackForRoute(m, lastErrProvider, withoutPoolCooldownAnnotation(lastErr), normalized, req.Model) {
 			if result, ok, errCredits := m.tryAntigravityCreditsExecuteStream(ctx, req, opts); errCredits != nil {
 				if isTerminalRequestStopErrorForProvider("antigravity", errCredits) ||
 					isTOSViolationErrorForProvider("antigravity", errCredits) || isAntigravityValidationRequiredError(errCredits) {

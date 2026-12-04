@@ -1998,24 +1998,40 @@ func applyClaudeHeadersWithDeviceProfile(
 			}
 		}
 	}
-	// Claude Code 2.1.302 labels every Messages request with its class and
-	// repeats the billing block's cc_prompt_id; a request without one sends no
-	// prompt-id header. A confirmed native client keeps the values it sent.
-	if !countTokens && !helps.IsClaudeProbeOrHelperRequest(body) {
-		identityHeader("X-Claude-Code-Request-Class", "main")
-		if _, promptID := helps.ExtractClaudeBillingTags(body); promptID != "" {
-			identityHeader("X-Claude-Code-Prompt-Id", promptID)
-		} else if !confirmedClaudeCode {
-			r.Header.Del("X-Claude-Code-Prompt-Id")
+	// Claude Code 2.1.302 labels each main-thread Messages request with
+	// X-Claude-Code-Request-Class "main" and repeats the billing block's
+	// cc_prompt_id in X-Claude-Code-Prompt-Id. Count-token, quota-probe and helper
+	// requests carry neither header (as upstream), and a subagent turn is never
+	// labelled "main". The fork keeps this labelling on every base URL so the
+	// cloaked persona stays identical behind a gateway. A confirmed native client
+	// keeps the values it sent; an unconfirmed caller's prompt id is removed
+	// whenever CPA does not set one itself, including on probe/helper requests.
+	probeOrHelper := helps.IsClaudeProbeOrHelperRequest(body)
+	_, billingPromptID := helps.ExtractClaudeBillingTags(body)
+	labelled := !countTokens && !probeOrHelper
+	if labelled {
+		if !helps.IsClaudeSubagentRequest(incomingHeaders, body) {
+			identityHeader("X-Claude-Code-Request-Class", "main")
 		}
+		if billingPromptID != "" {
+			identityHeader("X-Claude-Code-Prompt-Id", billingPromptID)
+		}
+	}
+	if !confirmedClaudeCode && (!labelled || billingPromptID == "") {
+		deleteHeaderCaseInsensitive(r.Header, "X-Claude-Code-Prompt-Id")
 	}
 	// A first-party main turn to api.anthropic.com that carries a billing
 	// cc_prompt_id also sends the Sandy-Plover list, as current Claude Code does.
-	// Count-token, helper, quota-probe and uncloaked requests never gain it.
-	if isAnthropicBase && !countTokens && !helperProfile && !wirePolicy.Uncloak && !wirePolicy.ExplicitNever && !helps.IsClaudeProbeOrHelperRequest(body) {
-		if _, billingPromptID := helps.ExtractClaudeBillingTags(body); billingPromptID != "" && r.Header.Get("X-Claude-Code-Sandy-Plover") == "" {
-			r.Header.Set("X-Claude-Code-Sandy-Plover", "[]")
+	// A confirmed client's own value (forwarded above) wins over the "[]"
+	// default; any case variant is folded into one canonical entry so the send
+	// boundary emits exactly one x-claude-code-sandy-plover.
+	if isAnthropicBase && labelled && !helperProfile && !wirePolicy.Uncloak && !wirePolicy.ExplicitNever && billingPromptID != "" {
+		sandyPlover := helps.HeaderValueCaseInsensitive(r.Header, "X-Claude-Code-Sandy-Plover")
+		if sandyPlover == "" {
+			sandyPlover = "[]"
 		}
+		deleteHeaderCaseInsensitive(r.Header, "X-Claude-Code-Sandy-Plover")
+		r.Header.Set("X-Claude-Code-Sandy-Plover", sandyPlover)
 	}
 	// Per-request UUID, matches Claude Code's x-client-request-id for first-party API.
 	// identityHeader prefers the incoming value for a confirmed client, so a confirmed
@@ -2243,6 +2259,14 @@ var claudeWireHeaderCasing = map[string]string{
 	"X-Client-Request-Id": "x-client-request-id",
 }
 
+// claudeConditionalWireHeaderCasing holds wire names for headers only some
+// requests carry. They are recased at the same send boundary as
+// claudeWireHeaderCasing but are kept out of that map, whose entries every
+// Messages request is expected to carry.
+var claudeConditionalWireHeaderCasing = map[string]string{
+	"X-Claude-Code-Sandy-Plover": "x-claude-code-sandy-plover",
+}
+
 // applyClaudeWireHeaderCasing restores the header name casing of the real client.
 //
 // CPA negotiates ALPN http/1.1 with Anthropic, so header names reach the server
@@ -2265,13 +2289,15 @@ func applyClaudeWireHeaderCasing(r *http.Request) {
 	if r == nil || r.Header == nil || !isAnthropicUpstreamURL(r.URL) {
 		return
 	}
-	for canonical, wire := range claudeWireHeaderCasing {
-		values, ok := r.Header[canonical]
-		if !ok {
-			continue
+	for _, casing := range []map[string]string{claudeWireHeaderCasing, claudeConditionalWireHeaderCasing} {
+		for canonical, wire := range casing {
+			values, ok := r.Header[canonical]
+			if !ok {
+				continue
+			}
+			delete(r.Header, canonical)
+			r.Header[wire] = values
 		}
-		delete(r.Header, canonical)
-		r.Header[wire] = values
 	}
 }
 
