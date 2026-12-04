@@ -181,3 +181,91 @@ func TestApplyClaudeHeadersWithDeviceProfile_SubagentNotLabelledMain(t *testing.
 		})
 	}
 }
+
+// singleHeaderValue returns the one value stored under any case variant of
+// name, failing when the header is duplicated across case variants.
+func singleHeaderValue(t *testing.T, h http.Header, name string) (string, bool) {
+	t.Helper()
+	keys := headerKeysEqualFold(h, name)
+	switch len(keys) {
+	case 0:
+		return "", false
+	case 1:
+		values := h[keys[0]]
+		if len(values) != 1 {
+			t.Fatalf("%s values = %v, want exactly one", name, values)
+		}
+		return values[0], true
+	default:
+		t.Fatalf("%s duplicated across case variants: %v", name, keys)
+		return "", false
+	}
+}
+
+func TestApplyClaudeHeadersWithDeviceProfile_UnconfirmedCallerIdentityHeadersScrubbed(t *testing.T) {
+	// Caller-supplied identity headers, in both canonical and lowercase form,
+	// already present on the outgoing request and also sent as incoming headers.
+	callerValues := func(h http.Header) {
+		h.Set("X-Claude-Code-Request-Class", "auxiliary")
+		h["x-claude-code-request-class"] = []string{"forged-lowercase"}
+		h.Set("X-Claude-Code-Sandy-Plover", `["caller"]`)
+		h["x-claude-code-sandy-plover"] = []string{`["caller-lowercase"]`}
+		h.Set("X-Claude-Code-Prompt-Id", "forged-prompt")
+	}
+	incoming := http.Header{"User-Agent": {"curl/8.7.1"}}
+	callerValues(incoming)
+
+	for _, tc := range []struct {
+		name, rawURL                     string
+		body                             []byte
+		incoming                         http.Header
+		wantClass, wantSandy, wantPrompt string
+	}{
+		{name: "labelled main turn", rawURL: "https://api.anthropic.com/v1/messages?beta=true", body: firstPartySignalsBody(""), incoming: incoming, wantClass: "main", wantSandy: "[]", wantPrompt: firstPartySignalsPromptID},
+		{name: "quota probe", rawURL: "https://api.anthropic.com/v1/messages?beta=true", body: firstPartySignalsProbeBody(), incoming: incoming},
+		{name: "custom gateway", rawURL: "https://gateway.example.com/v1/messages", body: firstPartySignalsBody(""), incoming: incoming, wantClass: "main", wantPrompt: firstPartySignalsPromptID},
+		{name: "count tokens", rawURL: "https://api.anthropic.com/v1/messages/count_tokens?beta=true", body: firstPartySignalsBody(""), incoming: incoming},
+		{name: "no billing prompt id", rawURL: "https://api.anthropic.com/v1/messages?beta=true", body: []byte(`{"model":"claude-opus-5-5","max_tokens":64,"messages":[{"role":"user","content":"hi"}]}`), incoming: incoming, wantClass: "main"},
+		{name: "subagent turn", rawURL: "https://api.anthropic.com/v1/messages?beta=true", body: firstPartySignalsBody(""), incoming: http.Header{"User-Agent": {"curl/8.7.1"}, "X-Claude-Code-Agent-Id": {"agent-1"}}, wantSandy: "[]", wantPrompt: firstPartySignalsPromptID},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := applyFirstPartySignalsHeaders(t, tc.rawURL, tc.body, &config.Config{}, tc.incoming, false, callerValues)
+			for _, want := range []struct{ name, value string }{
+				{"X-Claude-Code-Request-Class", tc.wantClass},
+				{"X-Claude-Code-Sandy-Plover", tc.wantSandy},
+				{"X-Claude-Code-Prompt-Id", tc.wantPrompt},
+			} {
+				got, present := singleHeaderValue(t, req.Header, want.name)
+				if want.value == "" {
+					if present {
+						t.Fatalf("%s = %q, want the caller-supplied value removed", want.name, got)
+					}
+					continue
+				}
+				if got != want.value {
+					t.Fatalf("%s = %q, want CPA value %q", want.name, got, want.value)
+				}
+			}
+		})
+	}
+}
+
+func TestApplyClaudeHeadersWithDeviceProfile_ConfirmedClientKeepsIdentityHeaders(t *testing.T) {
+	incoming := http.Header{
+		"User-Agent":                  {"claude-cli/2.1.302 (external, cli)"},
+		"X-App":                       {"cli"},
+		"Anthropic-Beta":              {"claude-code-20250219"},
+		"X-Claude-Code-Request-Class": {"auxiliary"},
+		"X-Claude-Code-Sandy-Plover":  {`["kept"]`},
+	}
+	req := applyFirstPartySignalsHeaders(t, "https://api.anthropic.com/v1/messages?beta=true", firstPartySignalsBody(""), &config.Config{}, incoming, true, nil)
+	if got, _ := singleHeaderValue(t, req.Header, "X-Claude-Code-Request-Class"); got != "auxiliary" {
+		t.Fatalf("Request-Class = %q, want the confirmed client's auxiliary", got)
+	}
+	if got, _ := singleHeaderValue(t, req.Header, "X-Claude-Code-Sandy-Plover"); got != `["kept"]` {
+		t.Fatalf("Sandy-Plover = %q, want the confirmed client's [\"kept\"]", got)
+	}
+	if got, _ := singleHeaderValue(t, req.Header, "X-Claude-Code-Prompt-Id"); got != firstPartySignalsPromptID {
+		t.Fatalf("Prompt-Id = %q, want %q", got, firstPartySignalsPromptID)
+	}
+}

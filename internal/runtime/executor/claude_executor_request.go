@@ -2004,8 +2004,14 @@ func applyClaudeHeadersWithDeviceProfile(
 	// requests carry neither header (as upstream), and a subagent turn is never
 	// labelled "main". The fork keeps this labelling on every base URL so the
 	// cloaked persona stays identical behind a gateway. A confirmed native client
-	// keeps the values it sent; an unconfirmed caller's prompt id is removed
-	// whenever CPA does not set one itself, including on probe/helper requests.
+	// keeps the values it sent. An unconfirmed caller never contributes these
+	// identity headers: every case variant is dropped first, so only the values
+	// CPA sets below reach the wire.
+	if !confirmedClaudeCode {
+		for _, name := range []string{"X-Claude-Code-Request-Class", "X-Claude-Code-Prompt-Id", "X-Claude-Code-Sandy-Plover"} {
+			deleteHeaderCaseInsensitive(r.Header, name)
+		}
+	}
 	probeOrHelper := helps.IsClaudeProbeOrHelperRequest(body)
 	_, billingPromptID := helps.ExtractClaudeBillingTags(body)
 	labelled := !countTokens && !probeOrHelper
@@ -2017,16 +2023,17 @@ func applyClaudeHeadersWithDeviceProfile(
 			identityHeader("X-Claude-Code-Prompt-Id", billingPromptID)
 		}
 	}
-	if !confirmedClaudeCode && (!labelled || billingPromptID == "") {
-		deleteHeaderCaseInsensitive(r.Header, "X-Claude-Code-Prompt-Id")
-	}
 	// A first-party main turn to api.anthropic.com that carries a billing
 	// cc_prompt_id also sends the Sandy-Plover list, as current Claude Code does.
 	// A confirmed client's own value (forwarded above) wins over the "[]"
-	// default; any case variant is folded into one canonical entry so the send
-	// boundary emits exactly one x-claude-code-sandy-plover.
+	// default, which an unconfirmed caller always gets; any case variant is
+	// folded into one canonical entry so the send boundary emits exactly one
+	// x-claude-code-sandy-plover.
 	if isAnthropicBase && labelled && !helperProfile && !wirePolicy.Uncloak && !wirePolicy.ExplicitNever && billingPromptID != "" {
-		sandyPlover := helps.HeaderValueCaseInsensitive(r.Header, "X-Claude-Code-Sandy-Plover")
+		sandyPlover := ""
+		if confirmedClaudeCode {
+			sandyPlover = helps.HeaderValueCaseInsensitive(r.Header, "X-Claude-Code-Sandy-Plover")
+		}
 		if sandyPlover == "" {
 			sandyPlover = "[]"
 		}
