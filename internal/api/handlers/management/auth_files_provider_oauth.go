@@ -731,7 +731,7 @@ func applyOAuthRecoveryTargetToRecord(target oauthRecoveryTarget, record *coreau
 	}
 	gotEmail, gotAccountID := authIdentityEmailAndAccountID(record)
 	gotOrgID := authIdentityOrganizationID(record)
-	candidateFileName := firstNonEmpty(strings.TrimSpace(record.FileName), strings.TrimSpace(record.ID))
+	candidateFileName := coreauth.EnsureAuthJSONFileName(firstNonEmpty(strings.TrimSpace(record.FileName), strings.TrimSpace(record.ID)))
 
 	if !matchesOAuthRecoveryTargetWithOrg(target, gotEmail, gotAccountID, gotOrgID, candidateFileName) {
 		return false
@@ -2841,6 +2841,10 @@ func (h *Handler) GetAuthStatus(c *gin.Context) {
 					return
 				}
 				records := pluginLoginPollAuthsWithProvider(host, provider, resp)
+				authDir := h.currentHandlerAuthDir()
+				for _, record := range records {
+					coreauth.NormalizePluginPersistFileName(authDir, record)
+				}
 				if len(records) == 0 {
 					FailOAuthSessionCommit(state, "Authentication failed")
 					c.JSON(http.StatusOK, gin.H{"status": "error", "error": "Authentication failed"})
@@ -3256,7 +3260,7 @@ func (h *Handler) candidatePluginRecordPath(record *coreauth.Auth) string {
 			return p
 		}
 	}
-	name := firstNonEmpty(strings.TrimSpace(record.FileName), strings.TrimSpace(record.ID))
+	name := coreauth.EnsureAuthJSONFileName(firstNonEmpty(strings.TrimSpace(record.FileName), strings.TrimSpace(record.ID)))
 	if name == "" {
 		return ""
 	}

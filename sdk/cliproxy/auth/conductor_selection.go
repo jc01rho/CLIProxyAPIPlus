@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	internalconfig "github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"maps"
 	"math/rand/v2"
 	"net/http"
@@ -14,8 +15,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/copilot"
-	internalconfig "github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
@@ -156,22 +155,35 @@ func (e authSelectionEligibility) allows(auth *Auth, model string) bool {
 	if e.disallowFreeAuth && isFreeCodexAuth(auth) {
 		return false
 	}
-	if !isCopilotAuth(auth) {
-		return !e.decisions
+	return auth.allowsModelProtocol(model, e.decisions)
+}
+
+// DecisionsProvidersForModel resolves the public name against each credential's own routes.
+func (m *Manager) DecisionsProvidersForModel(model string) []string {
+	if m == nil || strings.TrimSpace(model) == "" {
+		return nil
 	}
-	route := publishedModelRouteForAuth(registry.GetGlobalRegistry(), auth, model)
-	native := strings.TrimPrefix(route.SourceModelID, copilot.ModelPrefix)
-	catalog := auth.ActiveCopilotCatalog(time.Now())
-	advertised := catalog.AdvertisesDecisions(native)
-	if e.decisions {
-		return advertised && registry.LookupStaticModelInfoByChannel(native, copilot.Provider) != nil
+	reg := registry.GetGlobalRegistry()
+	eligibility := authSelectionEligibilityForRequest(nil, cliproxyexecutor.Options{SourceFormat: translator.FormatOpenAIDecisions})
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var providers []string
+	for _, auth := range m.auths {
+		if isAuthDisabled(auth) || !eligibility.allows(auth, model) {
+			continue
+		}
+		provider := executorKeyFromAuth(auth)
+		if _, ok := m.executorLocked(provider); ok && m.authSupportsRouteModel(reg, auth, model) && !slices.Contains(providers, provider) {
+			providers = append(providers, provider)
+		}
 	}
-	return !advertised && !copilot.IsDecisionsModel(native)
+	slices.Sort(providers)
+	return providers
 }
 
 func (e authSelectionEligibility) noCandidateError(tried map[string]struct{}) error {
 	if e.decisions && len(tried) == 0 {
-		return &Error{Code: "model_not_found", Message: "no eligible Copilot account supports /v1/decisions for the requested model", HTTPStatus: http.StatusNotFound}
+		return &Error{Code: "model_not_found", Message: "no account supports /v1/decisions for the requested model", HTTPStatus: http.StatusNotFound}
 	}
 	return &Error{Code: "auth_not_found", Message: "no auth available"}
 }
