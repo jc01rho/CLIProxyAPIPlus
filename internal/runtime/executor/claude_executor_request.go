@@ -2001,35 +2001,19 @@ func applyClaudeHeadersWithDeviceProfile(
 	// Claude Code 2.1.302 labels every Messages request with its class and
 	// repeats the billing block's cc_prompt_id; a request without one sends no
 	// prompt-id header. A confirmed native client keeps the values it sent.
-	if !countTokens {
-		requestClass := "main"
-		if helps.IsClaudeProbeOrHelperRequest(body) {
-			requestClass = "auxiliary"
-		}
-		identityHeader("X-Claude-Code-Request-Class", requestClass)
+	if !countTokens && !helps.IsClaudeProbeOrHelperRequest(body) {
+		identityHeader("X-Claude-Code-Request-Class", "main")
 		if _, promptID := helps.ExtractClaudeBillingTags(body); promptID != "" {
 			identityHeader("X-Claude-Code-Prompt-Id", promptID)
 		} else if !confirmedClaudeCode {
 			r.Header.Del("X-Claude-Code-Prompt-Id")
 		}
 	}
-	// Complete first-party Claude Code request headers when sending /v1/messages
-	// upstream to api.anthropic.com under a CLI fingerprint (both cloaked and
-	// passthrough). Real Claude Code omits these when ANTHROPIC_BASE_URL points
-	// to a proxy. Unconfirmed caller values are never forwarded; CPA sets
-	// authoritative defaults instead.
+	// A first-party main turn to api.anthropic.com that carries a billing
+	// cc_prompt_id also sends the Sandy-Plover list, as current Claude Code does.
+	// Count-token, helper, quota-probe and uncloaked requests never gain it.
 	if isAnthropicBase && !countTokens && !helperProfile && !wirePolicy.Uncloak && !wirePolicy.ExplicitNever && !helps.IsClaudeProbeOrHelperRequest(body) {
-		isSubagent := helps.IsClaudeSubagentRequest(incomingHeaders, body)
-		if !isSubagent && r.Header.Get("X-Claude-Code-Request-Class") == "" {
-			r.Header.Set("X-Claude-Code-Request-Class", "main")
-		}
-		_, billingPromptID := helps.ExtractClaudeBillingTags(body)
-		if billingPromptID != "" {
-			r.Header.Set("X-Claude-Code-Prompt-Id", billingPromptID)
-		} else if r.Header.Get("X-Claude-Code-Prompt-Id") == "" {
-			r.Header.Set("X-Claude-Code-Prompt-Id", uuid.NewString())
-		}
-		if r.Header.Get("X-Claude-Code-Sandy-Plover") == "" {
+		if _, billingPromptID := helps.ExtractClaudeBillingTags(body); billingPromptID != "" && r.Header.Get("X-Claude-Code-Sandy-Plover") == "" {
 			r.Header.Set("X-Claude-Code-Sandy-Plover", "[]")
 		}
 	}
@@ -2092,6 +2076,11 @@ func applyClaudeHeadersWithDeviceProfile(
 				}
 			}
 			helps.ApplyClaudeDeviceProfileHeaders(r, deviceProfile, helps.HeaderValueCaseInsensitive(incomingHeaders, "User-Agent"))
+		} else if sdkEntrypoint := helps.ClaudeSDKEntrypointForCloakedUserAgent(incomingHeaders); confirmedClaudeCode && sdkEntrypoint != "" {
+			// A confirmed SDK subclient keeps its entrypoint while its software
+			// tuple is cloaked to the CLI baseline: the billing block reports the
+			// same cc_entrypoint, and the two must agree on the wire.
+			helps.ApplyClaudeDefaultDeviceProfileHeadersWithEntrypoint(r, cfg, sdkEntrypoint)
 		} else {
 			helps.ApplyClaudeDefaultDeviceProfileHeaders(r, cfg)
 		}

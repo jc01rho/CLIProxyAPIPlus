@@ -157,7 +157,7 @@ func mistralVibeSessionID(messages []gjson.Result) string {
 	var raw [16]byte
 	if wrote {
 		sum := h.Sum(nil)
-		copy(raw[:], sum[:16])
+		raw = [16]byte(sum[:16])
 	} else {
 		_, _ = rand.Read(raw[:])
 	}

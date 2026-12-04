@@ -737,6 +737,20 @@ func ShouldCloakNativeSubclientFingerprint(headers http.Header) bool {
 	return entrypoint != "" && entrypoint != "cli" && nativeClaudeEntrypoints[entrypoint]
 }
 
+// ClaudeSDKEntrypointForCloakedUserAgent returns the SDK entrypoint a cloaked
+// native subclient keeps in its User-Agent, or "" when the entrypoint must be
+// replaced by the CLI baseline. An SDK entrypoint (sdk-cli, sdk-ts, sdk-py) is
+// also reported by the billing block's cc_entrypoint, so the User-Agent has to
+// agree with it; editor subclients such as claude-vscode carry no such field
+// and stay fully cloaked.
+func ClaudeSDKEntrypointForCloakedUserAgent(headers http.Header) string {
+	entrypoint, _ := parseClaudeCodeUserAgentDetails(headerValue(headers, "User-Agent"))
+	if strings.HasPrefix(entrypoint, "sdk-") && nativeClaudeEntrypoints[entrypoint] {
+		return entrypoint
+	}
+	return ""
+}
+
 func headerValue(headers http.Header, name string) string {
 	if headers == nil {
 		return ""
