@@ -2956,14 +2956,17 @@ func isAntigravityCreditsEligibleAttemptError(err error) bool {
 // retry through Antigravity credits. routeModel is optional: when given, a
 // Claude/GPT route is never allowed into the credits retry (fork guard).
 func shouldAttemptAntigravityCreditsFallback(m *Manager, lastErr error, providers []string, routeModel ...string) bool {
-	model := ""
-	if len(routeModel) > 0 {
-		model = routeModel[0]
-	}
-	return shouldAttemptAntigravityCreditsFallbackForProvider(m, "", lastErr, providers, model)
+	return shouldAttemptAntigravityCreditsFallbackForProvider(m, "", lastErr, providers, routeModel...)
 }
 
-func shouldAttemptAntigravityCreditsFallbackForProvider(m *Manager, provider string, lastErr error, providers []string, routeModel string) bool {
+// shouldAttemptAntigravityCreditsFallbackForProvider is the provider-aware
+// form of shouldAttemptAntigravityCreditsFallback. routeModel is optional;
+// when given, a Claude/GPT route never enters the credits retry (fork guard).
+func shouldAttemptAntigravityCreditsFallbackForProvider(m *Manager, provider string, lastErr error, providers []string, routeModelOpt ...string) bool {
+	routeModel := ""
+	if len(routeModelOpt) > 0 {
+		routeModel = routeModelOpt[0]
+	}
 	effectiveProvider := antigravityCreditsFallbackProvider(provider, lastErr, providers)
 	if isRequestTerminatedError(lastErr) ||
 		isCredentialTerminatedError(lastErr) ||
