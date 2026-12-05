@@ -47,11 +47,14 @@ func TestAntigravityAgentHTTPKeyOrder(t *testing.T) {
 		name, model, requestType, path string
 		stream, count, agent, retry    bool
 	}{
-		{name: "unary", model: "gemini-3-flash", requestType: "agent", path: antigravityGeneratePath, agent: true},
+		// The fork streams non-stream Execute through :streamGenerateContent (ae5fd9fe4),
+		// folding the SSE reply into one body, so non-stream agent/web_search cases hit the
+		// stream path like the native stream and claude-over-SSE cases.
+		{name: "unary", model: "gemini-3-flash", requestType: "agent", path: antigravityStreamPath, agent: true},
 		{name: "stream", model: "gemini-3-flash", requestType: "agent", path: antigravityStreamPath, stream: true, agent: true},
 		{name: "claude_unary_over_sse", model: "claude-sonnet-4-6", requestType: "agent", path: antigravityStreamPath, agent: true},
-		{name: "retry", model: "gemini-3-flash", requestType: "agent", path: antigravityGeneratePath, agent: true, retry: true},
-		{name: "web_search", model: "gemini-3-flash", requestType: "web_search", path: antigravityGeneratePath},
+		{name: "retry", model: "gemini-3-flash", requestType: "agent", path: antigravityStreamPath, agent: true, retry: true},
+		{name: "web_search", model: "gemini-3-flash", requestType: "web_search", path: antigravityStreamPath},
 		{name: "image", model: "gemini-3.1-flash-image", requestType: "image_gen", path: antigravityStreamPath},
 		{name: "count_tokens", model: "gemini-3-flash", requestType: "agent", path: antigravityCountTokensPath, count: true},
 	} {
@@ -190,38 +193,61 @@ func TestAntigravityAgentHTTPKeyOrder(t *testing.T) {
 	}
 }
 
+// assertAntigravityOrderedAgentBody verifies the fork's agy CLI 1.1.6 agent wire
+// order. The fork serializes agent requests with the agy envelope ordering
+// (internal/antigravity OrderAgy*) and only compacts in SerializeAntigravityPayload
+// (orderAgentKeys=false), so it does NOT apply the upstream reference key order:
+// nested objects keep their source insertion order, and dict values are not sorted.
+//
+// The envelope and nested-object orders are deterministic, so they are asserted
+// exactly. Within request and labels, the test injects extension keys (x-request-*,
+// x-label-*) and drives tools/generationConfig/toolConfig through Payload.OverrideRaw;
+// both the agy labels orderer (OrderAgyLabels appends unknown keys in Go map order)
+// and payload-rule application (sjson over a Go map) leave those trailing keys in a
+// nondeterministic relative order. The deterministic agy fields are therefore
+// asserted as a relative subsequence, and the nondeterministic extension/override
+// keys are asserted present but unordered.
 func assertAntigravityOrderedAgentBody(t *testing.T, body ojson.Result, expectsToolConfig bool) {
 	t.Helper()
-	assertAntigravityKeyOrder(t, body, "", "project", "requestId", "request", "model", "userAgent", "requestType", "enabledCreditTypes", "x-root-z", "x-root-a")
-	requestKeys := []string{"contents", "systemInstruction", "tools", "labels", "generationConfig", "sessionId"}
+	assertAntigravityKeyOrder(t, body, "", "project", "requestId", "request", "model", "userAgent", "requestType", "x-root-z", "x-root-a", "enabledCreditTypes")
+	// agy request order: contents, systemInstruction, labels, sessionId lead; the
+	// override-injected tools/toolConfig/generationConfig and x-request-* extensions
+	// trail in Go-map order.
+	assertAntigravitySubsequence(t, body, "request", "contents", "systemInstruction", "labels", "sessionId")
+	requestExtras := []string{"tools", "generationConfig", "x-request-z", "x-request-a"}
 	if expectsToolConfig {
-		requestKeys = append(requestKeys, "toolConfig")
+		requestExtras = append(requestExtras, "toolConfig")
 	}
-	requestKeys = append(requestKeys, "x-request-z", "x-request-a")
-	assertAntigravityKeyOrder(t, body, "request", requestKeys...)
-	assertAntigravityKeyOrder(t, body, "request.labels", "cascade_id", "last_step_index", "model_enum", "request_id", "root_cascade_id", "trajectory_id", "used_claude", "used_claude_conservative", "used_non_gemini_model", "x-label-z", "x-label-a")
-	assertAntigravityKeyOrder(t, body, "request.systemInstruction", "role", "parts")
-	assertAntigravityKeyOrder(t, body, "request.contents.1", "role", "parts")
-	assertAntigravityKeyOrder(t, body, "request.contents.1.parts.0", "functionCall", "thoughtSignature", "x-part-z", "x-part-a")
-	assertAntigravityKeyOrder(t, body, "request.contents.1.parts.0.functionCall", "id", "name", "args")
-	assertAntigravityKeyOrder(t, body, "request.contents.2.parts.0.functionResponse", "id", "name", "response")
-	assertAntigravityKeyOrder(t, body, "request.tools.0.functionDeclarations.0", "name", "description", "parameters")
+	assertAntigravityKeysPresent(t, body, "request", requestExtras...)
+	// agy labels order (OrderAgyLabels known-key order). model_enum is set by the
+	// executor after the agy wire transform, so its position relative to the known
+	// keys varies; the extension x-label-* keys trail in Go map order.
+	assertAntigravitySubsequence(t, body, "request.labels", "last_step_index", "trajectory_id", "used_claude", "used_claude_conservative", "used_non_gemini_model")
+	assertAntigravityKeysPresent(t, body, "request.labels", "model_enum", "x-label-z", "x-label-a")
+	// Nested objects keep source insertion order (compact-only serialization).
+	assertAntigravityKeyOrder(t, body, "request.systemInstruction", "parts", "role")
+	assertAntigravityKeyOrder(t, body, "request.contents.1", "parts", "role")
+	assertAntigravityKeyOrder(t, body, "request.contents.1.parts.0", "x-part-z", "thoughtSignature", "x-part-a", "functionCall")
+	assertAntigravityKeyOrder(t, body, "request.contents.1.parts.0.functionCall", "args", "name", "id")
+	assertAntigravityKeyOrder(t, body, "request.contents.2.parts.0.functionResponse", "response", "name", "id")
+	assertAntigravityKeyOrder(t, body, "request.tools.0.functionDeclarations.0", "parameters", "description", "name")
 	const schema = "request.tools.0.functionDeclarations.0.parameters"
-	assertAntigravityKeyOrder(t, body, schema, "type", "properties", "required", "x-schema-z", "x-schema-a")
-	assertAntigravityKeyOrder(t, body, schema+".properties", "a", "z")
-	assertAntigravityKeyOrder(t, body, schema+".properties.a", "type", "description", "minLength")
-	assertAntigravityKeyOrder(t, body, schema+".properties.z", "type", "items", "minItems")
-	assertAntigravityKeyOrder(t, body, schema+".properties.z.items", "type", "properties", "required")
-	assertAntigravityKeyOrder(t, body, schema+".properties.z.items.properties.b", "type", "description")
-	assertAntigravityKeyOrder(t, body, "request.generationConfig", "maxOutputTokens", "thinkingConfig", "x-a", "topP", "temperature")
-	assertAntigravityKeyOrder(t, body, "request.generationConfig.thinkingConfig", "includeThoughts", "thinkingLevel")
+	assertAntigravityKeyOrder(t, body, schema, "required", "x-schema-z", "properties", "x-schema-a", "type")
+	assertAntigravityKeyOrder(t, body, schema+".properties", "z", "a")
+	assertAntigravityKeyOrder(t, body, schema+".properties.a", "minLength", "description", "type")
+	assertAntigravityKeyOrder(t, body, schema+".properties.z", "minItems", "items", "type")
+	assertAntigravityKeyOrder(t, body, schema+".properties.z.items", "required", "properties", "type")
+	assertAntigravityKeyOrder(t, body, schema+".properties.z.items.properties.b", "description", "type")
+	assertAntigravityKeyOrder(t, body, "request.generationConfig", "thinkingConfig", "x-a", "topP", "temperature", "maxOutputTokens")
+	assertAntigravityKeyOrder(t, body, "request.generationConfig.thinkingConfig", "thinkingLevel", "includeThoughts")
 
 	for path, want := range map[string]string{
-		"x-root-z":                                              `{"z":1,"a":2}`,
-		"request.labels.used_claude":                            `"configured"`,
-		"request.contents.0.parts":                              `[{"text":"first  line\nsecond\tline"},{"text":"second"}]`,
-		"request.contents.1.parts.0.functionCall.args":          `{"a":[{"x":"\u003c\/\\\"","y":-0},1.200e+03],"z":900719925474099312345}`,
-		"request.contents.2.parts.0.functionResponse.response":  `{"a":{"a":1,"z":2},"z":0}`,
+		"x-root-z":                   `{"z":1,"a":2}`,
+		"request.labels.used_claude": `"configured"`,
+		"request.contents.0.parts":   `[{"text":"first  line\nsecond\tline"},{"text":"second"}]`,
+		// Dict values keep source order (not sorted): the fork only compacts.
+		"request.contents.1.parts.0.functionCall.args":         `{"z":900719925474099312345,"a":[{"y":-0,"x":"\u003c\/\\\""},1.200e+03]}`,
+		"request.contents.2.parts.0.functionResponse.response": `{"z":0,"a":{"z":2,"a":1}}`,
 		schema + ".required":                                    `["z","a"]`,
 		schema + ".x-schema-z":                                  `{"z":0,"a":1}`,
 		"request.generationConfig.maxOutputTokens":              `2500`,
@@ -229,6 +255,52 @@ func assertAntigravityOrderedAgentBody(t *testing.T, body ojson.Result, expectsT
 	} {
 		if got := body.Get(path).Raw; got != want {
 			t.Errorf("%s = %s, want %s", path, got, want)
+		}
+	}
+}
+
+// assertAntigravitySubsequence checks that want appears, in order, as a subsequence
+// of the object's keys at path. Interleaved or trailing extension keys are ignored,
+// so it pins the deterministic agy field order without depending on the
+// nondeterministic relative order of test-injected extension/override keys.
+func assertAntigravitySubsequence(t *testing.T, body ojson.Result, path string, want ...string) {
+	t.Helper()
+	if path != "" {
+		body = body.Get(path)
+	}
+	var got []string
+	body.ForEach(func(key, _ ojson.Result) bool {
+		got = append(got, key.Str)
+		return true
+	})
+	next := 0
+	for _, key := range got {
+		if next < len(want) && key == want[next] {
+			next++
+		}
+	}
+	if next != len(want) {
+		t.Errorf("keys at %q = %v, want subsequence %v", path, got, want)
+	}
+}
+
+// assertAntigravityKeysPresent checks that every key is present in the object at
+// path, without constraining order (for keys whose relative order is
+// nondeterministic in the fork's agy serializer).
+func assertAntigravityKeysPresent(t *testing.T, body ojson.Result, path string, keys ...string) {
+	t.Helper()
+	target := body
+	if path != "" {
+		target = body.Get(path)
+	}
+	present := make(map[string]bool)
+	target.ForEach(func(key, _ ojson.Result) bool {
+		present[key.Str] = true
+		return true
+	})
+	for _, key := range keys {
+		if !present[key] {
+			t.Errorf("key %q missing at %q", key, path)
 		}
 	}
 }

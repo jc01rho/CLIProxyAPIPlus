@@ -3349,7 +3349,13 @@ func TestPrepareGeminiTopLevelReasoningReplayPayloadDoc_AcceptsGroupedSplitFunct
 				wantErr: "content appears before 1 pending functionResponse part(s)",
 			},
 			{
-				name: "excess_split_turns",
+				// Fork behavior: ConvertGeminiRequestToGemini merges the split functionResponse
+				// turns into one aligned user turn (groupGeminiFunctionResponses) and
+				// alignFunctionResponsePartCounts drops the surplus call_3 response that
+				// matches no pending call, so the aligned history (2 responses for 2 calls)
+				// passes pairing validation instead of failing. Asserted directly by
+				// TestConvertGeminiRequestToGemini_DropsExcessSplitResponses.
+				name: "excess_split_turns_dropped",
 				raw: `{
 					"contents": [
 						{"role": "user", "parts": [{"text": "call echo twice"}]},
@@ -3362,7 +3368,7 @@ func TestPrepareGeminiTopLevelReasoningReplayPayloadDoc_AcceptsGroupedSplitFunct
 						{"role": "user", "parts": [{"functionResponse": {"id": "call_3", "name": "echo", "response": {"ok": 3}}}]}
 					]
 				}`,
-				wantErr: "functionResponse count 3 does not match pending functionCall count 2",
+				wantErr: "",
 			},
 			{
 				name: "interleaved_user_function_call_and_response",
@@ -3389,7 +3395,11 @@ func TestPrepareGeminiTopLevelReasoningReplayPayloadDoc_AcceptsGroupedSplitFunct
 				r := cliproxyexecutor.Request{Model: "gemini-4-hydrogen", Payload: raw}
 				o := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatGemini}
 				_, _, _, errPrep := prepareGeminiTopLevelReasoningReplayPayloadDoc(context.Background(), "gemini-4-hydrogen", r, o, d)
-				if errPrep == nil || !strings.Contains(errPrep.Error(), tc.wantErr) {
+				if tc.wantErr == "" {
+					if errPrep != nil {
+						t.Fatalf("expected aligned history to pass validation, got: %v", errPrep)
+					}
+				} else if errPrep == nil || !strings.Contains(errPrep.Error(), tc.wantErr) {
 					t.Fatalf("expected error containing %q, got: %v", tc.wantErr, errPrep)
 				}
 			})
