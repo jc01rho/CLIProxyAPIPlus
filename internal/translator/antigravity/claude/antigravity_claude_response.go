@@ -846,6 +846,16 @@ func buildEncryptedContent(url, title string) string {
 	return base64.StdEncoding.EncodeToString(encoded)
 }
 
+// antigravityTrimmedJSONString returns the trimmed value of field only when it
+// is a JSON string. ojson serializes numbers, booleans, and objects to text, so
+// a bare .String() would accept a wrongly typed field as a URI or title.
+func antigravityTrimmedJSONString(field ojson.Result) string {
+	if field.Type != ojson.String {
+		return ""
+	}
+	return strings.TrimSpace(field.String())
+}
+
 func extractWebSearchFromAntigravity(rawJSON []byte) (string, []map[string]any) {
 	candidate := ojson.GetBytesNoCopy(rawJSON, "response.candidates.0")
 	if !candidate.Exists() {
@@ -858,10 +868,7 @@ func extractWebSearchFromAntigravity(rawJSON []byte) (string, []map[string]any) 
 	query := ""
 	if queries := candidate.Get("groundingMetadata.webSearchQueries"); queries.IsArray() {
 		for _, q := range queries.Array() {
-			if q.Type != ojson.String {
-				continue
-			}
-			if trimmed := strings.TrimSpace(q.String()); trimmed != "" {
+			if trimmed := antigravityTrimmedJSONString(q); trimmed != "" {
 				query = trimmed
 				break
 			}
@@ -882,13 +889,13 @@ func extractWebSearchFromAntigravity(rawJSON []byte) (string, []map[string]any) 
 		if !web.Exists() {
 			continue
 		}
-		url := strings.TrimSpace(web.Get("uri").String())
+		url := antigravityTrimmedJSONString(web.Get("uri"))
 		if url == "" {
-			url = strings.TrimSpace(web.Get("url").String())
+			url = antigravityTrimmedJSONString(web.Get("url"))
 		}
-		title := strings.TrimSpace(web.Get("title").String())
+		title := antigravityTrimmedJSONString(web.Get("title"))
 		if title == "" {
-			title = strings.TrimSpace(web.Get("domain").String())
+			title = antigravityTrimmedJSONString(web.Get("domain"))
 		}
 		if url == "" && title == "" {
 			continue

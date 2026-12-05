@@ -104,7 +104,7 @@ func newAntigravityGroundingHTTP11Client(ctx context.Context, cfg *config.Config
 		if cloned.MaxConnsPerHost <= 0 || cloned.MaxConnsPerHost > antigravityGroundingMaxConcurrency {
 			cloned.MaxConnsPerHost = antigravityGroundingMaxConcurrency
 		}
-		client.Transport = cloned
+		client.Transport = RewrapStreamingIdleTimeout(client.Transport, cloned)
 		cleanup = cloned.CloseIdleConnections
 	}
 	client = httptransport.Decorate(ctx, client)
