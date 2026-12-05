@@ -99,11 +99,14 @@ func TestApplyThinkingWithSourcePayloadPreservesOriginalOnlySummary(t *testing.T
 }
 
 func TestApplyThinkingWithSourcePayload_AntigravityClaudeThinkingDisplayUpdates(t *testing.T) {
-	source := []byte(`{"model":"gemini-3.8-flash-high","max_tokens":4096,"thinking":{"type":"adaptive","display":"updates"},"messages":[{"role":"user","content":"Hello, think first."}]}`)
+	// gemini-3.8-flash-high was removed from the Antigravity catalog; the
+	// tiered variant is the surviving 3.8 Flash entry and keeps the same
+	// low/medium/high level set this contract depends on.
+	source := []byte(`{"model":"gemini-3.8-flash-tiered","max_tokens":4096,"thinking":{"type":"adaptive","display":"updates"},"messages":[{"role":"user","content":"Hello, think first."}]}`)
 	translated := sdktranslator.TranslateRequest(
 		sdktranslator.FormatClaude,
 		sdktranslator.FormatAntigravity,
-		"gemini-3.8-flash-high",
+		"gemini-3.8-flash-tiered",
 		source,
 		false,
 	)
@@ -112,7 +115,7 @@ func TestApplyThinkingWithSourcePayload_AntigravityClaudeThinkingDisplayUpdates(
 		translated,
 		source,
 		source,
-		"gemini-3.8-flash-high",
+		"gemini-3.8-flash-tiered",
 		sdktranslator.FormatClaude.String(),
 		sdktranslator.FormatAntigravity.String(),
 		"antigravity",
@@ -131,11 +134,11 @@ func TestApplyThinkingWithSourcePayload_AntigravityClaudeThinkingDisplayUpdates(
 }
 
 func TestApplyThinkingWithSourcePayload_AntigravityResponsesReasoningSummaryAuto(t *testing.T) {
-	source := []byte(`{"model":"gemini-3.8-flash-high","reasoning":{"effort":"low","summary":"auto"},"input":"hi"}`)
+	source := []byte(`{"model":"gemini-3.8-flash-tiered","reasoning":{"effort":"low","summary":"auto"},"input":"hi"}`)
 	translated := sdktranslator.TranslateRequest(
 		sdktranslator.FormatOpenAIResponse,
 		sdktranslator.FormatAntigravity,
-		"gemini-3.8-flash-high",
+		"gemini-3.8-flash-tiered",
 		source,
 		false,
 	)
@@ -144,7 +147,7 @@ func TestApplyThinkingWithSourcePayload_AntigravityResponsesReasoningSummaryAuto
 		translated,
 		source,
 		source,
-		"gemini-3.8-flash-high",
+		"gemini-3.8-flash-tiered",
 		sdktranslator.FormatOpenAIResponse.String(),
 		sdktranslator.FormatAntigravity.String(),
 		"antigravity",

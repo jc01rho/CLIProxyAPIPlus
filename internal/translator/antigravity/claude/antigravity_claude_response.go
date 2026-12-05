@@ -403,6 +403,7 @@ func ConvertAntigravityResponseToClaude(ctx context.Context, _ string, originalR
 			params.WebSearchTextBuffer.Reset()
 			params.ResponseIndex = appendClaudeWebSearchStreamBlocks(appendEvent, params.ResponseIndex, toolUseID, textContent, groundingMetadata)
 			params.HasWebSearchTool = true
+			params.WebSearchEmitted = true
 			params.WebSearchRequests = 1
 			params.HasContent = true
 			params.HasVisibleOutput = true
@@ -854,7 +855,18 @@ func extractWebSearchFromAntigravity(rawJSON []byte) (string, []map[string]any) 
 		return "", nil
 	}
 
-	query := candidate.Get("groundingMetadata.webSearchQueries.0").String()
+	query := ""
+	if queries := candidate.Get("groundingMetadata.webSearchQueries"); queries.IsArray() {
+		for _, q := range queries.Array() {
+			if q.Type != ojson.String {
+				continue
+			}
+			if trimmed := strings.TrimSpace(q.String()); trimmed != "" {
+				query = trimmed
+				break
+			}
+		}
+	}
 
 	chunks := candidate.Get("groundingChunks")
 	if !chunks.Exists() {
@@ -870,13 +882,13 @@ func extractWebSearchFromAntigravity(rawJSON []byte) (string, []map[string]any) 
 		if !web.Exists() {
 			continue
 		}
-		url := web.Get("uri").String()
+		url := strings.TrimSpace(web.Get("uri").String())
 		if url == "" {
-			url = web.Get("url").String()
+			url = strings.TrimSpace(web.Get("url").String())
 		}
-		title := web.Get("title").String()
+		title := strings.TrimSpace(web.Get("title").String())
 		if title == "" {
-			title = web.Get("domain").String()
+			title = strings.TrimSpace(web.Get("domain").String())
 		}
 		if url == "" && title == "" {
 			continue
