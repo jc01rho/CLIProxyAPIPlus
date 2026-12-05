@@ -445,9 +445,34 @@ func rewriteClaudeBillingHeaderVersionDoc(doc *ojson.Doc, targetVersion string, 
 	return nil
 }
 
-// generateBillingHeader creates the x-anthropic-billing-header text block that
-// Claude Code prepends to its system prompt. cch is present only on signed paths.
+func claudeTurnOriginForEntrypoint(entrypoint string) string {
+	switch strings.ToLower(strings.TrimSpace(entrypoint)) {
+	case config.ClaudeCloakEntrypointSDKCLI, "sdk-ts", "sdk-py":
+		return "sdk"
+	default:
+		return "human"
+	}
+}
+
+// generateBillingHeader creates a stateless x-anthropic-billing-header block,
+// the form Claude Code prepends to its system prompt; cch is present only on
+// signed paths. promptIndex is the number of user prompts in the request. As in
+// the Claude Code 2.1.302 wire vectors, cc_turn_origin=human and its
+// cc_prompt_index=N; cc_turn_index=N; counters are written only for a human
+// turn that carries a cc_prompt_id and a positive prompt count; otherwise no
+// turn origin is emitted. Stateful requests use generateBillingHeaderWithTurn.
 func generateBillingHeader(cchSigning bool, version, messageText, entrypoint, workload string, isSubagent bool, prevReq, promptID string, promptIndex int, turnOrigin ...string) string {
+	origin := ""
+	if len(turnOrigin) > 0 {
+		origin = strings.TrimSpace(turnOrigin[0])
+	}
+	if origin != "human" || promptID == "" || promptIndex <= 0 {
+		origin = ""
+	}
+	return generateBillingHeaderWithTurn(cchSigning, version, messageText, entrypoint, workload, isSubagent, prevReq, promptID, origin, promptIndex, promptIndex, origin != "")
+}
+
+func generateBillingHeaderWithTurn(cchSigning bool, version, messageText, entrypoint, workload string, isSubagent bool, prevReq, promptID, turnOrigin string, promptIndex, turnIndex int, includeTurnCounters bool) string {
 	if entrypoint == "" {
 		entrypoint = "cli"
 	}
@@ -478,14 +503,59 @@ func generateBillingHeader(cchSigning bool, version, messageText, entrypoint, wo
 			b.WriteString(promptID)
 			b.WriteByte(';')
 		}
-		// Claude Code 2.1.302 follows every cc_prompt_id with these three fields and
-		// never sends them without one (anthropic-auth cch.ts buildBillingHeaderValue).
-		if len(turnOrigin) > 0 && turnOrigin[0] == "human" && promptID != "" && promptIndex > 0 {
-			index := strconv.Itoa(promptIndex)
-			b.WriteString(" cc_turn_origin=human; cc_prompt_index=" + index + "; cc_turn_index=" + index + ";")
+		if turnOrigin == "human" || turnOrigin == "sdk" {
+			b.WriteString(" cc_turn_origin=")
+			b.WriteString(turnOrigin)
+			b.WriteByte(';')
+			if includeTurnCounters && promptID != "" {
+				if promptIndex < 0 {
+					promptIndex = 0
+				}
+				if turnIndex < 1 {
+					turnIndex = 1
+				}
+				fmt.Fprintf(&b, " cc_prompt_index=%d; cc_turn_index=%d;", promptIndex, turnIndex)
+			}
 		}
 	}
 	return b.String()
+}
+
+func hasExplicitNativeClaudeSession(incomingHeaders http.Header, payload []byte) bool {
+	if strings.TrimSpace(helps.HeaderValueCaseInsensitive(incomingHeaders, helps.ClaudeCodeSessionHeader)) != "" {
+		return true
+	}
+	userID := ojson.GetBytesNoCopy(payload, "metadata.user_id")
+	if userID.Type == ojson.String {
+		if strings.TrimSpace(ojson.Get(userID.String(), "session_id").String()) != "" {
+			return true
+		}
+	} else if userID.IsObject() {
+		if strings.TrimSpace(userID.Get("session_id").String()) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func hasExplicitNativeClaudeSessionDoc(incomingHeaders http.Header, doc *ojson.Doc) bool {
+	if strings.TrimSpace(helps.HeaderValueCaseInsensitive(incomingHeaders, helps.ClaudeCodeSessionHeader)) != "" {
+		return true
+	}
+	if doc == nil {
+		return false
+	}
+	userID := doc.Get("metadata.user_id")
+	if userID.Type == ojson.String {
+		if strings.TrimSpace(ojson.Get(userID.String(), "session_id").String()) != "" {
+			return true
+		}
+	} else if userID.IsObject() {
+		if strings.TrimSpace(userID.Get("session_id").String()) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func resolveClaudeContinuityTags(
@@ -498,6 +568,7 @@ func resolveClaudeContinuityTags(
 	existingPrevReq, existingPromptID string,
 ) (prevReq, promptID string, cCtx helps.ClaudeContinuityContext, ok bool) {
 	hasExecutionMetadata := helps.ClaudeExecutionMetadataFromContext(ctx)
+	hasContinuitySession := hasExecutionMetadata || (confirmedClaudeCode && hasExplicitNativeClaudeSession(incomingHeaders, payload))
 	sessionID := helps.ClaudeSessionIDFromContext(ctx)
 	if sessionID == "" && auth != nil {
 		sessionID = helps.ClaudeAgentSessionUUIDForRequest(incomingHeaders, payload, payload, confirmedClaudeCode)
@@ -508,24 +579,27 @@ func resolveClaudeContinuityTags(
 
 	credIdentity := claudeDiagnosticsCredentialIdentity(auth)
 	isNewTurn := helps.IsClaudeNewPromptTurn(payload)
-	continuityKey, seq, prevMsgID, storedPrevReq, storedPromptID := helps.BeginClaudeContinuity(credIdentity, sessionID, isNewTurn, existingPromptID)
+	continuityKey, seq, prevMsgID, storedPrevReq, storedPromptID, promptIndex, turnIndex, hasPriorCommitted := helps.BeginClaudeContinuityWithCounters(credIdentity, sessionID, isNewTurn, existingPromptID)
 
 	// The currentDate reminder is pinned to the session on its first request so
 	// a local-midnight flip between requests cannot rewrite it and invalidate
 	// the prompt-cache prefix in front of the whole conversation.
 	pinnedDate := resolveClaudeSessionPinnedDate(cfg, auth, payload, continuityKey, sessionID)
-
 	if existingPromptID != "" {
 		promptID = existingPromptID
-	} else if prevMsgID != "" && storedPromptID != "" && (hasExecutionMetadata || !isNewTurn) {
+	} else if hasPriorCommitted && storedPromptID != "" && (hasContinuitySession || !isNewTurn) {
 		promptID = storedPromptID
-	} else if !hasExecutionMetadata {
+	} else if !hasExecutionMetadata && (!hasContinuitySession || !hasPriorCommitted) {
 		promptID = helps.ClaudeDeterministicPromptID("cpa:prompt:" + claudeBillingFingerprintMessageText(payload))
 	} else {
 		promptID = storedPromptID
 	}
+	if !hasContinuitySession && existingPrevReq == "" && (isNewTurn || !hasPriorCommitted) {
+		promptIndex = 0
+		turnIndex = 1
+	}
 
-	if (hasExecutionMetadata || existingPrevReq != "") && storedPrevReq != "" {
+	if (hasContinuitySession || existingPrevReq != "") && storedPrevReq != "" {
 		prevReq = storedPrevReq
 	} else {
 		prevReq = existingPrevReq
@@ -535,10 +609,12 @@ func resolveClaudeContinuityTags(
 		Key:         continuityKey,
 		Sequence:    seq,
 		PromptID:    promptID,
+		PromptIndex: promptIndex,
+		TurnIndex:   turnIndex,
 		PinnedDate:  pinnedDate,
 		Initialized: true,
 	}
-	if hasExecutionMetadata || existingPrevReq != "" {
+	if hasContinuitySession || existingPrevReq != "" {
 		cCtx.PreviousMessageID = prevMsgID
 		cCtx.PreviousRequestID = storedPrevReq
 	} else {
@@ -561,6 +637,7 @@ func resolveClaudeContinuityTagsDoc(
 		return "", "", helps.ClaudeContinuityContext{}, false
 	}
 	hasExecutionMetadata := helps.ClaudeExecutionMetadataFromContext(ctx)
+	hasContinuitySession := hasExecutionMetadata || (confirmedClaudeCode && hasExplicitNativeClaudeSessionDoc(incomingHeaders, doc))
 	sessionID := helps.ClaudeSessionIDFromContext(ctx)
 	if sessionID == "" && auth != nil {
 		payload := doc.Bytes()
@@ -572,21 +649,24 @@ func resolveClaudeContinuityTagsDoc(
 
 	credIdentity := claudeDiagnosticsCredentialIdentity(auth)
 	isNewTurn := isClaudeNewPromptTurnDoc(doc)
-	continuityKey, seq, prevMsgID, storedPrevReq, storedPromptID := helps.BeginClaudeContinuity(credIdentity, sessionID, isNewTurn, existingPromptID)
+	continuityKey, seq, prevMsgID, storedPrevReq, storedPromptID, promptIndex, turnIndex, hasPriorCommitted := helps.BeginClaudeContinuityWithCounters(credIdentity, sessionID, isNewTurn, existingPromptID)
 
 	pinnedDate := resolveClaudeSessionPinnedDateDoc(cfg, auth, doc, continuityKey, sessionID)
-
 	if existingPromptID != "" {
 		promptID = existingPromptID
-	} else if prevMsgID != "" && storedPromptID != "" && (hasExecutionMetadata || !isNewTurn) {
+	} else if hasPriorCommitted && storedPromptID != "" && (hasContinuitySession || !isNewTurn) {
 		promptID = storedPromptID
-	} else if !hasExecutionMetadata {
+	} else if !hasExecutionMetadata && (!hasContinuitySession || !hasPriorCommitted) {
 		promptID = helps.ClaudeDeterministicPromptID("cpa:prompt:" + claudeBillingFingerprintMessageTextDoc(doc))
 	} else {
 		promptID = storedPromptID
 	}
+	if !hasContinuitySession && existingPrevReq == "" && (isNewTurn || !hasPriorCommitted) {
+		promptIndex = 0
+		turnIndex = 1
+	}
 
-	if (hasExecutionMetadata || existingPrevReq != "") && storedPrevReq != "" {
+	if (hasContinuitySession || existingPrevReq != "") && storedPrevReq != "" {
 		prevReq = storedPrevReq
 	} else {
 		prevReq = existingPrevReq
@@ -596,10 +676,12 @@ func resolveClaudeContinuityTagsDoc(
 		Key:         continuityKey,
 		Sequence:    seq,
 		PromptID:    promptID,
+		PromptIndex: promptIndex,
+		TurnIndex:   turnIndex,
 		PinnedDate:  pinnedDate,
 		Initialized: true,
 	}
-	if hasExecutionMetadata || existingPrevReq != "" {
+	if hasContinuitySession || existingPrevReq != "" {
 		cCtx.PreviousMessageID = prevMsgID
 		cCtx.PreviousRequestID = storedPrevReq
 	} else {
@@ -687,51 +769,11 @@ func claudeCCHFallbackBillingHeader(ctx context.Context, cfg *config.Config, pay
 		isSubagent,
 		prevReq,
 		promptID,
-		claudeCountUserPrompts(payload),
+		0,
 	)
 }
 
-// claudeCountUserPrompts counts user messages that carry anything besides tool
-// results. A tool-result message continues the prompt before it, so its
-// request keeps that prompt's position, as Claude Code's cc_prompt_index does.
-func claudeCountUserPrompts(payload []byte) int {
-	return claudeCountUserPromptsIn(ojson.GetBytesNoCopy(payload, "messages"))
-}
-
-func claudeCountUserPromptsDoc(doc *ojson.Doc) int {
-	if doc == nil {
-		return 0
-	}
-	return claudeCountUserPromptsIn(doc.Get("messages"))
-}
-
-func claudeCountUserPromptsIn(messages ojson.Result) int {
-	count := 0
-	messages.ForEach(func(_, message ojson.Result) bool {
-		if message.Get("role").String() != "user" {
-			return true
-		}
-		content := message.Get("content")
-		if content.IsArray() {
-			blocks := content.Array()
-			onlyToolResults := len(blocks) > 0
-			for _, block := range blocks {
-				if block.Get("type").String() != "tool_result" {
-					onlyToolResults = false
-					break
-				}
-			}
-			if onlyToolResults {
-				return true
-			}
-		}
-		count++
-		return true
-	})
-	return count
-}
-
-func claudeCCHFallbackBillingHeaderDoc(ctx context.Context, cfg *config.Config, doc *ojson.Doc, entrypoint string) string {
+func claudeCCHFallbackBillingHeaderDoc(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth, doc *ojson.Doc, entrypoint string) string {
 	isProbeOrHelper := isClaudeProbeOrHelperRequestDoc(doc)
 	prevReq, promptID := extractClaudeBillingTagsDoc(doc)
 	if !isProbeOrHelper {
@@ -745,7 +787,21 @@ func claudeCCHFallbackBillingHeaderDoc(ctx context.Context, cfg *config.Config, 
 	}
 	incomingHeaders := resolveIncomingClaudeHeaders(ctx, helps.IncomingHeadersFromContext(ctx))
 	isSubagent := isClaudeSubagentRequestDoc(incomingHeaders, doc)
-	return generateBillingHeader(
+	_, authBaseURL := claudeCreds(auth)
+	isFirstPartyUpstream := authBaseURL == "" || isAnthropicUpstreamBase(authBaseURL)
+	turnOrigin := ""
+	includeTurnCounters := false
+	promptIndex := 0
+	turnIndex := 1
+	if !isProbeOrHelper && !isSubagent {
+		turnOrigin = claudeTurnOriginForEntrypoint(entrypoint)
+		includeTurnCounters = isFirstPartyUpstream
+		if continuityCtx := helps.ClaudeContinuityContextFromContext(ctx); continuityCtx != nil && continuityCtx.Initialized {
+			promptIndex = continuityCtx.PromptIndex
+			turnIndex = continuityCtx.TurnIndex
+		}
+	}
+	return generateBillingHeaderWithTurn(
 		true,
 		helps.DefaultClaudeVersion(cfg),
 		claudeBillingFingerprintMessageTextDoc(doc),
@@ -754,8 +810,144 @@ func claudeCCHFallbackBillingHeaderDoc(ctx context.Context, cfg *config.Config, 
 		isSubagent,
 		prevReq,
 		promptID,
-		claudeCountUserPromptsDoc(doc),
+		turnOrigin,
+		promptIndex,
+		turnIndex,
+		includeTurnCounters,
 	)
+}
+
+func extractClaudeBillingTagValue(billingText, key string) string {
+	if !strings.HasPrefix(billingText, "x-anthropic-billing-header:") || key == "" {
+		return ""
+	}
+	needle := key + "="
+	searchFrom := len("x-anthropic-billing-header:")
+	for searchFrom < len(billingText) {
+		rel := strings.Index(billingText[searchFrom:], needle)
+		if rel < 0 {
+			return ""
+		}
+		candidate := searchFrom + rel
+		prev := billingText[candidate-1]
+		if prev == ':' || prev == ';' || prev == ' ' || prev == '\t' {
+			val := billingText[candidate+len(needle):]
+			if end := strings.IndexByte(val, ';'); end >= 0 {
+				val = val[:end]
+			}
+			return strings.TrimSpace(val)
+		}
+		searchFrom = candidate + len(needle)
+	}
+	return ""
+}
+
+// completeClaudePassthroughBillingTurnFieldsDoc restores first-party billing
+// turn fields (cc_prev_req, cc_prompt_id, cc_turn_origin, cc_prompt_index,
+// cc_turn_index) that genuine Claude Code omits when ANTHROPIC_BASE_URL does
+// not point directly to api.anthropic.com. Caller-supplied tags are preserved.
+func completeClaudePassthroughBillingTurnFieldsDoc(
+	ctx context.Context,
+	cfg *config.Config,
+	auth *cliproxyauth.Auth,
+	incomingHeaders http.Header,
+	doc *ojson.Doc,
+	cchSigning bool,
+	defaultEntrypoint string,
+	isProbeOrHelper bool,
+) error {
+	if doc == nil || isProbeOrHelper {
+		return nil
+	}
+	incomingHeaders = resolveIncomingClaudeHeaders(ctx, incomingHeaders)
+	isSubagent := isClaudeSubagentRequestDoc(incomingHeaders, doc)
+	existingPrevReq, existingPromptID := extractClaudeBillingTagsDoc(doc)
+	prevReq, promptID, cCtx, ok := resolveClaudeContinuityTagsDoc(ctx, cfg, auth, incomingHeaders, doc, true, existingPrevReq, existingPromptID)
+	if ok {
+		if continuityCtx := helps.ClaudeContinuityContextFromContext(ctx); continuityCtx != nil {
+			*continuityCtx = cCtx
+		}
+	}
+	if !cchSigning {
+		return nil
+	}
+
+	system := doc.Get("system")
+	var isStringSystem bool
+	var billingText string
+	switch {
+	case system.IsArray():
+		first := doc.Get("system.0.text")
+		if first.Type != ojson.String {
+			return nil
+		}
+		billingText = first.String()
+	case system.Type == ojson.String:
+		isStringSystem = true
+		billingText = system.String()
+	default:
+		return nil
+	}
+	if !strings.HasPrefix(billingText, "x-anthropic-billing-header:") {
+		return nil
+	}
+
+	updated := strings.TrimSpace(billingText)
+	changed := false
+	appendTag := func(key, value string) {
+		if value == "" || extractClaudeBillingTagValue(updated, key) != "" {
+			return
+		}
+		if !strings.HasSuffix(updated, ";") {
+			updated += ";"
+		}
+		updated += " " + key + "=" + value + ";"
+		changed = true
+	}
+
+	appendTag("cc_prev_req", prevReq)
+	appendTag("cc_prompt_id", promptID)
+	if !isSubagent {
+		billingEntrypoint := extractClaudeBillingTagValue(updated, "cc_entrypoint")
+		if billingEntrypoint == "" {
+			billingEntrypoint = defaultEntrypoint
+		}
+		appendTag("cc_turn_origin", claudeTurnOriginForEntrypoint(billingEntrypoint))
+		if extractClaudeBillingTagValue(updated, "cc_prompt_id") != "" {
+			promptIdx := 0
+			turnIdx := 1
+			if ok {
+				promptIdx = cCtx.PromptIndex
+				turnIdx = cCtx.TurnIndex
+			}
+			if promptIdx < 0 {
+				promptIdx = 0
+			}
+			if turnIdx < 1 {
+				turnIdx = 1
+			}
+			appendTag("cc_prompt_index", fmt.Sprintf("%d", promptIdx))
+			appendTag("cc_turn_index", fmt.Sprintf("%d", turnIdx))
+		}
+	}
+	if !changed {
+		return nil
+	}
+	if isStringSystem {
+		block := buildTextBlock(updated, nil)
+		systemArray := make([]byte, 0, len(block)+2)
+		systemArray = append(systemArray, '[')
+		systemArray = append(systemArray, block...)
+		systemArray = append(systemArray, ']')
+		if errSet := doc.SetRawBytes("system", systemArray); errSet != nil {
+			return fmt.Errorf("complete Claude passthrough billing header: %w", errSet)
+		}
+		return nil
+	}
+	if errSet := doc.Set("system.0.text", updated); errSet != nil {
+		return fmt.Errorf("complete Claude passthrough billing header: %w", errSet)
+	}
+	return nil
 }
 
 func isClaudeProbeOrHelperRequestDoc(doc *ojson.Doc) bool {
@@ -1179,16 +1371,56 @@ func checkSystemInstructionsWithOptionsDoc(
 	systemPromptPrefixBlocks []string,
 	turnOrigin ...string,
 ) bool {
+	origin := ""
+	if len(turnOrigin) > 0 {
+		origin = strings.TrimSpace(turnOrigin[0])
+	}
+	explicitFlag := len(turnOrigin) > 1 && turnOrigin[1] == "explicit_cache_mode"
+	return checkSystemInstructionsWithTurnOptionsDoc(
+		doc,
+		strictMode,
+		cchSigning,
+		version,
+		entrypoint,
+		workload,
+		currentDate,
+		isSubagent,
+		prevReq,
+		promptID,
+		origin,
+		0,
+		1,
+		false,
+		keepCallerSystemTopLevel,
+		systemPromptPrefixBlocks,
+		explicitFlag,
+	)
+}
+
+func checkSystemInstructionsWithTurnOptionsDoc(
+	doc *ojson.Doc,
+	strictMode bool,
+	cchSigning bool,
+	version, entrypoint, workload string,
+	currentDate string,
+	isSubagent bool,
+	prevReq, promptID, turnOrigin string,
+	promptIndex, turnIndex int,
+	includeTurnCounters bool,
+	keepCallerSystemTopLevel bool,
+	systemPromptPrefixBlocks []string,
+	explicitFlag bool,
+) bool {
 	if doc == nil {
 		return false
 	}
 	system := doc.Get("system")
 	messageText := claudeBillingFingerprintMessageTextDoc(doc)
 
-	billingText := generateBillingHeader(cchSigning, version, messageText, entrypoint, workload, isSubagent, prevReq, promptID, claudeCountUserPromptsDoc(doc), turnOrigin...)
+	billingText := generateBillingHeaderWithTurn(cchSigning, version, messageText, entrypoint, workload, isSubagent, prevReq, promptID, turnOrigin, promptIndex, turnIndex, includeTurnCounters)
 	billingBlock := buildTextBlock(billingText, nil)
 
-	isExplicit := (len(turnOrigin) > 1 && turnOrigin[1] == "explicit_cache_mode") || isExplicitPromptCacheModeDoc(doc)
+	isExplicit := explicitFlag || isExplicitPromptCacheModeDoc(doc)
 	var agentCC *claudeCacheControl = &claudeCodeCacheControl
 	if isExplicit {
 		agentCC = nil
@@ -3015,6 +3247,8 @@ func applyCloakingInternalDoc(
 	isSubagent := false
 	prevReq := ""
 	promptID := ""
+	promptIndex := 0
+	turnIndex := 1
 	pinnedDate := ""
 	var incomingHeaders http.Header
 	if !isProbeOrHelper {
@@ -3026,6 +3260,8 @@ func applyCloakingInternalDoc(
 		var ok bool
 		prevReq, promptID, cCtx, ok = resolveClaudeContinuityTagsDoc(ctx, cfg, auth, incomingHeaders, doc, confirmedClaudeCode, existingPrevReq, existingPromptID)
 		if ok {
+			promptIndex = cCtx.PromptIndex
+			turnIndex = cCtx.TurnIndex
 			pinnedDate = cCtx.PinnedDate
 			if continuityCtx := helps.ClaudeContinuityContextFromContext(ctx); continuityCtx != nil {
 				*continuityCtx = cCtx
@@ -3043,32 +3279,37 @@ func applyCloakingInternalDoc(
 		stripFirstUserClaudeCodeCurrentDateReminderDoc(doc)
 	}
 
+	effectiveEntrypoint := settings.effectiveEntrypoint()
+	_, authBaseURL := claudeCreds(auth)
+	isFirstPartyUpstream := authBaseURL == "" || isAnthropicUpstreamBase(authBaseURL)
 	turnOrigin := ""
+	includeTurnCounters := false
 	if !isProbeOrHelper && !isSubagent {
-		turnOrigin = "human"
-	}
-	turnOriginArgs := []string{turnOrigin}
-	if isExplicit {
-		turnOriginArgs = append(turnOriginArgs, "explicit_cache_mode")
+		turnOrigin = claudeTurnOriginForEntrypoint(effectiveEntrypoint)
+		includeTurnCounters = isFirstPartyUpstream
 	}
 	prefixBlocks, errPrefix := helps.ResolveClaudeCloakSystemPromptPrefix(settings.systemPromptPrefix, settings.systemPromptPrefixFile)
 	if errPrefix != nil {
 		return false, false, errPrefix
 	}
-	checkSystemInstructionsWithOptionsDoc(
+	checkSystemInstructionsWithTurnOptionsDoc(
 		doc,
 		settings.strictMode,
 		cchSigning,
 		billingVersion,
-		settings.effectiveEntrypoint(),
+		effectiveEntrypoint,
 		workload,
 		pinnedDate,
 		isSubagent,
 		prevReq,
 		promptID,
+		turnOrigin,
+		promptIndex,
+		turnIndex,
+		includeTurnCounters,
 		!policy.OAuth, // OAuth top-level caller prompts trigger Anthropic's third-party classifier (#6432).
 		prefixBlocks,
-		turnOriginArgs...,
+		isExplicit,
 	)
 
 	// Inject cross-model server-side refusal fallbacks only when explicitly

@@ -730,6 +730,17 @@ func ApplyClaudeDefaultDeviceProfileHeaders(r *http.Request, cfg *config.Config)
 	ApplyClaudeDeviceProfileHeaders(r, defaultClaudeDeviceProfile(cfg))
 }
 
+// ApplyClaudeDefaultDeviceProfileHeadersWithEntrypoint applies the baseline
+// device profile but keeps entrypoint in the User-Agent, so a cloaked SDK
+// subclient reports the same entrypoint its billing block carries.
+func ApplyClaudeDefaultDeviceProfileHeadersWithEntrypoint(r *http.Request, cfg *config.Config, entrypoint string) {
+	profile := defaultClaudeDeviceProfile(cfg)
+	if entrypoint != "" {
+		profile.UserAgent = ClaudeUserAgentWithEntrypoint(profile.UserAgent, entrypoint)
+	}
+	ApplyClaudeDeviceProfileHeaders(r, profile)
+}
+
 func ApplyClaudeLegacyDeviceHeaders(r *http.Request, ginHeaders http.Header, cfg *config.Config, confirmedClaudeCode bool, keepNewerVersions ...bool) {
 	if r == nil {
 		return
