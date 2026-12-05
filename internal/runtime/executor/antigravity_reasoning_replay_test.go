@@ -3335,6 +3335,9 @@ func TestPrepareGeminiTopLevelReasoningReplayPayloadDoc_AcceptsGroupedSplitFunct
 			name    string
 			raw     string
 			wantErr string
+			// wantResponseIDs, when non-empty, asserts the functionResponse ids
+			// left in the document handed to the prepare entry point, in order.
+			wantResponseIDs []string
 		}{
 			{
 				name: "empty_parts_boundary",
@@ -3368,7 +3371,8 @@ func TestPrepareGeminiTopLevelReasoningReplayPayloadDoc_AcceptsGroupedSplitFunct
 						{"role": "user", "parts": [{"functionResponse": {"id": "call_3", "name": "echo", "response": {"ok": 3}}}]}
 					]
 				}`,
-				wantErr: "",
+				wantErr:         "",
+				wantResponseIDs: []string{"call_1", "call_2"},
 			},
 			{
 				name: "interleaved_user_function_call_and_response",
@@ -3398,6 +3402,25 @@ func TestPrepareGeminiTopLevelReasoningReplayPayloadDoc_AcceptsGroupedSplitFunct
 				if tc.wantErr == "" {
 					if errPrep != nil {
 						t.Fatalf("expected aligned history to pass validation, got: %v", errPrep)
+					}
+					if len(tc.wantResponseIDs) > 0 {
+						// prepare works in place on doc, so assert the end state of that doc:
+						// the excess split response is really gone, not merely tolerated by
+						// pairing validation.
+						var gotIDs []string
+						for _, turn := range d.Get("contents").Array() {
+							for _, part := range turn.Get("parts").Array() {
+								if resp := part.Get("functionResponse"); resp.Exists() {
+									gotIDs = append(gotIDs, resp.Get("id").String())
+								}
+							}
+						}
+						if len(gotIDs) != len(tc.wantResponseIDs) {
+							t.Fatalf("prepared doc has %d functionResponse parts, want %d (%v); doc=%s", len(gotIDs), len(tc.wantResponseIDs), gotIDs, d.Bytes())
+						}
+						if got, want := strings.Join(gotIDs, ","), strings.Join(tc.wantResponseIDs, ","); got != want {
+							t.Fatalf("functionResponse ids in prepared doc = %q, want %q; doc=%s", got, want, d.Bytes())
+						}
 					}
 				} else if errPrep == nil || !strings.Contains(errPrep.Error(), tc.wantErr) {
 					t.Fatalf("expected error containing %q, got: %v", tc.wantErr, errPrep)

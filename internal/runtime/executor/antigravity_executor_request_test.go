@@ -855,6 +855,39 @@ func TestAntigravityDuplicateJSONKeysCannotLeakServiceAccountOrForeignIDs(t *tes
 		}
 	})
 
+	// Plain "agent" is the default production path (agy CLI wire), so the
+	// duplicate-request service_account guard must hold there too, not only on
+	// the custom_agent envelope. Both duplicate request objects carry a
+	// credential: dedup first-wins keeps the first object, so only the explicit
+	// service_account stripping step can clear it.
+	t.Run("plain agent duplicate outer request objects with service_account in both requests emit zero service_account bytes", func(t *testing.T) {
+		auth := &cliproxyauth.Auth{
+			ID:       "auth-dup-req-sa-agent",
+			Provider: "antigravity",
+			Metadata: map[string]any{"project_id": "proj-dup-sa-agent"},
+		}
+		raw := []byte(`{"requestType":"agent","request":{"service_account":"leaked-sa@example.iam.gserviceaccount.com","contents":[{"role":"user","parts":[{"text":"first"}]}]},"request":{"serviceAccount":"leaked-camel@example.iam.gserviceaccount.com","contents":[{"role":"user","parts":[{"text":"second"}]}]}}`)
+		doc := ojson.NewDoc(raw)
+		finalize := helps.NewPayloadFinalizer(cfg, exec.Identifier(), "gemini-4-carbon-high", "antigravity", "request", raw, cliproxyexecutor.Request{Model: "gemini-4-carbon-high", Payload: raw}, cliproxyexecutor.Options{})
+		ctx := helps.WithPayloadFinalizer(context.Background(), finalize)
+		built, errBuild := exec.buildRequestForModelDocRouted(ctx, auth, "tok-dup-agent", cliproxyauth.AntigravityModelSelection{ID: "gemini-4-carbon-high"}, doc, false, "", "https://example.com", false, "")
+		if errBuild != nil {
+			t.Fatalf("buildRequestForModelDocRouted() error = %v", errBuild)
+		}
+		wire := string(built.payload)
+		for _, forbidden := range []string{"service_account", "serviceAccount", "leaked-sa", "leaked-camel"} {
+			if strings.Contains(wire, forbidden) {
+				t.Fatalf("forbidden substring %q leaked into plain agent wire bytes: %s", forbidden, wire)
+			}
+		}
+		if strings.Count(wire, `"request":`) != 1 {
+			t.Fatalf("expected exactly one request container in plain agent wire bytes, got: %s", wire)
+		}
+		if got := ojson.GetBytes(built.payload, "requestType").String(); got != "agent" {
+			t.Fatalf("requestType = %q, want %q (must exercise the plain agent wire, not custom_agent)", got, "agent")
+		}
+	})
+
 	t.Run("failover payload with duplicate cascade_id and trajectory_id keys in labels leaks zero Account A UUIDs", func(t *testing.T) {
 		authA := &cliproxyauth.Auth{ID: "auth-dup-failover-a", Provider: "antigravity", Metadata: map[string]any{"project_id": "proj-a"}}
 		authB := &cliproxyauth.Auth{ID: "auth-dup-failover-b", Provider: "antigravity", Metadata: map[string]any{"project_id": "proj-b"}}
