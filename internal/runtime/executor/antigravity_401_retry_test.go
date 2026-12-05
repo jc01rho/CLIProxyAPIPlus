@@ -78,7 +78,9 @@ func TestAntigravity401PreFirstByteForceRefreshRetryOnce_Execute(t *testing.T) {
 		}
 	})
 
-	exec := NewAntigravityExecutor(&config.Config{})
+	// This test covers the pre-first-byte 401 retry, not the fork's SSE folding wire
+	// path, so it opts into the upstream :generateContent transport it stubs.
+	exec := newAntigravityExecutorUpstreamNonStream(&config.Config{})
 	auth := newAntigravity401TestAuth("auth-401-exec", "https://ag-401-exec.test", "stale-token-exec", "rt-401-exec")
 	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(rt))
 	payload := []byte(`{"request":{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}}`)
@@ -306,7 +308,9 @@ func TestAntigravity401PreFirstByteForceRefreshRetryOnce_AICodeV1Alpha(t *testin
 			AICodeEndpointMode: config.AntigravityAICodeEndpointModeV1Alpha,
 		},
 	}
-	exec := NewAntigravityExecutor(cfg)
+	// v1alpha inference also folds SSE for non-stream requests by fork default; the
+	// retry contract is what is under test, so use the upstream plain-JSON path.
+	exec := newAntigravityExecutorUpstreamNonStream(cfg)
 	auth := newAntigravity401TestAuth("auth-401-aicode", "", "outer-tok", "rt-401-aicode")
 	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(rt))
 	payload := []byte(`{"request":{"contents":[{"role":"user","parts":[{"text":"hi aicode"}]}]}}`)
@@ -497,7 +501,7 @@ func TestAntigravity401ManagerCoalescesConcurrentRefreshesWithoutFailover(t *tes
 
 	mgr := cliproxyauth.NewManager(nil, selector, nil)
 	mgr.SetConfig(cfg)
-	mgr.RegisterExecutor(NewAntigravityExecutor(cfg))
+	mgr.RegisterExecutor(newAntigravityExecutorUpstreamNonStream(cfg))
 
 	authA := newAntigravity401TestAuth("auth-401-mgr-a", "https://ag-401-mgr-a.test", "stale-mgr-tok", "rt-401-mgr-a")
 	authB := newAntigravity401TestAuth("auth-401-mgr-b", "https://ag-401-mgr-b.test", "valid-b-tok", "rt-401-mgr-b")

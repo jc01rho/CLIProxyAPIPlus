@@ -1,8 +1,9 @@
 package executor
 
-// Fork: project discovery (loadCodeAssist/onboardUser) runs on the production
-// endpoint cloudcode-pa.googleapis.com (sdk/auth FetchAntigravityProjectID), so the
-// discovery URLs of these upstream issue-7751 stubs point there.
+// Fork: project discovery (loadCodeAssist/onboardUser) runs through
+// internal/auth/antigravity (AntigravityAuth.FetchProjectIDWithTier), whose default
+// endpoint is daily-cloudcode-pa.googleapis.com, so the discovery URLs of these
+// upstream issue-7751 stubs point there.
 
 import (
 	"context"
@@ -641,7 +642,7 @@ func TestAntigravityPrepareRequestAuth_ExpiredTokenSingleDiscoveryPreservesTOSAn
 					Header:     http.Header{"Content-Type": {"application/json"}},
 					Body:       io.NopCloser(strings.NewReader(`{"access_token":"refreshed-access-tos","expires_in":3600}`)),
 				}, nil
-			case "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist":
+			case "https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist":
 				call := loadCalls.Add(1)
 				if call == 1 {
 					return &http.Response{
@@ -706,7 +707,7 @@ func TestAntigravityPrepareRequestAuth_ExpiredTokenSingleDiscoveryPreservesTOSAn
 					Header:     http.Header{"Content-Type": {"application/json"}},
 					Body:       io.NopCloser(strings.NewReader(`{"access_token":"refreshed-access-429","expires_in":3600}`)),
 				}, nil
-			case "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist":
+			case "https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist":
 				call := loadCalls.Add(1)
 				if call == 1 {
 					return &http.Response{
