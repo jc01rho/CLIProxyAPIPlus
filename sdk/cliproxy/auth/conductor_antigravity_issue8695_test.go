@@ -259,7 +259,10 @@ func TestIssue8695_AntigravityCreditsFallbackReachableAfterQuota429AndCreditsLoo
 			mode = "stream"
 		}
 		t.Run("multi_account_quota_429_falls_back_to_credits/"+mode, func(t *testing.T) {
-			model := "claude-sonnet-4-6-issue8695-credits-multi-" + mode
+			// The fork keeps a Claude/GPT route out of the credits retry (#21), so
+			// exercise the credits lane through the Anthropic-family alias that the
+			// credits candidate finder admits without tripping the route guard.
+			model := "sonnet-4-6-issue8695-credits-multi-" + mode
 			authAID := "ag-8695-cm-a-" + mode
 			authBID := "ag-8695-cm-b-" + mode
 
@@ -636,7 +639,9 @@ func TestIssue8695_CreditsFallbackExcludesCredentialQuotaAndForcedCooldownWithou
 				mode = "stream"
 			}
 			t.Run(lc.name+"/"+mode, func(t *testing.T) {
-				model := "claude-sonnet-4-6-issue8695-lockout-" + lc.name + "-" + mode
+				// Non-Claude Anthropic-family alias: the credits lane stays reachable
+				// while the route guard (#21) is untouched.
+				model := "sonnet-4-6-issue8695-lockout-" + lc.name + "-" + mode
 				authAID := "ag-8695-lo-a-" + lc.name + "-" + mode
 				authBID := "ag-8695-lo-b-" + lc.name + "-" + mode
 
