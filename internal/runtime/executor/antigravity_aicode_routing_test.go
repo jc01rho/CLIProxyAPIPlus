@@ -90,7 +90,7 @@ func TestAICodeEndpointRoutingAndFallbackToCCPA(t *testing.T) {
 				},
 			},
 		}
-		exec := NewAntigravityExecutor(cfg)
+		exec := newAntigravityExecutorUpstreamNonStream(cfg)
 		ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(rt))
 		hdrs := http.Header{}
 		hdrs.Set("X-Goog-Request-Reason", "interactive_chat")
@@ -168,7 +168,7 @@ func TestAICodeEndpointRoutingAndFallbackToCCPA(t *testing.T) {
 				AICodeEndpointMode: config.AntigravityAICodeEndpointModeV1Alpha,
 			},
 		}
-		exec := NewAntigravityExecutor(cfg)
+		exec := newAntigravityExecutorUpstreamNonStream(cfg)
 		ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(rt))
 		resp, errExec := exec.Execute(ctx, makeTestAuth("env-false"), cliproxyexecutor.Request{
 			Model:   "gemini-2.5-flash",
@@ -238,7 +238,7 @@ func TestAICodeEndpointRoutingAndFallbackToCCPA(t *testing.T) {
 						AICodeEndpointMode: config.AntigravityAICodeEndpointModeV1Alpha,
 					},
 				}
-				exec := NewAntigravityExecutor(cfg)
+				exec := newAntigravityExecutorUpstreamNonStream(cfg)
 				auth := &cliproxyauth.Auth{
 					ID:                "no-proj-" + tc.name,
 					Provider:          "antigravity",
@@ -295,7 +295,7 @@ func TestAICodeEndpointRoutingAndFallbackToCCPA(t *testing.T) {
 				AICodeEndpointMode: config.AntigravityAICodeEndpointModeAuto,
 			},
 		}
-		exec := NewAntigravityExecutor(cfg)
+		exec := newAntigravityExecutorUpstreamNonStream(cfg)
 		authNoProj := &cliproxyauth.Auth{
 			ID:                "no-proj-lazy-discovery",
 			Provider:          "antigravity",
@@ -430,7 +430,7 @@ func TestAICodeEndpointRoutingAndFallbackToCCPA(t *testing.T) {
 				AICodeEndpointMode: config.AntigravityAICodeEndpointModeV1Alpha,
 			},
 		}
-		exec := NewAntigravityExecutor(cfg)
+		exec := newAntigravityExecutorUpstreamNonStream(cfg)
 		ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(rt))
 		streamRes, errStream := exec.ExecuteStream(ctx, makeTestAuth("cont-stays-v1internal"), cliproxyexecutor.Request{
 			Model:   "gemini-2.5-flash",
@@ -507,7 +507,7 @@ func TestAICodeEndpointRoutingAndFallbackToCCPA(t *testing.T) {
 				},
 			},
 		}
-		exec := NewAntigravityExecutor(cfg)
+		exec := newAntigravityExecutorUpstreamNonStream(cfg)
 		ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(rt))
 		resp, errExec := exec.Execute(ctx, makeTestAuth("filter-no-resurrect"), cliproxyexecutor.Request{
 			Model: "gemini-2.5-flash",
@@ -578,7 +578,7 @@ func TestAICodeEndpointRoutingAndFallbackToCCPA(t *testing.T) {
 						AICodeEndpointMode: config.AntigravityAICodeEndpointModeV1Alpha,
 					},
 				}
-				exec := NewAntigravityExecutor(cfg)
+				exec := newAntigravityExecutorUpstreamNonStream(cfg)
 				ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(rt))
 				srcFmt := sdktranslator.FormatGemini
 				if strings.Contains(tc.payload, `"request"`) {
@@ -682,7 +682,7 @@ func TestAICodeEndpointRoutingAndFallbackToCCPA(t *testing.T) {
 						AICodeEndpointMode: config.AntigravityAICodeEndpointModeV1Alpha,
 					},
 				}
-				exec := NewAntigravityExecutor(cfg)
+				exec := newAntigravityExecutorUpstreamNonStream(cfg)
 				auth := &cliproxyauth.Auth{
 					ID:                "cont3-" + name,
 					Provider:          "antigravity",
@@ -796,7 +796,7 @@ func TestAICodeEndpointRoutingAndFallbackToCCPA(t *testing.T) {
 				AICodeEndpointMode: config.AntigravityAICodeEndpointModeV1Alpha,
 			},
 		}
-		exec := NewAntigravityExecutor(cfg)
+		exec := newAntigravityExecutorUpstreamNonStream(cfg)
 		auth := makeTestAuth("sess-preserve-auth")
 		ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(rt))
 
@@ -830,11 +830,13 @@ func TestAICodeEndpointRoutingAndFallbackToCCPA(t *testing.T) {
 			t.Fatalf("session_id alias leaked into v1alpha payload: %s", string(seenBodies[0]))
 		}
 
-		// Direct envelope check without authID preserves the literal incoming session_id.
+		// Direct envelope check without authID: the alias is canonicalized away, and the
+		// fork's agy CLI agent wire derives request.sessionId from the workspace identity
+		// (project_id) rather than forwarding the caller's literal session_id.
 		doc := ojson.NewDocString(`{"session_id":"literal-top-sess-42","request":{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}}`)
 		geminiToAntigravityDocForAuth(doc, cliproxyauth.AntigravityModelSelection{ID: "gemini-2.5-flash"}, "proj-1", nil)
-		if got := doc.Get("request.sessionId").String(); got != "literal-top-sess-42" {
-			t.Fatalf("request.sessionId = %q, want literal-top-sess-42 (doc=%s)", got, doc.String())
+		if got, want := doc.Get("request.sessionId").String(), helps.HashAntigravitySessionID([]byte("proj-1")); got != want {
+			t.Fatalf("request.sessionId = %q, want workspace hash %q (doc=%s)", got, want, doc.String())
 		}
 		if doc.Get("session_id").Exists() || doc.Get("request.session_id").Exists() {
 			t.Fatalf("session_id alias was not removed: %s", doc.String())
@@ -886,7 +888,7 @@ func TestAICodeEndpointRoutingAndFallbackToCCPA(t *testing.T) {
 				},
 			},
 		}
-		execFilter := NewAntigravityExecutor(cfgFilter)
+		execFilter := newAntigravityExecutorUpstreamNonStream(cfgFilter)
 		ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(rt))
 		if _, errExec := execFilter.Execute(ctx, makeTestAuth("filter-topp"), cliproxyexecutor.Request{
 			Model:   "gemini-2.5-flash",
@@ -920,7 +922,7 @@ func TestAICodeEndpointRoutingAndFallbackToCCPA(t *testing.T) {
 				},
 			},
 		}
-		execConflict := NewAntigravityExecutor(cfgConflict)
+		execConflict := newAntigravityExecutorUpstreamNonStream(cfgConflict)
 		_, errConflict := execConflict.Execute(ctx, makeTestAuth("conflict-thinking"), cliproxyexecutor.Request{
 			Model:   "gemini-3-flash",
 			Payload: []byte(`{"request":{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"thinkingConfig":{"thinkingLevel":"HIGH"}}}}`),
@@ -957,7 +959,7 @@ func TestAICodeEndpointRoutingAndFallbackToCCPA(t *testing.T) {
 				},
 			},
 		}
-		execPreserve := NewAntigravityExecutor(cfgPreserve)
+		execPreserve := newAntigravityExecutorUpstreamNonStream(cfgPreserve)
 		if _, errPreserve := execPreserve.Execute(ctx, makeTestAuth("preserve-thinking"), cliproxyexecutor.Request{
 			Model:   "gemini-3-flash",
 			Payload: []byte(`{"request":{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"thinkingConfig":{"thinkingLevel":"HIGH"}}}}`),
@@ -1011,7 +1013,7 @@ func TestAntigravityAICodeMendelAutoAndPreprodRouting(t *testing.T) {
 			}, nil
 		})
 		cfg := &config.Config{Antigravity: config.AntigravityConfig{AICodeEndpointMode: config.AntigravityAICodeEndpointModeAuto}}
-		exec := NewAntigravityExecutor(cfg)
+		exec := newAntigravityExecutorUpstreamNonStream(cfg)
 		authNoProj := makeAuth("auto-cold-start-noproj")
 		delete(authNoProj.Metadata, "project_id")
 		if !exec.ShouldPrepareRequestAuth(authNoProj) {
@@ -1048,7 +1050,7 @@ func TestAntigravityAICodeMendelAutoAndPreprodRouting(t *testing.T) {
 			}, nil
 		})
 		cfg := &config.Config{Antigravity: config.AntigravityConfig{AICodeEndpointMode: config.AntigravityAICodeEndpointModeAuto}}
-		exec := NewAntigravityExecutor(cfg)
+		exec := newAntigravityExecutorUpstreamNonStream(cfg)
 		auth := makeAuth("auto-jetski-false")
 		ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(rt))
 		cliproxyauth.StoreAntigravityModelCatalogFull(ctx, auth, map[string]string{"gemini-2.5-flash": "MODEL_GEMINI_25_FLASH"}, nil, nil, nil, nil, &cliproxyauth.AntigravityAICodeCatalogMetadata{
@@ -1102,7 +1104,7 @@ func TestAntigravityAICodeMendelAutoAndPreprodRouting(t *testing.T) {
 			}
 		})
 		cfg := &config.Config{Antigravity: config.AntigravityConfig{AICodeEndpointMode: config.AntigravityAICodeEndpointModeAuto}}
-		exec := NewAntigravityExecutor(cfg)
+		exec := newAntigravityExecutorUpstreamNonStream(cfg)
 		auth := makeAuth("auto-preprod-on")
 		delete(auth.Metadata, "project_id")
 		ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(rt))
@@ -1163,7 +1165,7 @@ func TestAntigravityAICodeMendelAutoAndPreprodRouting(t *testing.T) {
 			}, nil
 		})
 		cfg := &config.Config{Antigravity: config.AntigravityConfig{AICodeEndpointMode: config.AntigravityAICodeEndpointModeAuto}}
-		exec := NewAntigravityExecutor(cfg)
+		exec := newAntigravityExecutorUpstreamNonStream(cfg)
 		auth := makeAuth("auto-env-override-false")
 		ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(rt))
 		cliproxyauth.StoreAntigravityModelCatalogFull(ctx, auth, map[string]string{"gemini-2.5-flash": "MODEL_GEMINI_25_FLASH"}, nil, nil, nil, nil, &cliproxyauth.AntigravityAICodeCatalogMetadata{
@@ -1258,7 +1260,7 @@ func TestAntigravityAICodeBusinessParentFinalizeBarrierAndFallbackIsolation(t *t
 
 		// 1) Default businessaicode emits parent="projects/biz-proj-42" and normalized X-Goog-User-Project="biz-proj-42".
 		cfgDefault := &config.Config{Antigravity: config.AntigravityConfig{AICodeEndpointMode: config.AntigravityAICodeEndpointModeV1Alpha}}
-		execDefault := NewAntigravityExecutor(cfgDefault)
+		execDefault := newAntigravityExecutorUpstreamNonStream(cfgDefault)
 		if _, errExec := execDefault.Execute(ctx, makeBizAuth("biz-default"), cliproxyexecutor.Request{
 			Model:   "gemini-2.5-flash",
 			Payload: []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`),
@@ -1290,7 +1292,7 @@ func TestAntigravityAICodeBusinessParentFinalizeBarrierAndFallbackIsolation(t *t
 				}},
 			},
 		}
-		execOverride := NewAntigravityExecutor(cfgOverride)
+		execOverride := newAntigravityExecutorUpstreamNonStream(cfgOverride)
 		authOverride := makeBizAuth("biz-override")
 		authOverride.Attributes["aicode_user_tier"] = "default-tier"
 		authOverride.Attributes["aicode_experience"] = "default-exp"
@@ -1330,7 +1332,7 @@ func TestAntigravityAICodeBusinessParentFinalizeBarrierAndFallbackIsolation(t *t
 				}},
 			},
 		}
-		execFilterKeepCredits := NewAntigravityExecutor(cfgFilterKeepCredits)
+		execFilterKeepCredits := newAntigravityExecutorUpstreamNonStream(cfgFilterKeepCredits)
 		authFilterErr := makeBizAuth("biz-filter-err")
 		authFilterErr.Attributes["aicode_user_tier"] = "tier-should-filter"
 		if _, errExec := execFilterKeepCredits.Execute(ctx, authFilterErr, cliproxyexecutor.Request{
@@ -1351,7 +1353,7 @@ func TestAntigravityAICodeBusinessParentFinalizeBarrierAndFallbackIsolation(t *t
 				}},
 			},
 		}
-		execFilter := NewAntigravityExecutor(cfgFilter)
+		execFilter := newAntigravityExecutorUpstreamNonStream(cfgFilter)
 		authFilter := makeBizAuth("biz-filter")
 		authFilter.Attributes["aicode_user_tier"] = "tier-should-filter"
 		if _, errExec := execFilter.Execute(ctx, authFilter, cliproxyexecutor.Request{
@@ -1426,7 +1428,7 @@ func TestAntigravityAICodeCreditsFallbackExperienceEndToEnd(t *testing.T) {
 		}
 	})
 	cfg := &config.Config{Antigravity: config.AntigravityConfig{AICodeEndpointMode: config.AntigravityAICodeEndpointModeV1Alpha}}
-	exec := NewAntigravityExecutor(cfg)
+	exec := newAntigravityExecutorUpstreamNonStream(cfg)
 	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(rt))
 
 	// Case 1: Unmapped model + GOOGLE_ONE_AI credits + SurfaceConfig -> uses SurfaceConfig default experience.
@@ -1860,7 +1862,7 @@ func TestAntigravityAICodeBidirectionalCreditsAndNonEmptyAICodeErrorE2E(t *testi
 			Params: []string{"enabledCreditTypes"},
 		}}},
 	}
-	if _, err := NewAntigravityExecutor(cfgFilterCredits).Execute(ctx, makeAuth("bidir-filter"), cliproxyexecutor.Request{
+	if _, err := newAntigravityExecutorUpstreamNonStream(cfgFilterCredits).Execute(ctx, makeAuth("bidir-filter"), cliproxyexecutor.Request{
 		Model:   "gemini-2.5-flash",
 		Payload: []byte(`{"enabledCreditTypes":["GOOGLE_ONE_AI"],"request":{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}}`),
 	}, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatAntigravity, ResponseFormat: sdktranslator.FormatAntigravity}); err != nil {
@@ -1886,7 +1888,7 @@ func TestAntigravityAICodeBidirectionalCreditsAndNonEmptyAICodeErrorE2E(t *testi
 			Params: map[string]any{"enabledCreditTypes": []any{"GOOGLE_ONE_AI"}},
 		}}},
 	}
-	if _, err := NewAntigravityExecutor(cfgEnableCredits).Execute(ctx, makeAuth("bidir-enable"), cliproxyexecutor.Request{
+	if _, err := newAntigravityExecutorUpstreamNonStream(cfgEnableCredits).Execute(ctx, makeAuth("bidir-enable"), cliproxyexecutor.Request{
 		Model:   "gemini-2.5-flash",
 		Payload: []byte(`{"request":{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}}`),
 	}, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatAntigravity, ResponseFormat: sdktranslator.FormatAntigravity}); err != nil {
@@ -1918,7 +1920,7 @@ func TestAntigravityAICodeBidirectionalCreditsAndNonEmptyAICodeErrorE2E(t *testi
 	}
 	authFiles := makeAuth("bidir-files-err")
 	authFiles.Attributes = map[string]string{"aicode_experience": "exp-mapped"}
-	if _, err := NewAntigravityExecutor(cfgFilterExp).Execute(ctx, authFiles, cliproxyexecutor.Request{
+	if _, err := newAntigravityExecutorUpstreamNonStream(cfgFilterExp).Execute(ctx, authFiles, cliproxyexecutor.Request{
 		Model:   "gemini-2.5-flash",
 		Payload: []byte(`{"aicode":{"files":[{"path":"main.go"}]},"request":{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}}`),
 	}, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatAntigravity, ResponseFormat: sdktranslator.FormatAntigravity}); err == nil || !strings.Contains(err.Error(), "aicode request requires a non-empty experience") {
@@ -1939,7 +1941,7 @@ func TestAntigravityAICodeAutoModePreprodOnlyActivation(t *testing.T) {
 		QuotaExceeded: config.QuotaExceeded{AntigravityCredits: true},
 		Antigravity:   config.AntigravityConfig{AICodeEndpointMode: config.AntigravityAICodeEndpointModeAuto},
 	}
-	exec := NewAntigravityExecutor(cfg)
+	exec := newAntigravityExecutorUpstreamNonStream(cfg)
 	auth := &cliproxyauth.Auth{
 		ID:                "auto-preprod-only",
 		Provider:          "antigravity",
@@ -2090,7 +2092,7 @@ func TestAntigravitySubagentParentCascadeAndTopLevelLabelsE2E(t *testing.T) {
 	})
 	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(rt))
 	cfg := &config.Config{Antigravity: config.AntigravityConfig{AICodeEndpointMode: config.AntigravityAICodeEndpointModeV1Internal}}
-	exec := NewAntigravityExecutor(cfg)
+	exec := newAntigravityExecutorUpstreamNonStream(cfg)
 	auth := &cliproxyauth.Auth{
 		ID:                "subagent-top-labels",
 		Provider:          "antigravity",
@@ -2111,11 +2113,16 @@ func TestAntigravitySubagentParentCascadeAndTopLevelLabelsE2E(t *testing.T) {
 		t.Fatalf("parent Execute error: %v", err)
 	}
 	mu.Lock()
-	parentCascade := ojson.GetBytesNoCopy(seenBodies[0], "request.labels.cascade_id").String()
+	parentBody := seenBodies[0]
 	mu.Unlock()
-	if parentCascade == "" {
-		t.Fatal("expected non-empty parent cascade_id")
+	// The fork's agy CLI agent wire carries the conversation identity in requestId
+	// (agent/<cascade>/<ts>/<trajectory>/<step>), not in a cascade_id label.
+	parentSegments := strings.Split(ojson.GetBytesNoCopy(parentBody, "requestId").String(), "/")
+	if len(parentSegments) != 5 || parentSegments[0] != "agent" || parentSegments[1] == "" {
+		t.Fatalf("parent requestId = %q, want agent/<cascade>/<ts>/<trajectory>/<step> (body=%s)",
+			ojson.GetBytesNoCopy(parentBody, "requestId").String(), string(parentBody))
 	}
+	parentCascade := parentSegments[1]
 
 	// 2) Subagent turn supplies flat top-level labels with parent_cascade_id only (no root_cascade_id, no cascade_id).
 	// Top-level labels must be merged BEFORE ApplyAntigravityAgentEnvelope so parent_cascade_id is preserved,
@@ -2198,7 +2205,7 @@ func TestAntigravityV1InternalDirectAndContinuationNeverLeakV1AlphaFields(t *tes
 			}},
 		},
 	}
-	exec := NewAntigravityExecutor(cfg)
+	exec := newAntigravityExecutorUpstreamNonStream(cfg)
 	auth := &cliproxyauth.Auth{
 		ID:                "v1internal-no-leak",
 		Provider:          "antigravity",
@@ -2704,7 +2711,7 @@ func TestAntigravityV1InternalAnd403FallbackEnabledCreditTypesRulesE2E(t *testin
 				Antigravity: config.AntigravityConfig{AICodeEndpointMode: config.AntigravityAICodeEndpointModeV1Alpha},
 				Payload:     tc.payload,
 			}
-			exec := NewAntigravityExecutor(cfg)
+			exec := newAntigravityExecutorUpstreamNonStream(cfg)
 			ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(rt))
 			auth := makeAuth("ect-fb-" + tc.name)
 			if _, errExec := exec.Execute(ctx, auth, cliproxyexecutor.Request{
@@ -2752,7 +2759,7 @@ func TestAntigravityV1InternalAnd403FallbackEnabledCreditTypesRulesE2E(t *testin
 			},
 		}
 		ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(rt))
-		if _, errExec := NewAntigravityExecutor(cfg).Execute(ctx, makeAuth("ect-direct-enable"), cliproxyexecutor.Request{
+		if _, errExec := newAntigravityExecutorUpstreamNonStream(cfg).Execute(ctx, makeAuth("ect-direct-enable"), cliproxyexecutor.Request{
 			Model:   "gemini-2.5-flash",
 			Payload: []byte(`{"request":{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}}`),
 		}, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatAntigravity, ResponseFormat: sdktranslator.FormatAntigravity}); errExec != nil {
@@ -2826,7 +2833,7 @@ func TestAntigravityAICodeFilterAICodeWithOverrideCreditsConsistentErrorE2E(t *t
 			}},
 		},
 	}
-	_, errOrig := NewAntigravityExecutor(cfgOrigFilter).Execute(ctx, makeAuth("fc-orig"), cliproxyexecutor.Request{
+	_, errOrig := newAntigravityExecutorUpstreamNonStream(cfgOrigFilter).Execute(ctx, makeAuth("fc-orig"), cliproxyexecutor.Request{
 		Model:   "gemini-2.5-flash",
 		Payload: []byte(`{"enabledCreditTypes":["GOOGLE_ONE_AI"],"request":{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}}`),
 	}, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatAntigravity, ResponseFormat: sdktranslator.FormatAntigravity})
@@ -2849,7 +2856,7 @@ func TestAntigravityAICodeFilterAICodeWithOverrideCreditsConsistentErrorE2E(t *t
 			}},
 		},
 	}
-	_, errOverride := NewAntigravityExecutor(cfgOverrideFilter).Execute(ctx, makeAuth("fc-override"), cliproxyexecutor.Request{
+	_, errOverride := newAntigravityExecutorUpstreamNonStream(cfgOverrideFilter).Execute(ctx, makeAuth("fc-override"), cliproxyexecutor.Request{
 		Model:   "gemini-2.5-flash",
 		Payload: []byte(`{"request":{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}}`),
 	}, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatAntigravity, ResponseFormat: sdktranslator.FormatAntigravity})
@@ -2861,7 +2868,7 @@ func TestAntigravityAICodeFilterAICodeWithOverrideCreditsConsistentErrorE2E(t *t
 	}
 
 	// 3) No credits + Filter: ["aicode"] -> cleanly emits top-level model.
-	if _, errNoCredits := NewAntigravityExecutor(cfgOrigFilter).Execute(ctx, makeAuth("fc-nocredits"), cliproxyexecutor.Request{
+	if _, errNoCredits := newAntigravityExecutorUpstreamNonStream(cfgOrigFilter).Execute(ctx, makeAuth("fc-nocredits"), cliproxyexecutor.Request{
 		Model:   "gemini-2.5-flash",
 		Payload: []byte(`{"request":{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}}`),
 	}, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatAntigravity, ResponseFormat: sdktranslator.FormatAntigravity}); errNoCredits != nil {
@@ -3331,7 +3338,7 @@ func TestAntigravityAICodeCrossAliasCreditsFilterE2E(t *testing.T) {
 					}},
 				},
 			}
-			exec := NewAntigravityExecutor(cfg)
+			exec := newAntigravityExecutorUpstreamNonStream(cfg)
 			auth := &cliproxyauth.Auth{
 				ID:                "cross-alias-" + tc.model,
 				Provider:          "antigravity",
@@ -3465,7 +3472,7 @@ func TestAntigravity403FallbackHonorsAICodeEnabledCreditsFilterE2E(t *testing.T)
 			}},
 		},
 	}
-	exec := NewAntigravityExecutor(cfg)
+	exec := newAntigravityExecutorUpstreamNonStream(cfg)
 	auth := &cliproxyauth.Auth{
 		ID:                "fb-filter-aicode-ec",
 		Provider:          "antigravity",
@@ -3588,7 +3595,7 @@ func TestAntigravity403FallbackHonorsOverrideAICodeEnabledCreditsEmptyE2E(t *tes
 			},
 		},
 	}
-	exec := NewAntigravityExecutor(cfg)
+	exec := newAntigravityExecutorUpstreamNonStream(cfg)
 	auth := &cliproxyauth.Auth{
 		ID:                "fb-override-aicode-ec-empty",
 		Provider:          "antigravity",
@@ -3717,7 +3724,7 @@ func TestAntigravity403FallbackHonorsFilterAICodeEnabledCreditsIndexZeroE2E(t *t
 			}},
 		},
 	}
-	exec := NewAntigravityExecutor(cfg)
+	exec := newAntigravityExecutorUpstreamNonStream(cfg)
 	auth := &cliproxyauth.Auth{
 		ID:                "fb-filter-aicode-ec-idx0",
 		Provider:          "antigravity",
@@ -3885,7 +3892,7 @@ func TestAntigravityAICodeExplicitExperienceOverridePreservedWhenCreditsFiltered
 			}},
 		},
 	}
-	exec := NewAntigravityExecutor(cfg)
+	exec := newAntigravityExecutorUpstreamNonStream(cfg)
 	auth := &cliproxyauth.Auth{
 		ID:                "explicit-exp-override-keep",
 		Provider:          "antigravity",
@@ -4003,7 +4010,7 @@ func TestAntigravity403FallbackPreservesConditionalExistPaidCreditsSuppressionE2
 			},
 		},
 	}
-	exec := NewAntigravityExecutor(cfg)
+	exec := newAntigravityExecutorUpstreamNonStream(cfg)
 	auth := &cliproxyauth.Auth{
 		ID:                "fb-cond-exist-suppress-credits",
 		Provider:          "antigravity",
@@ -4097,7 +4104,7 @@ func TestAntigravity403FallbackNormalizedAICodeEnabledCreditsIndexZeroFilterE2E(
 				}},
 			},
 		}
-		exec := NewAntigravityExecutor(cfg)
+		exec := newAntigravityExecutorUpstreamNonStream(cfg)
 		auth := &cliproxyauth.Auth{
 			ID:                "direct-two-credits-idx0",
 			Provider:          "antigravity",
@@ -4194,7 +4201,7 @@ func TestAntigravity403FallbackNormalizedAICodeEnabledCreditsIndexZeroFilterE2E(
 						}},
 					},
 				}
-				exec := NewAntigravityExecutor(cfg)
+				exec := newAntigravityExecutorUpstreamNonStream(cfg)
 				auth := &cliproxyauth.Auth{
 					ID:                "fallback-two-credits-" + tc.name,
 					Provider:          "antigravity",
@@ -4280,7 +4287,7 @@ func TestAntigravity403FallbackSnakeCaseAICodeEnabledCreditsParityE2E(t *testing
 				}},
 			},
 		}
-		exec := NewAntigravityExecutor(cfg)
+		exec := newAntigravityExecutorUpstreamNonStream(cfg)
 		auth := &cliproxyauth.Auth{
 			ID:                "direct-snake-aicode-ec",
 			Provider:          "antigravity",
@@ -4355,7 +4362,7 @@ func TestAntigravityDirectV1InternalConditionalExistDisablesPaidCreditsE2E(t *te
 				}},
 			},
 		}
-		exec := NewAntigravityExecutor(cfg)
+		exec := newAntigravityExecutorUpstreamNonStream(cfg)
 		auth := &cliproxyauth.Auth{
 			ID:                "direct-v1internal-cond-exist-mapped",
 			Provider:          "antigravity",
@@ -4432,7 +4439,7 @@ func TestAntigravityDirectV1InternalConditionalExistDisablesPaidCreditsE2E(t *te
 				}},
 			},
 		}
-		exec := NewAntigravityExecutor(cfg)
+		exec := newAntigravityExecutorUpstreamNonStream(cfg)
 		auth := &cliproxyauth.Auth{
 			ID:                "direct-v1internal-cond-exist-caller",
 			Provider:          "antigravity",
@@ -4506,7 +4513,7 @@ func TestAntigravityDirectV1InternalOverrideEnabledCreditTypesEmptyE2E(t *testin
 			}},
 		},
 	}
-	exec := NewAntigravityExecutor(cfg)
+	exec := newAntigravityExecutorUpstreamNonStream(cfg)
 	auth := &cliproxyauth.Auth{
 		ID:                "direct-v1internal-ect-snake-empty",
 		Provider:          "antigravity",
@@ -4852,7 +4859,7 @@ func TestAntigravityDirectV1InternalUnmappedModelWithInitialCreditsStagesFallbac
 						}},
 					},
 				}
-				exec := NewAntigravityExecutor(cfg)
+				exec := newAntigravityExecutorUpstreamNonStream(cfg)
 				auth := &cliproxyauth.Auth{
 					ID:                "unmapped-initial-credits-" + mode,
 					Provider:          "antigravity",
@@ -4932,7 +4939,7 @@ func TestAntigravityDirectV1InternalUnmappedModelWithInitialCreditsStagesFallbac
 				}},
 			},
 		}
-		exec := NewAntigravityExecutor(cfg)
+		exec := newAntigravityExecutorUpstreamNonStream(cfg)
 		auth := &cliproxyauth.Auth{
 			ID:                "unmapped-surface-default",
 			Provider:          "antigravity",
@@ -5012,7 +5019,7 @@ func TestAntigravityDirectV1InternalUnmappedModelWithInitialCreditsStagesFallbac
 				}},
 			},
 		}
-		exec := NewAntigravityExecutor(cfg)
+		exec := newAntigravityExecutorUpstreamNonStream(cfg)
 		auth := &cliproxyauth.Auth{
 			ID:                "unmapped-no-credits",
 			Provider:          "antigravity",
@@ -5146,7 +5153,7 @@ func TestAntigravityDirectV1InternalSoleAICodeEnabledCreditsUnmappedModelE2E(t *
 							}},
 						},
 					}
-					exec := NewAntigravityExecutor(cfg)
+					exec := newAntigravityExecutorUpstreamNonStream(cfg)
 					auth := &cliproxyauth.Auth{
 						ID:                "unmapped-sole-credit-disable-" + pc.name + "-" + mode,
 						Provider:          "antigravity",
@@ -5210,7 +5217,7 @@ func TestAntigravityDirectV1InternalSoleAICodeEnabledCreditsUnmappedModelE2E(t *
 			cfg := &config.Config{
 				Antigravity: config.AntigravityConfig{AICodeEndpointMode: config.AntigravityAICodeEndpointModeV1Internal},
 			}
-			exec := NewAntigravityExecutor(cfg)
+			exec := newAntigravityExecutorUpstreamNonStream(cfg)
 			auth := &cliproxyauth.Auth{
 				ID:                "unmapped-sole-credit-keep-" + pc.name,
 				Provider:          "antigravity",
@@ -5313,7 +5320,7 @@ func TestAntigravityAICodeInitialCreditsAliasPrecedenceParityE2E(t *testing.T) {
 		cfg := &config.Config{
 			Antigravity: config.AntigravityConfig{AICodeEndpointMode: mode},
 		}
-		exec := NewAntigravityExecutor(cfg)
+		exec := newAntigravityExecutorUpstreamNonStream(cfg)
 		auth := &cliproxyauth.Auth{
 			ID:                "alias-parity-" + authSuffix + "-" + mode,
 			Provider:          "antigravity",
@@ -5479,7 +5486,7 @@ func TestAntigravityHomeDispatchedAICodeTokenHandoffCachingAndScopeDenialE2E(t *
 		Home:        config.HomeConfig{Enabled: true},
 		Antigravity: config.AntigravityConfig{AICodeEndpointMode: config.AntigravityAICodeEndpointModeAuto},
 	}
-	exec := NewAntigravityExecutor(cfg)
+	exec := newAntigravityExecutorUpstreamNonStream(cfg)
 
 	// Home-dispatched sanitized Antigravity credential: NO refresh_token, valid Index + stamped signature grant.
 	auth := &cliproxyauth.Auth{
@@ -6196,7 +6203,7 @@ func TestAntigravityHomePreRequestRefreshGrantVerification(t *testing.T) {
 		Home:        homeCfg,
 		Antigravity: config.AntigravityConfig{AICodeEndpointMode: config.AntigravityAICodeEndpointModeV1Alpha},
 	}
-	exec := NewAntigravityExecutor(cfg)
+	exec := newAntigravityExecutorUpstreamNonStream(cfg)
 	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(rt))
 
 	makeStampedAuth := func(accessToken, grantScope string) *cliproxyauth.Auth {
@@ -7005,7 +7012,7 @@ func TestAICodeLocationNotEligibleAndBackendPermissionDeniedDoNotFallback(t *tes
 			}
 		})
 		cfg := &config.Config{Antigravity: config.AntigravityConfig{AICodeEndpointMode: config.AntigravityAICodeEndpointModeV1Alpha}}
-		exec := NewAntigravityExecutor(cfg)
+		exec := newAntigravityExecutorUpstreamNonStream(cfg)
 		auth := makeAuth("geo-exec")
 		ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(rt))
 
@@ -7087,7 +7094,7 @@ func TestAICodeLocationNotEligibleAndBackendPermissionDeniedDoNotFallback(t *tes
 					}
 				})
 				cfg := &config.Config{Antigravity: config.AntigravityConfig{AICodeEndpointMode: config.AntigravityAICodeEndpointModeV1Alpha}}
-				exec := NewAntigravityExecutor(cfg)
+				exec := newAntigravityExecutorUpstreamNonStream(cfg)
 				auth := makeAuth("stream-" + tc.name)
 				ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(rt))
 
@@ -7160,7 +7167,7 @@ func TestAICodeLocationNotEligibleAndBackendPermissionDeniedDoNotFallback(t *tes
 					}
 				})
 				cfg := &config.Config{Antigravity: config.AntigravityConfig{AICodeEndpointMode: config.AntigravityAICodeEndpointModeV1Alpha}}
-				exec := NewAntigravityExecutor(cfg)
+				exec := newAntigravityExecutorUpstreamNonStream(cfg)
 				auth := makeAuth("struct-" + tc.name)
 				ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(rt))
 
@@ -7179,7 +7186,7 @@ func TestAICodeLocationNotEligibleAndBackendPermissionDeniedDoNotFallback(t *tes
 	})
 
 	t.Run("X-Goog-User-Project omitted for paygo, enterprise cloudcode-pa, and non-AICode Google hosts", func(t *testing.T) {
-		exec := NewAntigravityExecutor(&config.Config{})
+		exec := newAntigravityExecutorUpstreamNonStream(&config.Config{})
 		for _, tc := range []struct {
 			name     string
 			authMode string
@@ -7261,7 +7268,7 @@ func TestAICodeLocationNotEligibleAndBackendPermissionDeniedDoNotFallback(t *tes
 					}
 				})
 				cfg := &config.Config{Antigravity: config.AntigravityConfig{AICodeEndpointMode: config.AntigravityAICodeEndpointModeV1Alpha}}
-				exec := NewAntigravityExecutor(cfg)
+				exec := newAntigravityExecutorUpstreamNonStream(cfg)
 				auth := makeAuth("quota-fb-" + tc.name)
 				ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(rt))
 
@@ -7438,7 +7445,7 @@ func TestAICodeV1InternalOnlyThinkingLevelRouting(t *testing.T) {
 							AICodeEndpointMode: config.AntigravityAICodeEndpointModeV1Alpha,
 						},
 					}
-					exec := NewAntigravityExecutor(cfg)
+					exec := newAntigravityExecutorUpstreamNonStream(cfg)
 					ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(rt))
 					req := cliproxyexecutor.Request{
 						Model:   tc.model,
@@ -7582,7 +7589,7 @@ func TestAICodeV1InternalOnlyThinkingLevelRouting(t *testing.T) {
 						AICodeEndpointMode: config.AntigravityAICodeEndpointModeV1Alpha,
 					},
 				}
-				exec := NewAntigravityExecutor(cfg)
+				exec := newAntigravityExecutorUpstreamNonStream(cfg)
 				ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(rt))
 				_, errExec := exec.Execute(ctx, makePaidAuth("v1only-"+tc.name), cliproxyexecutor.Request{
 					Model:   "gemini-custom-unmapped",
@@ -7679,7 +7686,7 @@ func TestAICodeV1InternalOnlyThinkingLevelRouting(t *testing.T) {
 						AICodeEndpointMode: config.AntigravityAICodeEndpointModeV1Alpha,
 					},
 				}
-				exec := NewAntigravityExecutor(cfg)
+				exec := newAntigravityExecutorUpstreamNonStream(cfg)
 				ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(rt))
 				_, errExec := exec.Execute(ctx, makePaidAuth("v1alpha-keep-"+tc.name), cliproxyexecutor.Request{
 					Model:   tc.model,
@@ -7725,7 +7732,7 @@ func TestAICodeV1InternalOnlyThinkingLevelRouting(t *testing.T) {
 				AICodeEndpointMode: config.AntigravityAICodeEndpointModeV1Alpha,
 			},
 		}
-		exec := NewAntigravityExecutor(cfg)
+		exec := newAntigravityExecutorUpstreamNonStream(cfg)
 		ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(rt))
 		payload := `{"request":{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"thinkingConfig":{"thinkingLevel":"BOGUS"}}}}`
 		_, errExec := exec.Execute(ctx, makePaidAuth("invalid-level"), cliproxyexecutor.Request{
@@ -7783,7 +7790,7 @@ func TestAICodeV1InternalOnlyThinkingLevelRouting(t *testing.T) {
 				AICodeEndpointMode: config.AntigravityAICodeEndpointModeAuto,
 			},
 		}
-		exec := NewAntigravityExecutor(cfg)
+		exec := newAntigravityExecutorUpstreamNonStream(cfg)
 		auth := makePaidAuth("auto-mendel-xhigh")
 		ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(rt))
 		cliproxyauth.StoreAntigravityModelCatalogFull(ctx, auth, map[string]string{"gemini-4-neon-xhigh": "MODEL_GEMINI_4_NEON_XHIGH"}, nil, nil, nil, nil, &cliproxyauth.AntigravityAICodeCatalogMetadata{
