@@ -323,7 +323,8 @@ func TestAntigravityPrepareRequestAuth_FetchesMissingProjectID(t *testing.T) {
 		"expired":      time.Now().Add(1 * time.Hour).Format(time.RFC3339),
 	}}
 	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", antigravityBuildRequestRoundTripper(func(req *http.Request) (*http.Response, error) {
-		if req.URL.String() != "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist" {
+		// Consumer credentials without base_url discover projects on the daily endpoint.
+		if req.URL.String() != "https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist" {
 			t.Fatalf("unexpected project discovery request: %s", req.URL.String())
 		}
 		// X-Goog-Api-Client may be set by shared transport; allow any value
@@ -2028,7 +2029,9 @@ func TestAntigravityAgentSessionIDMatchesFNV1aCascadeIDAndImageGenStepZero(t *te
 		Provider: "antigravity",
 		Metadata: map[string]any{"project_id": "proj-fnv-1"},
 	}
-	payload := []byte(`{"request":{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}}`)
+	// sessionId == fnv1a64(cascade_id) is a Hub agent envelope contract, which the fork
+	// applies to custom_agent; plain "agent" uses the agy CLI workspace session hash.
+	payload := []byte(`{"requestType":"custom_agent","request":{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}}`)
 
 	req, errReq := exec.buildRequest(context.Background(), auth, "tok", "gemini-4-carbon-high", payload, true, "", "https://example.com", "sess-fnv-1")
 	if errReq != nil {
