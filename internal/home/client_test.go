@@ -551,9 +551,14 @@ func TestNewLifetimePreservesClusterFailoverState(t *testing.T) {
 }
 
 func TestEnsureClientsWaitsForPreviousTargetClose(t *testing.T) {
-	client := New(config.HomeConfig{Enabled: true, Host: "next.example.com", Port: 8327})
+	// A literal IP keeps redis client construction off the DNS path: go-redis
+	// resolves hostnames with a 2s budget while building the client, which made
+	// this test's continuation budget depend on resolver latency.
+	client := New(config.HomeConfig{Enabled: true, Host: "127.0.0.1", Port: 8327})
 	closing := make(chan struct{})
+	client.mu.Lock()
 	client.closing = closing
+	client.mu.Unlock()
 	done := make(chan error, 1)
 	go func() {
 		done <- client.ensureClients()

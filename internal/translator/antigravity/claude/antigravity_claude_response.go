@@ -403,6 +403,7 @@ func ConvertAntigravityResponseToClaude(ctx context.Context, _ string, originalR
 			params.WebSearchTextBuffer.Reset()
 			params.ResponseIndex = appendClaudeWebSearchStreamBlocks(appendEvent, params.ResponseIndex, toolUseID, textContent, groundingMetadata)
 			params.HasWebSearchTool = true
+			params.WebSearchEmitted = true
 			params.WebSearchRequests = 1
 			params.HasContent = true
 			params.HasVisibleOutput = true
@@ -845,6 +846,16 @@ func buildEncryptedContent(url, title string) string {
 	return base64.StdEncoding.EncodeToString(encoded)
 }
 
+// antigravityTrimmedJSONString returns the trimmed value of field only when it
+// is a JSON string. ojson serializes numbers, booleans, and objects to text, so
+// a bare .String() would accept a wrongly typed field as a URI or title.
+func antigravityTrimmedJSONString(field ojson.Result) string {
+	if field.Type != ojson.String {
+		return ""
+	}
+	return strings.TrimSpace(field.String())
+}
+
 func extractWebSearchFromAntigravity(rawJSON []byte) (string, []map[string]any) {
 	candidate := ojson.GetBytesNoCopy(rawJSON, "response.candidates.0")
 	if !candidate.Exists() {
@@ -854,7 +865,15 @@ func extractWebSearchFromAntigravity(rawJSON []byte) (string, []map[string]any) 
 		return "", nil
 	}
 
-	query := candidate.Get("groundingMetadata.webSearchQueries.0").String()
+	query := ""
+	if queries := candidate.Get("groundingMetadata.webSearchQueries"); queries.IsArray() {
+		for _, q := range queries.Array() {
+			if trimmed := antigravityTrimmedJSONString(q); trimmed != "" {
+				query = trimmed
+				break
+			}
+		}
+	}
 
 	chunks := candidate.Get("groundingChunks")
 	if !chunks.Exists() {
@@ -870,13 +889,13 @@ func extractWebSearchFromAntigravity(rawJSON []byte) (string, []map[string]any) 
 		if !web.Exists() {
 			continue
 		}
-		url := web.Get("uri").String()
+		url := antigravityTrimmedJSONString(web.Get("uri"))
 		if url == "" {
-			url = web.Get("url").String()
+			url = antigravityTrimmedJSONString(web.Get("url"))
 		}
-		title := web.Get("title").String()
+		title := antigravityTrimmedJSONString(web.Get("title"))
 		if title == "" {
-			title = web.Get("domain").String()
+			title = antigravityTrimmedJSONString(web.Get("domain"))
 		}
 		if url == "" && title == "" {
 			continue

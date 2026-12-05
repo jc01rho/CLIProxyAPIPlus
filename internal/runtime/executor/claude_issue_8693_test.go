@@ -558,7 +558,15 @@ func TestClaudeExecutor_FirstPartySignalBoundaries_Issue8693(t *testing.T) {
 		}
 	})
 
-	t.Run("custom gateway does not synthesize first-party headers, turn counters, or passthrough beta/diagnostics additions", func(t *testing.T) {
+	// Fork persona (claude_executor_request.go: "The fork keeps this labelling on every
+	// base URL so the cloaked persona stays identical behind a gateway"): a labelled main
+	// turn carries X-Claude-Code-Request-Class "main" and, when the billing block has a
+	// cc_prompt_id, X-Claude-Code-Prompt-Id on a custom gateway too. This matches the fork
+	// test TestClaudeExecutor_CloakedOpus55PairsFallbackAndBetas, which requires both on a
+	// cloaked OAuth request to a local httptest base_url. X-Claude-Code-Sandy-Plover stays
+	// first-party only (isAnthropicBase), and turn counters, first-party-only betas, and
+	// diagnostics are still never synthesized on a custom gateway.
+	t.Run("custom gateway keeps cloaked identity labelling but omits sandy-plover, turn counters, and beta/diagnostics additions", func(t *testing.T) {
 		var seenHeaders http.Header
 		var seenBody []byte
 		transport := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
@@ -585,12 +593,23 @@ func TestClaudeExecutor_FirstPartySignalBoundaries_Issue8693(t *testing.T) {
 		}); errExec != nil {
 			t.Fatalf("Execute(cloaked gw) error = %v", errExec)
 		}
-		for _, hdr := range []string{"X-Claude-Code-Request-Class", "X-Claude-Code-Prompt-Id", "X-Claude-Code-Sandy-Plover"} {
-			if got := helps.HeaderValueCaseInsensitive(seenHeaders, hdr); got != "" {
-				t.Errorf("custom gateway cloaked unexpectedly sent %s = %q", hdr, got)
-			}
-		}
 		billing := ojson.GetBytes(seenBody, "system.0.text").String()
+		// Fork persona: the cloaked main turn keeps Request-Class "main" and repeats the
+		// cloaked billing block's cc_prompt_id behind the gateway.
+		if got := helps.HeaderValueCaseInsensitive(seenHeaders, "X-Claude-Code-Request-Class"); got != "main" {
+			t.Errorf("custom gateway cloaked X-Claude-Code-Request-Class = %q, want main", got)
+		}
+		cloakedPromptID := extractBillingTagValueFor8693(billing, "cc_prompt_id")
+		if cloakedPromptID == "" {
+			t.Fatalf("custom gateway cloaked billing missing cc_prompt_id: %q", billing)
+		}
+		if got := helps.HeaderValueCaseInsensitive(seenHeaders, "X-Claude-Code-Prompt-Id"); got != cloakedPromptID {
+			t.Errorf("custom gateway cloaked X-Claude-Code-Prompt-Id = %q, want billing cc_prompt_id %q", got, cloakedPromptID)
+		}
+		// Sandy-Plover stays first-party only (api.anthropic.com), never on a custom gateway.
+		if got := helps.HeaderValueCaseInsensitive(seenHeaders, "X-Claude-Code-Sandy-Plover"); got != "" {
+			t.Errorf("custom gateway cloaked unexpectedly sent X-Claude-Code-Sandy-Plover = %q", got)
+		}
 		if strings.Contains(billing, "cc_prompt_index=") || strings.Contains(billing, "cc_turn_index=") {
 			t.Errorf("custom gateway cloaked billing should not include turn counters: %q", billing)
 		}
@@ -618,7 +637,13 @@ func TestClaudeExecutor_FirstPartySignalBoundaries_Issue8693(t *testing.T) {
 		}); errExec != nil {
 			t.Fatalf("Execute(passthrough gw) error = %v", errExec)
 		}
-		for _, hdr := range []string{"X-Claude-Code-Request-Class", "X-Claude-Code-Prompt-Id", "X-Claude-Code-Sandy-Plover"} {
+		// Fork persona: a confirmed passthrough main turn still carries Request-Class "main"
+		// on the gateway. Its billing block has no cc_prompt_id, so Prompt-Id stays absent,
+		// and Sandy-Plover stays first-party only.
+		if got := helps.HeaderValueCaseInsensitive(seenHeaders, "X-Claude-Code-Request-Class"); got != "main" {
+			t.Errorf("custom gateway passthrough X-Claude-Code-Request-Class = %q, want main", got)
+		}
+		for _, hdr := range []string{"X-Claude-Code-Prompt-Id", "X-Claude-Code-Sandy-Plover"} {
 			if got := helps.HeaderValueCaseInsensitive(seenHeaders, hdr); got != "" {
 				t.Errorf("custom gateway passthrough unexpectedly sent %s = %q", hdr, got)
 			}

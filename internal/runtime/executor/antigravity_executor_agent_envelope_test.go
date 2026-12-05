@@ -12,10 +12,14 @@ import (
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
+// The fork sends plain requestType "agent" over the agy CLI wire (pinned by
+// TestAntigravityBuildRequestMatchesAgy116BodyAndHeaders); the Hub agent envelope
+// asserted in this file applies to custom_agent requests, so the builder tests
+// below use that request type.
 func TestAntigravityAgentEnvelope(t *testing.T) {
 	const model = "gemini-4-hydrogen-medium"
 	const modelEnum = "MODEL_PLACEHOLDER_M526"
-	const catalogHistory = `{"request":{"labels":{"custom":"keep","model_enum":"stale"},"contents":[
+	const catalogHistory = `{"requestType":"custom_agent","request":{"labels":{"custom":"keep","model_enum":"stale"},"contents":[
 		{"role":"user","parts":[{"text":"start"}]},
 		{"role":"model","parts":[{"functionCall":{}}]},
 		{"role":"model","parts":[{"functionResponse":{}}]},
@@ -36,7 +40,7 @@ func TestAntigravityAgentEnvelope(t *testing.T) {
 		body := ojson.ParseBytes(raw)
 		id := body.Get("requestId").String()
 		segments := strings.Split(id, "/")
-		if len(segments) != 5 || segments[0] != "agent" || segments[4] != "11" {
+		if len(segments) != 5 || segments[0] != "custom_agent" || segments[4] != "11" {
 			t.Fatalf("unexpected agent requestId: %q", id)
 		}
 		cascade, trajectory := segments[1], segments[3]
@@ -71,7 +75,7 @@ func TestAntigravityAgentEnvelopeIsolatesCredentialReplacements(t *testing.T) {
 		}
 		build := func() ojson.Result {
 			t.Helper()
-			_, raw, errBuild := e.buildRequestDoc(t.Context(), auth, "token", "gemini-3-flash", ojson.NewDocString(`{"request":{"sessionId":"12345","contents":[]}}`), false, "", "https://upstream.example")
+			_, raw, errBuild := e.buildRequestDoc(t.Context(), auth, "token", "gemini-3-flash", ojson.NewDocString(`{"requestType":"custom_agent","request":{"sessionId":"12345","contents":[]}}`), false, "", "https://upstream.example")
 			if errBuild != nil {
 				t.Fatal(errBuild)
 			}
@@ -107,7 +111,7 @@ func TestAntigravityAgentEnvelopeBeforePayloadRules(t *testing.T) {
 		_ = doc.Set("requestId", "configured")
 		return doc.Bytes()
 	})
-	_, raw, errBuild := e.buildRequestDoc(ctx, auth, "token", "claude-sonnet-4-6", ojson.NewDocString(`{"request":{"labels":{"model_enum":"wrong"},"contents":[{"role":"user","parts":[{"text":"hi"}]}]}}`), false, "", "https://upstream.example")
+	_, raw, errBuild := e.buildRequestDoc(ctx, auth, "token", "claude-sonnet-4-6", ojson.NewDocString(`{"requestType":"custom_agent","request":{"labels":{"model_enum":"wrong"},"contents":[{"role":"user","parts":[{"text":"hi"}]}]}}`), false, "", "https://upstream.example")
 	if errBuild != nil || calls != 1 || ojson.GetBytes(raw, "requestId").Str != "configured" || ojson.GetBytes(raw, "request.labels").Exists() {
 		t.Fatalf("payload rules not final: calls=%d payload=%s err=%v", calls, raw, errBuild)
 	}
@@ -136,11 +140,11 @@ func TestAntigravityAgentEnvelopeHomeModeWithoutEnumScope(t *testing.T) {
 				"project_id":    "proj-home-B",
 			},
 		}
-		_, rawA, errA := e.buildRequestDoc(t.Context(), authA, "token-a", "gemini-3-flash", ojson.NewDocString(`{"request":{"sessionId":"sess-home","contents":[]}}`), false, "", "https://upstream.example")
+		_, rawA, errA := e.buildRequestDoc(t.Context(), authA, "token-a", "gemini-3-flash", ojson.NewDocString(`{"requestType":"custom_agent","request":{"sessionId":"sess-home","contents":[]}}`), false, "", "https://upstream.example")
 		if errA != nil {
 			t.Fatal(errA)
 		}
-		_, rawB, errB := e.buildRequestDoc(t.Context(), authB, "token-b", "gemini-3-flash", ojson.NewDocString(`{"request":{"sessionId":"sess-home","contents":[]}}`), false, "", "https://upstream.example")
+		_, rawB, errB := e.buildRequestDoc(t.Context(), authB, "token-b", "gemini-3-flash", ojson.NewDocString(`{"requestType":"custom_agent","request":{"sessionId":"sess-home","contents":[]}}`), false, "", "https://upstream.example")
 		if errB != nil {
 			t.Fatal(errB)
 		}
@@ -178,11 +182,11 @@ func TestAntigravityAgentEnvelopeHomeModeWithoutEnumScope(t *testing.T) {
 				"project_id":   "proj-sanitized-B",
 			},
 		}
-		_, rawA, errA := e.buildRequestDoc(t.Context(), authA, "tok-home-A", "gemini-3-flash", ojson.NewDocString(`{"request":{"sessionId":"sess-sanitized","contents":[]}}`), false, "", "https://upstream.example")
+		_, rawA, errA := e.buildRequestDoc(t.Context(), authA, "tok-home-A", "gemini-3-flash", ojson.NewDocString(`{"requestType":"custom_agent","request":{"sessionId":"sess-sanitized","contents":[]}}`), false, "", "https://upstream.example")
 		if errA != nil {
 			t.Fatal(errA)
 		}
-		_, rawB, errB := e.buildRequestDoc(t.Context(), authB, "tok-home-B", "gemini-3-flash", ojson.NewDocString(`{"request":{"sessionId":"sess-sanitized","contents":[]}}`), false, "", "https://upstream.example")
+		_, rawB, errB := e.buildRequestDoc(t.Context(), authB, "tok-home-B", "gemini-3-flash", ojson.NewDocString(`{"requestType":"custom_agent","request":{"sessionId":"sess-sanitized","contents":[]}}`), false, "", "https://upstream.example")
 		if errB != nil {
 			t.Fatal(errB)
 		}
@@ -215,11 +219,11 @@ func TestAntigravityAgentEnvelopeHomeModeWithoutEnumScope(t *testing.T) {
 				"access_token": "shared-proj-token-b",
 			},
 		}
-		_, rawA, errA := e.buildRequestDoc(t.Context(), authA, "shared-proj-token-a", "gemini-3-flash", ojson.NewDocString(`{"request":{"sessionId":"sess-shared-proj","contents":[]}}`), false, "", "https://upstream.example")
+		_, rawA, errA := e.buildRequestDoc(t.Context(), authA, "shared-proj-token-a", "gemini-3-flash", ojson.NewDocString(`{"requestType":"custom_agent","request":{"sessionId":"sess-shared-proj","contents":[]}}`), false, "", "https://upstream.example")
 		if errA != nil {
 			t.Fatal(errA)
 		}
-		_, rawB, errB := e.buildRequestDoc(t.Context(), authB, "shared-proj-token-b", "gemini-3-flash", ojson.NewDocString(`{"request":{"sessionId":"sess-shared-proj","contents":[]}}`), false, "", "https://upstream.example")
+		_, rawB, errB := e.buildRequestDoc(t.Context(), authB, "shared-proj-token-b", "gemini-3-flash", ojson.NewDocString(`{"requestType":"custom_agent","request":{"sessionId":"sess-shared-proj","contents":[]}}`), false, "", "https://upstream.example")
 		if errB != nil {
 			t.Fatal(errB)
 		}
@@ -280,11 +284,11 @@ func TestAntigravityAgentEnvelopeHomeModeWithoutEnumScope(t *testing.T) {
 				"project_id":    "proj-same",
 			},
 		}
-		_, rawBefore, errBefore := e.buildRequestDoc(t.Context(), authBefore, "access-old", "gemini-3-flash", ojson.NewDocString(`{"request":{"sessionId":"sess-rotate","contents":[]}}`), false, "", "https://upstream.example")
+		_, rawBefore, errBefore := e.buildRequestDoc(t.Context(), authBefore, "access-old", "gemini-3-flash", ojson.NewDocString(`{"requestType":"custom_agent","request":{"sessionId":"sess-rotate","contents":[]}}`), false, "", "https://upstream.example")
 		if errBefore != nil {
 			t.Fatal(errBefore)
 		}
-		_, rawAfter, errAfter := e.buildRequestDoc(t.Context(), authAfter, "access-new", "gemini-3-flash", ojson.NewDocString(`{"request":{"sessionId":"sess-rotate","contents":[]}}`), false, "", "https://upstream.example")
+		_, rawAfter, errAfter := e.buildRequestDoc(t.Context(), authAfter, "access-new", "gemini-3-flash", ojson.NewDocString(`{"requestType":"custom_agent","request":{"sessionId":"sess-rotate","contents":[]}}`), false, "", "https://upstream.example")
 		if errAfter != nil {
 			t.Fatal(errAfter)
 		}
@@ -320,11 +324,11 @@ func TestAntigravityAgentEnvelopeHomeModeWithoutEnumScope(t *testing.T) {
 				"project_id":   "proj-sanitized-same",
 			},
 		}
-		_, rawBefore, errBefore := e.buildRequestDoc(t.Context(), authBefore, "sanitized-access-old", "gemini-3-flash", ojson.NewDocString(`{"request":{"sessionId":"sess-sanitized-rotate","contents":[]}}`), false, "", "https://upstream.example")
+		_, rawBefore, errBefore := e.buildRequestDoc(t.Context(), authBefore, "sanitized-access-old", "gemini-3-flash", ojson.NewDocString(`{"requestType":"custom_agent","request":{"sessionId":"sess-sanitized-rotate","contents":[]}}`), false, "", "https://upstream.example")
 		if errBefore != nil {
 			t.Fatal(errBefore)
 		}
-		_, rawAfter, errAfter := e.buildRequestDoc(t.Context(), authAfter, "sanitized-access-new", "gemini-3-flash", ojson.NewDocString(`{"request":{"sessionId":"sess-sanitized-rotate","contents":[]}}`), false, "", "https://upstream.example")
+		_, rawAfter, errAfter := e.buildRequestDoc(t.Context(), authAfter, "sanitized-access-new", "gemini-3-flash", ojson.NewDocString(`{"requestType":"custom_agent","request":{"sessionId":"sess-sanitized-rotate","contents":[]}}`), false, "", "https://upstream.example")
 		if errAfter != nil {
 			t.Fatal(errAfter)
 		}
@@ -354,7 +358,7 @@ func TestAntigravityAgentEnvelopeHomeModeWithoutEnumScope(t *testing.T) {
 			t.Fatalf("Register A: %v", errReg)
 		}
 		e := &AntigravityExecutor{}
-		_, rawA, errA := e.buildRequestDoc(t.Context(), regA, "token-a", "gemini-3-flash", ojson.NewDocString(`{"request":{"sessionId":"sess-local-inplace","contents":[]}}`), false, "", "https://upstream.example")
+		_, rawA, errA := e.buildRequestDoc(t.Context(), regA, "token-a", "gemini-3-flash", ojson.NewDocString(`{"requestType":"custom_agent","request":{"sessionId":"sess-local-inplace","contents":[]}}`), false, "", "https://upstream.example")
 		if errA != nil {
 			t.Fatal(errA)
 		}
@@ -371,7 +375,7 @@ func TestAntigravityAgentEnvelopeHomeModeWithoutEnumScope(t *testing.T) {
 		if errUpdate != nil {
 			t.Fatalf("Update B: %v", errUpdate)
 		}
-		_, rawB, errB := e.buildRequestDoc(t.Context(), updatedB, "token-b", "gemini-3-flash", ojson.NewDocString(`{"request":{"sessionId":"sess-local-inplace","contents":[]}}`), false, "", "https://upstream.example")
+		_, rawB, errB := e.buildRequestDoc(t.Context(), updatedB, "token-b", "gemini-3-flash", ojson.NewDocString(`{"requestType":"custom_agent","request":{"sessionId":"sess-local-inplace","contents":[]}}`), false, "", "https://upstream.example")
 		if errB != nil {
 			t.Fatal(errB)
 		}

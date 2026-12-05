@@ -837,6 +837,12 @@ func TestAntigravityThinkingGroupsReviewClaudeCreditsFallbackCachedFinal5m(t *te
 			manager := cliproxyauth.NewManager(nil, nil, nil)
 			manager.SetConfig(cfg)
 			manager.SetRetryConfig(0, 0, 1)
+			// Fork contract (#21, shouldAttemptAntigravityCreditsFallbackForRoute): a Claude/GPT
+			// route never enters the credits retry unless this flag opts it in. This review
+			// exercises the final-3m cached-cooldown credits recovery on a Claude group, so it
+			// opts in like TestAntigravityThinkingGroupsReviewClaudeCreditsFallback. The default
+			// Claude-route credits exclusion is asserted in antigravity_model_family_test.go.
+			manager.SetAntigravityClaudeCreditsFallback(true)
 			manager.RegisterExecutor(e)
 			reg := registry.GetGlobalRegistry()
 			reg.RegisterClient(auth.ID, "antigravity", []*registry.ModelInfo{{ID: high}, {ID: low}})

@@ -421,6 +421,50 @@ func TestWebSearchResultsFromGrounding_DeduplicatesAndSkipsEmptyURLs(t *testing.
 	}
 }
 
+func TestExtractWebSearchFromAntigravitySkipsNonStringChunkFields(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		chunkJSON string
+	}{
+		{name: "numeric_uri_and_title", chunkJSON: `{"web": {"uri": 42, "title": 7}}`},
+		{name: "object_uri_and_title", chunkJSON: `{"web": {"uri": {"href": "https://example.com"}, "title": {"text": "Example"}}}`},
+		{name: "boolean_domain_and_null_uri", chunkJSON: `{"web": {"uri": null, "domain": true}}`},
+		{name: "array_url", chunkJSON: `{"web": {"url": ["https://example.com"], "title": 1}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rawJSON := []byte(`{"response":{"candidates":[{"groundingMetadata":{"webSearchQueries":["query"],"groundingChunks":[` + tc.chunkJSON + `]}}]}}`)
+			query, results := extractWebSearchFromAntigravity(rawJSON)
+			if query != "query" {
+				t.Fatalf("query = %q, want %q", query, "query")
+			}
+			if len(results) != 0 {
+				t.Fatalf("results = %#v, want non-string uri/title/domain chunk ignored", results)
+			}
+		})
+	}
+}
+
+func TestExtractWebSearchFromAntigravityKeepsStringChunkFields(t *testing.T) {
+	rawJSON := []byte(`{"candidates":[{"groundingMetadata":{"groundingChunks":[{"web":{"uri":" https://example.com/a ","title": 5}},{"web":{"url":"https://example.com/b","domain":" example.com "}}]}}]}`)
+
+	_, results := extractWebSearchFromAntigravity(rawJSON)
+	if len(results) != 2 {
+		t.Fatalf("results = %#v, want 2 string-backed chunks", results)
+	}
+	if got := results[0]["url"]; got != "https://example.com/a" {
+		t.Fatalf("results[0][url] = %#v, want trimmed string uri", got)
+	}
+	if got := results[0]["title"]; got != "" {
+		t.Fatalf("results[0][title] = %#v, want empty for numeric title", got)
+	}
+	if got := results[1]["url"]; got != "https://example.com/b" {
+		t.Fatalf("results[1][url] = %#v, want url fallback", got)
+	}
+	if got := results[1]["title"]; got != "example.com" {
+		t.Fatalf("results[1][title] = %#v, want trimmed domain fallback", got)
+	}
+}
+
 func TestBuildWebSearchCitedTextBlocks_TrimsOverlappingGroundingSupports(t *testing.T) {
 	first := "北京今天晴"
 	second := "北京今天晴，气温19到31度"

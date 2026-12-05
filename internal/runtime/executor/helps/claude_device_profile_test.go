@@ -507,6 +507,7 @@ func TestResolveClaudeDeviceProfileNewerSubclientDoesNotReadCLIBucket(t *testing
 			auth := &cliproxyauth.Auth{ID: "auth-subclient-newer-" + name}
 
 			cliAgentSDKUA := "claude-cli/2.1.321 (external, cli, agent-sdk/0.3.220)"
+			sdkCLIUA := "claude-cli/2.1.331 (external, sdk-cli)"
 			cliProfile, errCLI := ResolveClaudeDeviceProfileRequired(context.Background(), auth, "api-key", claudeDeviceHeaders(cliAgentSDKUA), nil)
 			if errCLI != nil {
 				t.Fatalf("ResolveClaudeDeviceProfileRequired(cli) error = %v", errCLI)
@@ -521,12 +522,12 @@ func TestResolveClaudeDeviceProfileNewerSubclientDoesNotReadCLIBucket(t *testing
 			}{
 				{
 					label:   "canonical",
-					headers: claudeDeviceHeaders("claude-cli/2.1.331 (external, sdk-cli)"),
+					headers: claudeDeviceHeaders(sdkCLIUA),
 				},
 				{
 					label: "lowercase",
 					headers: http.Header{
-						"user-agent":                  {"claude-cli/2.1.331 (external, sdk-cli)"},
+						"user-agent":                  {sdkCLIUA},
 						"x-stainless-package-version": {defaultClaudeFingerprintPackageVersion},
 						"x-stainless-runtime-version": {defaultClaudeFingerprintRuntimeVersion},
 						"x-stainless-os":              {"Windows"},
@@ -539,13 +540,26 @@ func TestResolveClaudeDeviceProfileNewerSubclientDoesNotReadCLIBucket(t *testing
 					if errSDK != nil {
 						t.Fatalf("ResolveClaudeDeviceProfileRequired(sdk-cli %s) error = %v", headerCase.label, errSDK)
 					}
-					if sdkProfile.UserAgent != defaultClaudeFingerprintUserAgent {
-						t.Fatalf("sdk-cli (%s) fallback UserAgent = %q, want clean baseline %q without cli agent-sdk", headerCase.label, sdkProfile.UserAgent, defaultClaudeFingerprintUserAgent)
+					// A newer confirmed native subclient keeps its own entrypoint and
+					// version, so it must never inherit the CLI bucket's stored
+					// agent-sdk profile.
+					if sdkProfile.UserAgent != sdkCLIUA {
+						t.Fatalf("sdk-cli (%s) UserAgent = %q, want its own %q (not the CLI bucket profile %q)", headerCase.label, sdkProfile.UserAgent, sdkCLIUA, cliProfile.UserAgent)
 					}
-					if sdkProfile.Version() != "2.1.321" {
-						t.Fatalf("sdkProfile.Version() = %q, want 2.1.321", sdkProfile.Version())
+					if sdkProfile.Version() != "2.1.331" {
+						t.Fatalf("sdkProfile.Version() = %q, want 2.1.331", sdkProfile.Version())
 					}
 				})
+			}
+
+			// Resolving the subclient must not overwrite the CLI bucket: a later
+			// CLI request still detects its own stored agent-sdk profile.
+			cliAgain, errCLIAgain := ResolveClaudeDeviceProfileRequired(context.Background(), auth, "api-key", claudeDeviceHeaders(cliAgentSDKUA), nil)
+			if errCLIAgain != nil {
+				t.Fatalf("ResolveClaudeDeviceProfileRequired(cli again) error = %v", errCLIAgain)
+			}
+			if cliAgain.UserAgent != cliAgentSDKUA {
+				t.Fatalf("cli UserAgent after subclient resolve = %q, want untouched %q", cliAgain.UserAgent, cliAgentSDKUA)
 			}
 		})
 	}

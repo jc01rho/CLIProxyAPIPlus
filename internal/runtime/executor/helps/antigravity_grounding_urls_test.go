@@ -271,6 +271,64 @@ func TestResolveAntigravityGroundingURLsWithTokenUsesAuthenticatedRewriteURI(t *
 	})
 }
 
+func TestAntigravityGroundingHTTP11ClientKeepsStreamingIdleTimeoutGuard(t *testing.T) {
+	t.Parallel()
+
+	base := &http.Transport{
+		ForceAttemptHTTP2: true,
+		TLSClientConfig:   &tls.Config{NextProtos: []string{"h2", "http/1.1"}},
+	}
+	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(base))
+
+	client, cleanup := newAntigravityGroundingHTTP11Client(ctx, nil, nil)
+	defer cleanup()
+
+	guard, ok := client.Transport.(idleTimeoutRoundTripper)
+	if !ok {
+		t.Fatalf("grounding client transport = %T, want the streaming idle-timeout guard preserved", client.Transport)
+	}
+	if guard.idleTimeout != defaultStreamingIdleTimeout {
+		t.Fatalf("guard idleTimeout = %v, want %v", guard.idleTimeout, defaultStreamingIdleTimeout)
+	}
+	tr, ok := guard.next.(*http.Transport)
+	if !ok || tr == nil {
+		t.Fatalf("guard inner transport = %T, want *http.Transport", guard.next)
+	}
+	if tr == base {
+		t.Fatal("grounding client must clone the source transport, not reuse it")
+	}
+	if tr.ForceAttemptHTTP2 {
+		t.Fatal("grounding inner transport must keep ForceAttemptHTTP2=false (HTTP/1.1)")
+	}
+	if tr.TLSNextProto == nil || len(tr.TLSNextProto) != 0 {
+		t.Fatalf("grounding inner transport TLSNextProto = %#v, want empty non-nil map", tr.TLSNextProto)
+	}
+	if tr.TLSClientConfig == nil || len(tr.TLSClientConfig.NextProtos) != 0 {
+		t.Fatalf("grounding inner transport NextProtos = %#v, want nil/empty", tr.TLSClientConfig)
+	}
+	if got := UnwrapStreamingIdleTimeout(client.Transport); got != http.RoundTripper(tr) {
+		t.Fatalf("UnwrapStreamingIdleTimeout() = %T, want the HTTP/1.1 clone", got)
+	}
+}
+
+func TestRewrapStreamingIdleTimeoutOnlyWrapsWrappedTransports(t *testing.T) {
+	t.Parallel()
+
+	inner := &http.Transport{}
+	if got := RewrapStreamingIdleTimeout(inner, inner); got != http.RoundTripper(inner) {
+		t.Fatalf("RewrapStreamingIdleTimeout(unwrapped) = %#v, want the inner transport unchanged", got)
+	}
+
+	guarded := withStreamingIdleTimeout(inner)
+	rewrapped, ok := RewrapStreamingIdleTimeout(guarded, inner).(idleTimeoutRoundTripper)
+	if !ok {
+		t.Fatalf("RewrapStreamingIdleTimeout(wrapped) = %T, want idleTimeoutRoundTripper", RewrapStreamingIdleTimeout(guarded, inner))
+	}
+	if rewrapped.next != http.RoundTripper(inner) || rewrapped.idleTimeout != defaultStreamingIdleTimeout {
+		t.Fatalf("rewrapped guard = %#v, want inner transport with the original idle timeout", rewrapped)
+	}
+}
+
 func TestAntigravityNewV1InternalSchemaFieldsPreserved(t *testing.T) {
 	doc := ojson.NewDocString(`{
 		"project": "proj-schema",
