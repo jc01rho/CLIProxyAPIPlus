@@ -74,15 +74,20 @@ func newAntigravityGroundingHTTP11Client(ctx context.Context, cfg *config.Config
 	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
-	if client.Transport == nil {
+	// NewProxyAwareHTTPClient wraps every transport in a streaming-idle-timeout
+	// decorator, which hides the concrete *http.Transport from a raw assertion.
+	// Unwrap it first, otherwise a context-provided transport keeps advertising
+	// h2 over ALPN and breaks the Antigravity HTTP/1.1 fingerprint.
+	transport := UnwrapStreamingIdleTimeout(client.Transport)
+	if transport == nil {
 		if defaultTr, ok := http.DefaultTransport.(*http.Transport); ok && defaultTr != nil {
-			client.Transport = defaultTr.Clone()
+			transport = defaultTr
 		} else {
-			client.Transport = &http.Transport{}
+			transport = &http.Transport{}
 		}
 	}
 	cleanup := func() {}
-	if tr, ok := client.Transport.(*http.Transport); ok && tr != nil {
+	if tr, ok := transport.(*http.Transport); ok && tr != nil {
 		cloned := tr.Clone()
 		cloned.Protocols = nil
 		cloned.ForceAttemptHTTP2 = false
