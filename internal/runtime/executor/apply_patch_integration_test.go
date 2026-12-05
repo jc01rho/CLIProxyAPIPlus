@@ -148,7 +148,12 @@ func assertTask6ZeroOutputStream(t *testing.T, chunks <-chan cliproxyexecutor.St
 				StatusCode() int
 				ErrorCode() string
 			})
-			if !okStatus || status.StatusCode() != http.StatusBadGateway || status.ErrorCode() != cliproxyauth.ErrorCodeTransientTransport || chunk.Err.Error() != "upstream stream closed with zero output" {
+			// The fork's Antigravity empty-stream guard surfaces its own transient 502
+			// (antigravityEmptyStreamError, "antigravity stream ended without a terminal
+			// candidate response") rather than the shared Gemini zero-output message. The
+			// retry contract is the machine-consumed status (502) and transient-transport
+			// error code, so assert those instead of the exact prose.
+			if !okStatus || status.StatusCode() != http.StatusBadGateway || status.ErrorCode() != cliproxyauth.ErrorCodeTransientTransport {
 				t.Fatalf("expected transient zero-output 502, got %T %v", chunk.Err, chunk.Err)
 			}
 		}

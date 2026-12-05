@@ -789,7 +789,10 @@ func TestInvalidateAICodeAccessTokenCompareAndDeleteAndRefreshClear(t *testing.T
 				AICodeEndpointMode: config.AntigravityAICodeEndpointModeV1Alpha,
 			},
 		}
-		exec := NewAntigravityExecutor(cfg)
+		// This subcase asserts the aicode 401 token-cache compare-and-delete contract,
+		// not the wire path, so opt into the upstream non-stream :generateContent route
+		// (the fork default streams non-stream requests through :streamGenerateContent).
+		exec := newAntigravityExecutorUpstreamNonStream(cfg)
 		auth := newAntigravity401TestAuth("auth-aicode-exec-cas", "", "outer-broad-tok", "rt-aicode-exec-cas")
 		key := antigravityAICodeCacheKey(auth)
 
