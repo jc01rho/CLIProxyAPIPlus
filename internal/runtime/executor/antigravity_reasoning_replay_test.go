@@ -3349,11 +3349,12 @@ func TestPrepareGeminiTopLevelReasoningReplayPayloadDoc_AcceptsGroupedSplitFunct
 				wantErr: "content appears before 1 pending functionResponse part(s)",
 			},
 			{
-				// Fork behavior (fix(translator): group and align split Gemini
-				// functionResponse turns): ConvertGeminiRequestToGemini merges the split
-				// functionResponse turns into one aligned user turn and drops the surplus
-				// call_3 response that matches no pending call, so the aligned history
-				// (2 responses for 2 calls) passes pairing validation instead of failing.
+				// Fork behavior: ConvertGeminiRequestToGemini merges the split functionResponse
+				// turns into one aligned user turn (groupGeminiFunctionResponses) and
+				// alignFunctionResponsePartCounts drops the surplus call_3 response that
+				// matches no pending call, so the aligned history (2 responses for 2 calls)
+				// passes pairing validation instead of failing. Asserted directly by
+				// TestConvertGeminiRequestToGemini_DropsExcessSplitResponses.
 				name: "excess_split_turns_dropped",
 				raw: `{
 					"contents": [
