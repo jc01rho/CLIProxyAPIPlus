@@ -372,6 +372,10 @@ func TestAntigravityManagerCreditsFallback_SwitchedVariantRecoversDespiteSourceM
 			e := NewAntigravityExecutor(cfg)
 			manager := cliproxyauth.NewManager(nil, nil, nil)
 			manager.SetConfig(cfg)
+			// Credits-fallback candidates are Antigravity Anthropic models only, and the
+			// fork keeps Claude/GPT routes out of the credits retry by default (#21), so
+			// this upstream-contract test restores that behavior explicitly.
+			manager.SetAntigravityClaudeCreditsFallback(true) // upstream credits contract under test
 			manager.SetRetryConfig(0, 0, 1)
 			manager.RegisterExecutor(e)
 
