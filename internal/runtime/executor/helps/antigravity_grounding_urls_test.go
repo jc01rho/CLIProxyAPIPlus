@@ -368,6 +368,23 @@ func TestAntigravityGroundingHTTP11ClientReusesPooledClone(t *testing.T) {
 	if defaultFirst != defaultSecond {
 		t.Fatal("grounding clients on the process-default transport must share one HTTP/1.1 pool")
 	}
+
+	// An unpooled proxy (here "direct") gets a fresh source transport per call, so
+	// reuse must key on the proxy, not the source pointer.
+	direct := &cliproxyauth.Auth{ID: "grounding-direct-reuse", Provider: "antigravity", ProxyURL: "direct"}
+	first1 := UnwrapStreamingIdleTimeout(NewProxyAwareHTTPClient(context.Background(), nil, direct, 0).Transport)
+	first2 := UnwrapStreamingIdleTimeout(NewProxyAwareHTTPClient(context.Background(), nil, direct, 0).Transport)
+	if first1 == first2 {
+		t.Fatal("precondition: unpooled direct source transport should be rebuilt per call")
+	}
+	directFirst := inner(newAntigravityGroundingHTTP11Client(context.Background(), nil, direct))
+	directSecond := inner(newAntigravityGroundingHTTP11Client(context.Background(), nil, direct))
+	if directFirst != directSecond {
+		t.Fatal("grounding clients on the same unpooled proxy must share one HTTP/1.1 pool")
+	}
+	if directFirst == defaultFirst {
+		t.Fatal("an unpooled proxy must not share the process-default grounding pool")
+	}
 }
 
 func TestAntigravityNewV1InternalSchemaFieldsPreserved(t *testing.T) {

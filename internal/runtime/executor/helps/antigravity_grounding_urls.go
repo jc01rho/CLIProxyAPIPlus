@@ -72,12 +72,15 @@ func antigravityGroundingUserAgent(auth *cliproxyauth.Auth, cfgs ...*config.Conf
 }
 
 // antigravityGroundingTransportKey identifies the HTTP/1.1 clone built from a
-// source transport. The process-default bounded transport is rebuilt by every
-// NewProxyAwareHTTPClient call, so it is keyed by its tuned header timeout
-// instead of its pointer; every other source (pooled proxy, credential pool,
-// context RoundTripper) is long-lived and keyed by identity.
+// source transport. Long-lived sources (credential pools, context RoundTripper)
+// are keyed by identity. Sources NewProxyAwareHTTPClient rebuilds on every call
+// are keyed by what determines them instead, so their clones are reused: the
+// process-default bounded transport by its tuned header timeout, and an unpooled
+// proxy (including "direct") by a digest of its proxy URL, which keeps the
+// credentials a proxy URL may carry out of the key.
 type antigravityGroundingTransportKey struct {
 	source                *http.Transport
+	proxyScope            string
 	responseHeaderTimeout time.Duration
 }
 
@@ -94,6 +97,10 @@ func newAntigravityGroundingHTTP11Client(ctx context.Context, cfg *config.Config
 	// h2 over ALPN and breaks the Antigravity HTTP/1.1 fingerprint.
 	processDefault := IsDefaultBoundedTransport(client.Transport)
 	transport := UnwrapStreamingIdleTimeout(client.Transport)
+	contextTransport, _ := ctx.Value("cliproxy.roundtripper").(http.RoundTripper)
+	proxyURL := effectiveProxyURL(ctx, cfg, auth)
+	_, credentialPool := resolveProxyPoolSettings(auth)
+	unpooledProxy := proxyURL != "" && !credentialPool && transport != contextTransport
 	if transport == nil {
 		if defaultTr, ok := http.DefaultTransport.(*http.Transport); ok && defaultTr != nil {
 			transport = defaultTr
@@ -103,8 +110,12 @@ func newAntigravityGroundingHTTP11Client(ctx context.Context, cfg *config.Config
 	}
 	if tr, ok := transport.(*http.Transport); ok && tr != nil {
 		key := antigravityGroundingTransportKey{source: tr, responseHeaderTimeout: tr.ResponseHeaderTimeout}
-		if processDefault {
+		switch {
+		case processDefault:
 			key.source = nil
+		case unpooledProxy:
+			key.source = nil
+			key.proxyScope = proxyPoolSecretScope("proxy:", proxyURL)
 		}
 		cloned, errGet := antigravityGroundingTransports.Get(key, func() (*http.Transport, error) {
 			return antigravityGroundingHTTP11Transport(tr), nil
