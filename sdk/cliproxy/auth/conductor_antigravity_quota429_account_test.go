@@ -122,3 +122,68 @@ func TestNonAntigravityQuota429StaysModelScoped(t *testing.T) {
 		t.Fatalf("sibling model not selectable after a model-scoped 429: %v", available)
 	}
 }
+
+func setAntigravityCreditsForTest(m *Manager) {
+	m.SetConfig(&internalconfig.Config{QuotaExceeded: internalconfig.QuotaExceeded{AntigravityCredits: true}})
+}
+
+func TestAntigravityQuota429CreditsEnabledKeepsNonGeminiModelScoped(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		model      string
+		routeModel string
+		wantBlock  bool
+	}{
+		{"non-gemini model", "claude-sonnet-4-6", "", false},
+		{"gemini model", "gemini-3-pro", "", true},
+		{"gemini route model", "alias-model", "gemini-3-pro", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newAntigravityQuota429Manager(t, "antigravity", "ag-quota-credits")
+			setAntigravityCreditsForTest(m)
+			result := antigravityQuota429Result("ag-quota-credits", tc.model, 5*time.Minute)
+			result.RouteModel = tc.routeModel
+
+			markResultBounded(t, m, result)
+
+			auth, _ := m.GetByID("ag-quota-credits")
+			if auth == nil {
+				t.Fatal("credential missing from manager")
+			}
+			if blocked := auth.credentialRetryAfter.After(time.Now().Add(59 * time.Minute)); blocked != tc.wantBlock {
+				t.Fatalf("account blocked = %v, want %v (credentialRetryAfter=%v)", blocked, tc.wantBlock, auth.credentialRetryAfter)
+			}
+		})
+	}
+}
+
+func TestAntigravityQuota429RequestScopedDoesNotBlockAccount(t *testing.T) {
+	m := newAntigravityQuota429Manager(t, "antigravity", "ag-quota-scoped")
+	result := antigravityQuota429Result("ag-quota-scoped", "gemini-3-pro", time.Minute)
+	result.Error = resultErrorFromError(antigravityLocalRefusal{})
+
+	markResultBounded(t, m, result)
+
+	auth, _ := m.GetByID("ag-quota-scoped")
+	if auth == nil {
+		t.Fatal("credential missing from manager")
+	}
+	if !auth.credentialRetryAfter.IsZero() {
+		t.Fatalf("request-scoped 429 blocked the account until %v", auth.credentialRetryAfter)
+	}
+}
+
+func TestAntigravityQuota429AccountBlockCanBeDisabled(t *testing.T) {
+	m := newAntigravityQuota429Manager(t, "antigravity", "ag-quota-optout")
+	disableAntigravityQuotaAccountBlock(m)
+
+	markResultBounded(t, m, antigravityQuota429Result("ag-quota-optout", "gemini-3-pro", 5*time.Minute))
+
+	auth, _ := m.GetByID("ag-quota-optout")
+	if auth == nil {
+		t.Fatal("credential missing from manager")
+	}
+	if !auth.credentialRetryAfter.IsZero() {
+		t.Fatalf("opt-out still blocked the account until %v", auth.credentialRetryAfter)
+	}
+}
