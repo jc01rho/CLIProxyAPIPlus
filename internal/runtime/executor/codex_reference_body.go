@@ -130,10 +130,10 @@ func applyCodexReferenceBodyDoc(doc *ojson.Doc, installationID, windowID string,
 
 // codexGPTSeriesVersion returns the numeric part of a GPT model id, with its
 // optional minor, the way cortexkit/openai-auth gptModelVersion reads it.
-func codexGPTSeriesVersion(model string) (float64, bool) {
+func codexGPTSeriesVersion(model string) (major, minor int, ok bool) {
 	model = strings.ToLower(strings.TrimSpace(model))
 	if !strings.HasPrefix(model, "gpt-") {
-		return 0, false
+		return 0, 0, false
 	}
 	rest := model[len("gpt-"):]
 	end := 0
@@ -152,13 +152,20 @@ func codexGPTSeriesVersion(model string) (float64, bool) {
 		break
 	}
 	if end == 0 {
-		return 0, false
+		return 0, 0, false
 	}
-	version, errParse := strconv.ParseFloat(strings.TrimSuffix(rest[:end], "."), 64)
-	if errParse != nil {
-		return 0, false
+	parts := strings.SplitN(strings.TrimSuffix(rest[:end], "."), ".", 2)
+	major, errMajor := strconv.Atoi(parts[0])
+	if errMajor != nil {
+		return 0, 0, false
 	}
-	return version, true
+	if len(parts) > 1 {
+		// A minor of any width compares as a number, so gpt-6.10 outranks gpt-6.2.
+		if parsedMinor, errMinor := strconv.Atoi(parts[1]); errMinor == nil {
+			minor = parsedMinor
+		}
+	}
+	return major, minor, true
 }
 
 // restoreCodexReplayedCallStatusDoc mirrors restoreReplayedCallStatus in
@@ -169,8 +176,8 @@ func restoreCodexReplayedCallStatusDoc(doc *ojson.Doc) {
 	if doc == nil {
 		return
 	}
-	version, ok := codexGPTSeriesVersion(doc.Get("model").String())
-	if !ok || version < 6.2 {
+	major, minor, ok := codexGPTSeriesVersion(doc.Get("model").String())
+	if !ok || major < 6 || (major == 6 && minor < 2) {
 		return
 	}
 	input := doc.Get("input")
@@ -180,7 +187,9 @@ func restoreCodexReplayedCallStatusDoc(doc *ojson.Doc) {
 	var items []string
 	changed := false
 	input.ForEach(func(_, item ojson.Result) bool {
-		if item.Get("type").String() != "function_call" || item.Get("status").Exists() {
+		status := item.Get("status")
+		hasStatus := status.Exists() && status.Type != ojson.Null && strings.TrimSpace(status.String()) != ""
+		if item.Get("type").String() != "function_call" || hasStatus {
 			items = append(items, item.Raw)
 			return true
 		}

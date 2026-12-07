@@ -613,7 +613,12 @@ func toGeminiSchemaFromValue(value any) any {
 	if schemaMap, ok := value.(map[string]any); ok {
 		return toGeminiSchema(schemaMap)
 	}
-	return value
+	if _, isList := value.([]any); isList {
+		return value
+	}
+	// Gemini's Schema proto takes one object, so a boolean or scalar schema
+	// (draft 2020-12 allows `true`/`false`) becomes an untyped schema.
+	return map[string]any{}
 }
 
 func toGeminiSchema(schema map[string]any) map[string]any {
