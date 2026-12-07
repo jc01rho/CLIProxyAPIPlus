@@ -27,8 +27,8 @@ const (
 	// AntigravityCLIVersion and AntigravityCLIChangeList are the agy CLI build the
 	// reference client (cortexkit/antigravity-auth fingerprint.ts AGY_CLI_VERSION,
 	// AGY_CLI_CHANGE_LIST) reports in every User-Agent.
-	AntigravityCLIVersion      = "1.5.8"
-	AntigravityCLIChangeList   = "1020628950"
+	AntigravityCLIVersion      = "1.5.23"
+	AntigravityCLIChangeList   = "1035033525"
 	antigravityHubPlatform     = "os_type=darwin; arch=arm64"
 	antigravityVersionCacheTTL = 6 * time.Hour
 	antigravityFetchTimeout    = 10 * time.Second

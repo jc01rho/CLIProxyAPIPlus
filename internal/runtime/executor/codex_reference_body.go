@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	neturl "net/url"
+	"strconv"
 	"strings"
 
 	"github.com/MoeForge/moego/ojson"
@@ -111,6 +112,7 @@ func applyCodexReferenceBodyDoc(doc *ojson.Doc, installationID, windowID string,
 	if doc == nil {
 		return
 	}
+	restoreCodexReplayedCallStatusDoc(doc)
 	normalizeCodexFunctionToolsDoc(doc)
 	if parallel := doc.Get("parallel_tool_calls"); !responsesLite && (!parallel.Exists() || parallel.Type == ojson.Null) {
 		_ = doc.Set("parallel_tool_calls", true)
@@ -124,6 +126,77 @@ func applyCodexReferenceBodyDoc(doc *ojson.Doc, installationID, windowID string,
 	if windowID != "" {
 		_ = doc.Set("client_metadata."+codexWindowIDMetadataKey, windowID)
 	}
+}
+
+// codexGPTSeriesVersion returns the numeric part of a GPT model id, with its
+// optional minor, the way cortexkit/openai-auth gptModelVersion reads it.
+func codexGPTSeriesVersion(model string) (float64, bool) {
+	model = strings.ToLower(strings.TrimSpace(model))
+	if !strings.HasPrefix(model, "gpt-") {
+		return 0, false
+	}
+	rest := model[len("gpt-"):]
+	end := 0
+	seenDot := false
+	for end < len(rest) {
+		char := rest[end]
+		if char >= '0' && char <= '9' {
+			end++
+			continue
+		}
+		if char == '.' && !seenDot {
+			seenDot = true
+			end++
+			continue
+		}
+		break
+	}
+	if end == 0 {
+		return 0, false
+	}
+	version, errParse := strconv.ParseFloat(strings.TrimSuffix(rest[:end], "."), 64)
+	if errParse != nil {
+		return 0, false
+	}
+	return version, true
+}
+
+// restoreCodexReplayedCallStatusDoc mirrors restoreReplayedCallStatus in
+// cortexkit/openai-auth codex-call-status.ts. GPT-6.2 and later discard replayed
+// reasoning when an earlier tool call differs from what the backend emitted, so
+// a replayed function_call that lost its status is completed again.
+func restoreCodexReplayedCallStatusDoc(doc *ojson.Doc) {
+	if doc == nil {
+		return
+	}
+	version, ok := codexGPTSeriesVersion(doc.Get("model").String())
+	if !ok || version < 6.2 {
+		return
+	}
+	input := doc.Get("input")
+	if !input.IsArray() {
+		return
+	}
+	var items []string
+	changed := false
+	input.ForEach(func(_, item ojson.Result) bool {
+		if item.Get("type").String() != "function_call" || item.Get("status").Exists() {
+			items = append(items, item.Raw)
+			return true
+		}
+		restored, errSet := ojson.SetRawBytes([]byte(item.Raw), "status", []byte(`"completed"`))
+		if errSet != nil {
+			items = append(items, item.Raw)
+			return true
+		}
+		changed = true
+		items = append(items, string(restored))
+		return true
+	})
+	if !changed {
+		return
+	}
+	_ = doc.SetRaw("input", "["+strings.Join(items, ",")+"]")
 }
 
 // codexBaseInstructionsMessageID mirrors baseInstructionsId in cortexkit/openai-auth

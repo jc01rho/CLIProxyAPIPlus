@@ -39,10 +39,15 @@ var agyLabelsFieldOrder = []string{
 	"last_step_index",
 	"model_enum",
 	"trajectory_id",
+	"trajectory_source",
 	"used_claude",
 	"used_claude_conservative",
 	"used_non_gemini_model",
 }
+
+// agyTrajectorySource labels every agent request as CLI-sourced, the value the
+// reference client writes (CORTEX_TRAJECTORY_SOURCE_CLI).
+const agyTrajectorySource = "CORTEX_TRAJECTORY_SOURCE_CLI"
 
 // Model enum mapping from agy CLI wire model names (agy-request-metadata.ts).
 var agyModelEnumByWireModel = map[string]string{
@@ -136,6 +141,7 @@ func BuildAgyAgentRequestMetadata(session *AgyRequestSessionContext, requestPayl
 	labels := map[string]string{
 		"last_step_index":          strconv.Itoa(lastStep),
 		"trajectory_id":            session.TrajectoryID,
+		"trajectory_source":        agyTrajectorySource,
 		"used_claude":              boolStr(session.UsedClaude),
 		"used_claude_conservative": boolStr(session.UsedClaude),
 		"used_non_gemini_model":    boolStr(session.UsedNonGeminiModel),
@@ -316,6 +322,9 @@ func BeginAgyRequest(convKey, numericSessionID string, nowMs int64, newUUID func
 			TrajectoryID:     newUUID(),
 			NumericSessionID: numericSessionID,
 		}}
+		// The fork keeps the credential-scoped workspace session the caller derived
+		// (project_id based); the reference client's conversation-keyed value would
+		// merge subagent and parent sessions of different credentials.
 		agySessions[convKey] = e
 	}
 	e.lastAccessMs = nowMs

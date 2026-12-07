@@ -233,7 +233,8 @@ func assertAntigravityOrderedAgentBody(t *testing.T, body ojson.Result, expectsT
 	// the executor after the wire transform) and the x-label-* extensions from a Go map,
 	// so only the known-key order is pinned and the set is asserted exactly.
 	assertAntigravitySubsequence(t, body, "request.labels", "last_step_index", "trajectory_id", "used_claude", "used_claude_conservative", "used_non_gemini_model")
-	assertAntigravityExactKeys(t, body, "request.labels", "last_step_index", "trajectory_id", "used_claude", "used_claude_conservative", "used_non_gemini_model", "model_enum", "x-label-z", "x-label-a")
+	assertAntigravitySubsequence(t, body, "request.labels", "trajectory_id", "trajectory_source", "used_claude")
+	assertAntigravityExactKeys(t, body, "request.labels", "last_step_index", "trajectory_id", "trajectory_source", "used_claude", "used_claude_conservative", "used_non_gemini_model", "model_enum", "x-label-z", "x-label-a")
 	// Nested objects keep source insertion order (compact-only serialization).
 	assertAntigravityKeyOrder(t, body, "request.systemInstruction", "parts", "role")
 	assertAntigravityKeyOrder(t, body, "request.contents.1", "parts", "role")

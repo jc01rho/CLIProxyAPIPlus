@@ -68,7 +68,7 @@ func TestAntigravityConstantsAndURLBuilder(t *testing.T) {
 
 func TestAntigravityUserAgent(t *testing.T) {
 	ua := auth.AntigravityUserAgent()
-	if !strings.HasPrefix(ua, "antigravity/cli/1.5.8 (aidev_client; os_type=") {
+	if !strings.HasPrefix(ua, "antigravity/cli/1.5.23 (aidev_client; os_type=") {
 		t.Fatalf("expected AntigravityUserAgent to be the agy CLI identity, got %q", ua)
 	}
 }

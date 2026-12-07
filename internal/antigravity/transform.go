@@ -586,6 +586,36 @@ var unsupportedSchemaFields = map[string]bool{
 	"maxContains":           true,
 }
 
+// singleGeminiSchema mirrors singleSchema in cortexkit/antigravity-auth
+// transform/gemini.ts. JSON Schema allows a list where Gemini takes one schema
+// (a draft-07 tuple items, or a property schema written as a list) and Gemini
+// rejects the whole request with "Proto field is not repeating, cannot start
+// list", so a list collapses to its only element, or an anyOf of its elements;
+// an empty tuple list constrains nothing and becomes an untyped schema.
+func singleGeminiSchema(value any) any {
+	list, ok := value.([]any)
+	if !ok {
+		return value
+	}
+	switch len(list) {
+	case 0:
+		return map[string]any{}
+	case 1:
+		return list[0]
+	default:
+		return map[string]any{"anyOf": list}
+	}
+}
+
+// toGeminiSchemaFromValue adapts an already-resolved schema value for
+// toGeminiSchema, leaving non-object values untouched.
+func toGeminiSchemaFromValue(value any) any {
+	if schemaMap, ok := value.(map[string]any); ok {
+		return toGeminiSchema(schemaMap)
+	}
+	return value
+}
+
 func toGeminiSchema(schema map[string]any) map[string]any {
 	if schema == nil {
 		return map[string]any{}
@@ -614,14 +644,12 @@ func toGeminiSchema(schema map[string]any) map[string]any {
 			if propMap, ok := v.(map[string]any); ok {
 				newProps := make(map[string]any)
 				for pn, ps := range propMap {
-					newProps[pn] = toGeminiSchema(ps.(map[string]any))
+					newProps[pn] = toGeminiSchemaFromValue(singleGeminiSchema(ps))
 				}
 				result[k] = newProps
 			}
 		case "items":
-			if itemMap, ok := v.(map[string]any); ok {
-				result[k] = toGeminiSchema(itemMap)
-			}
+			result[k] = toGeminiSchemaFromValue(singleGeminiSchema(v))
 		case "anyOf", "oneOf", "allOf":
 			if arr, ok := v.([]interface{}); ok {
 				newArr := make([]interface{}, len(arr))

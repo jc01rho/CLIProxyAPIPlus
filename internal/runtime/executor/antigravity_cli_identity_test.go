@@ -12,7 +12,7 @@ func TestAntigravityRuntimeUserAgentDefaultsToAgyCLIIdentity(t *testing.T) {
 		"content request": resolveUserAgent(nil),
 		"loadCodeAssist":  resolveLoadCodeAssistUserAgent(nil),
 	} {
-		if !strings.HasPrefix(got, "antigravity/cli/1.5.8 (aidev_client; os_type=") || !strings.HasSuffix(got, "; cl=1020628950; auth_method=consumer)") {
+		if !strings.HasPrefix(got, "antigravity/cli/1.5.23 (aidev_client; os_type=") || !strings.HasSuffix(got, "; cl=1035033525; auth_method=consumer)") {
 			t.Fatalf("%s User-Agent = %q, want the agy CLI identity", name, got)
 		}
 	}
