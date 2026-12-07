@@ -78,3 +78,57 @@ func TestRestoreCodexReplayedCallStatusDoc(t *testing.T) {
 		})
 	}
 }
+
+func TestCodexTurnIsChainedDoc(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want bool
+	}{
+		{"no previous_response_id", `{"input":[]}`, false},
+		{"null previous_response_id", `{"previous_response_id":null}`, false},
+		{"empty previous_response_id", `{"previous_response_id":"  "}`, false},
+		{"a real previous_response_id", `{"previous_response_id":"resp_123"}`, true},
+	}
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			if got := codexTurnIsChainedDoc(ojson.NewDoc([]byte(tc.body))); got != tc.want {
+				t.Fatalf("codexTurnIsChainedDoc() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// The HTTP reference-body path is where the restore is wired, so a status-less
+// replayed call must come out completed for a current model and untouched for
+// an older one.
+func TestApplyCodexReferenceBodyDocRestoresCallStatus(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want string
+	}{
+		{
+			name: "current model restores the status",
+			body: `{"model":"gpt-6.2-sol","input":[{"type":"function_call","name":"a"}]}`,
+			want: `{"model":"gpt-6.2-sol","input":[{"type":"function_call","name":"a","status":"completed"}]}`,
+		},
+		{
+			name: "older model is left alone",
+			body: `{"model":"gpt-6.1-sol","input":[{"type":"function_call","name":"a"}]}`,
+			want: `{"model":"gpt-6.1-sol","input":[{"type":"function_call","name":"a"}]}`,
+		},
+	}
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			doc := ojson.NewDoc([]byte(tc.body))
+			applyCodexReferenceBodyDoc(doc, "", "", false)
+			got := string(ojson.GetBytes(doc.Bytes(), "input").Raw)
+			if want := string(ojson.GetBytes([]byte(tc.want), "input").Raw); got != want {
+				t.Fatalf("applyCodexReferenceBodyDoc input = %s, want %s", got, want)
+			}
+		})
+	}
+}

@@ -168,6 +168,20 @@ func codexGPTSeriesVersion(model string) (major, minor int, ok bool) {
 	return major, minor, true
 }
 
+// codexTurnIsChainedDoc reports whether a request continues an earlier response
+// instead of sending a fresh conversation. An explicitly null or empty
+// previous_response_id is still a primary send.
+func codexTurnIsChainedDoc(doc *ojson.Doc) bool {
+	if doc == nil {
+		return false
+	}
+	prev := doc.Get("previous_response_id")
+	if !prev.Exists() || prev.Type == ojson.Null {
+		return false
+	}
+	return strings.TrimSpace(prev.String()) != ""
+}
+
 // restoreCodexReplayedCallStatusDoc mirrors restoreReplayedCallStatus in
 // cortexkit/openai-auth codex-call-status.ts. GPT-6.2 and later discard replayed
 // reasoning when an earlier tool call differs from what the backend emitted, so

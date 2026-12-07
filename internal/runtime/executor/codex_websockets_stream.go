@@ -1008,9 +1008,8 @@ func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStream(ctx context.Contex
 	ctx = helps.WithPayloadFinalizer(ctx, helps.NewPayloadFinalizer(codexPayloadConfigForAuth(e.cfg, auth), "codex-websockets", baseModel, to.String(), "", originalTranslated, req, opts, auth))
 	helps.SetStringIfDifferentDoc(doc, "model", baseModel)
 	// A chained websocket turn replays the server's own items, so only a primary
-	// send restores completion status on replayed function calls. An explicitly
-	// null or empty previous_response_id is still a primary send.
-	if prev := doc.Get("previous_response_id"); !prev.Exists() || prev.Type == ojson.Null || strings.TrimSpace(prev.String()) == "" {
+	// send restores completion status on replayed function calls.
+	if !codexTurnIsChainedDoc(doc) {
 		restoreCodexReplayedCallStatusDoc(doc)
 	}
 	ensureWebSearchToolForHistoryDoc(doc, opts.Headers)

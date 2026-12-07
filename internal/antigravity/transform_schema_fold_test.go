@@ -60,3 +60,15 @@ func TestToGeminiSchemaFoldsListSchemas(t *testing.T) {
 		})
 	}
 }
+
+func TestToGeminiSchemaFoldsNestedListSchemas(t *testing.T) {
+	// A list inside a list must still resolve to one schema.
+	schema := map[string]any{"type": "array", "items": []any{[]any{map[string]any{"type": "string"}}}}
+	got, errMarshal := json.Marshal(toGeminiSchema(schema))
+	if errMarshal != nil {
+		t.Fatalf("marshal: %v", errMarshal)
+	}
+	if want := `{"items":{"type":"STRING"},"type":"ARRAY"}`; string(got) != want {
+		t.Fatalf("toGeminiSchema() = %s, want %s", got, want)
+	}
+}

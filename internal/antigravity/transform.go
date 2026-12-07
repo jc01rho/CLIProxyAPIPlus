@@ -593,28 +593,31 @@ var unsupportedSchemaFields = map[string]bool{
 // list", so a list collapses to its only element, or an anyOf of its elements;
 // an empty tuple list constrains nothing and becomes an untyped schema.
 func singleGeminiSchema(value any) any {
-	list, ok := value.([]any)
-	if !ok {
-		return value
-	}
-	switch len(list) {
-	case 0:
-		return map[string]any{}
-	case 1:
-		return list[0]
-	default:
-		return map[string]any{"anyOf": list}
+	for {
+		list, ok := value.([]any)
+		if !ok {
+			return value
+		}
+		switch len(list) {
+		case 0:
+			return map[string]any{}
+		case 1:
+			value = list[0]
+		default:
+			return map[string]any{"anyOf": list}
+		}
 	}
 }
 
 // toGeminiSchemaFromValue adapts an already-resolved schema value for
-// toGeminiSchema, leaving non-object values untouched.
+// toGeminiSchema. Anything that is not a schema object becomes an untyped
+// schema, because Gemini's Schema proto takes one object per field.
 func toGeminiSchemaFromValue(value any) any {
 	if schemaMap, ok := value.(map[string]any); ok {
 		return toGeminiSchema(schemaMap)
 	}
 	if _, isList := value.([]any); isList {
-		return value
+		return toGeminiSchemaFromValue(singleGeminiSchema(value))
 	}
 	// Gemini's Schema proto takes one object, so a boolean or scalar schema
 	// (draft 2020-12 allows `true`/`false`) becomes an untyped schema.
