@@ -286,8 +286,7 @@ func TestAntigravityGroundingHTTP11ClientKeepsStreamingIdleTimeoutGuard(t *testi
 	}
 	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(base))
 
-	client, cleanup := newAntigravityGroundingHTTP11Client(ctx, nil, nil)
-	defer cleanup()
+	client := newAntigravityGroundingHTTP11Client(ctx, nil, nil)
 
 	guard, ok := client.Transport.(idleTimeoutRoundTripper)
 	if !ok {
@@ -317,21 +316,57 @@ func TestAntigravityGroundingHTTP11ClientKeepsStreamingIdleTimeoutGuard(t *testi
 	}
 }
 
-func TestRewrapStreamingIdleTimeoutOnlyWrapsWrappedTransports(t *testing.T) {
+func TestAntigravityGroundingHTTP11ClientGuardsUnguardedSourceTransport(t *testing.T) {
 	t.Parallel()
 
-	inner := &http.Transport{}
-	if got := RewrapStreamingIdleTimeout(inner, inner); got != http.RoundTripper(inner) {
-		t.Fatalf("RewrapStreamingIdleTimeout(unwrapped) = %#v, want the inner transport unchanged", got)
+	auth := &cliproxyauth.Auth{ID: "grounding-direct-pool", Provider: "antigravity", ProxyURL: "direct"}
+	source := NewProxyAwareHTTPClient(context.Background(), nil, auth, 0)
+	if _, bare := source.Transport.(*http.Transport); !bare {
+		t.Fatalf("precondition: direct pooled client transport = %T, want a bare *http.Transport", source.Transport)
 	}
 
-	guarded := withStreamingIdleTimeout(inner)
-	rewrapped, ok := RewrapStreamingIdleTimeout(guarded, inner).(idleTimeoutRoundTripper)
+	client := newAntigravityGroundingHTTP11Client(context.Background(), nil, auth)
+	guard, ok := client.Transport.(idleTimeoutRoundTripper)
 	if !ok {
-		t.Fatalf("RewrapStreamingIdleTimeout(wrapped) = %T, want idleTimeoutRoundTripper", RewrapStreamingIdleTimeout(guarded, inner))
+		t.Fatalf("grounding client transport = %T, want the streaming idle-timeout guard even for an unguarded source", client.Transport)
 	}
-	if rewrapped.next != http.RoundTripper(inner) || rewrapped.idleTimeout != defaultStreamingIdleTimeout {
-		t.Fatalf("rewrapped guard = %#v, want inner transport with the original idle timeout", rewrapped)
+	if guard.idleTimeout != defaultStreamingIdleTimeout {
+		t.Fatalf("guard idleTimeout = %v, want %v", guard.idleTimeout, defaultStreamingIdleTimeout)
+	}
+	if tr, ok := guard.next.(*http.Transport); !ok || tr.ForceAttemptHTTP2 || len(tr.TLSNextProto) != 0 {
+		t.Fatalf("guard inner transport = %#v, want the HTTP/1.1 clone", guard.next)
+	}
+}
+
+func TestAntigravityGroundingHTTP11ClientReusesPooledClone(t *testing.T) {
+	t.Parallel()
+
+	inner := func(client *http.Client) *http.Transport {
+		t.Helper()
+		tr, ok := UnwrapStreamingIdleTimeout(client.Transport).(*http.Transport)
+		if !ok || tr == nil {
+			t.Fatalf("grounding client inner transport = %T, want *http.Transport", UnwrapStreamingIdleTimeout(client.Transport))
+		}
+		return tr
+	}
+
+	base := &http.Transport{}
+	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(base))
+	first := inner(newAntigravityGroundingHTTP11Client(ctx, nil, nil))
+	second := inner(newAntigravityGroundingHTTP11Client(ctx, nil, nil))
+	if first != second {
+		t.Fatal("grounding clients built from the same source transport must share one HTTP/1.1 pool")
+	}
+	if first == base {
+		t.Fatal("grounding client must clone the source transport, not reuse it")
+	}
+
+	// The process-default bounded transport is rebuilt per call, so reuse must not
+	// depend on its pointer identity.
+	defaultFirst := inner(newAntigravityGroundingHTTP11Client(context.Background(), nil, nil))
+	defaultSecond := inner(newAntigravityGroundingHTTP11Client(context.Background(), nil, nil))
+	if defaultFirst != defaultSecond {
+		t.Fatal("grounding clients on the process-default transport must share one HTTP/1.1 pool")
 	}
 }
 

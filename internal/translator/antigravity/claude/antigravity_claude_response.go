@@ -859,6 +859,15 @@ func antigravityTrimmedJSONString(field ojson.Result) string {
 	return strings.TrimSpace(field.String())
 }
 
+// antigravityGroundingChunkURL returns a grounding chunk's web.uri, falling back
+// to web.url, so every web-search writer accepts the same chunk shapes.
+func antigravityGroundingChunkURL(web ojson.Result) string {
+	if uri := antigravityTrimmedJSONString(web.Get("uri")); uri != "" {
+		return uri
+	}
+	return antigravityTrimmedJSONString(web.Get("url"))
+}
+
 func extractWebSearchFromAntigravity(rawJSON []byte) (string, []map[string]any) {
 	candidate := ojson.GetBytesNoCopy(rawJSON, "response.candidates.0")
 	if !candidate.Exists() {
@@ -892,10 +901,7 @@ func extractWebSearchFromAntigravity(rawJSON []byte) (string, []map[string]any) 
 		if !web.Exists() {
 			continue
 		}
-		url := antigravityTrimmedJSONString(web.Get("uri"))
-		if url == "" {
-			url = antigravityTrimmedJSONString(web.Get("url"))
-		}
+		url := antigravityGroundingChunkURL(web)
 		title := antigravityTrimmedJSONString(web.Get("title"))
 		if title == "" {
 			title = antigravityTrimmedJSONString(web.Get("domain"))
