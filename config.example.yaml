@@ -1499,6 +1499,8 @@ oauth:
       #   max-tokens: 50                      # burst size
       #   regeneration-rate-per-minute: 20    # sustained requests per minute per credential
       #   initial-tokens: 50                  # starting balance of a credential not used yet (clamped to max-tokens)
+      # quota-account-block: true    # a 429 on any model blocks the whole credential for at least 1h (false keeps the cooldown model-scoped;
+                                    # with antigravity-credits enabled, non-Gemini models always keep their model-scoped state for the credits fallback)
       # sensitive-words:              # optional: words to obfuscate with combining grapheme joiners (U+034F) in system instructions
       #   - "API"
       #   - "proxy"

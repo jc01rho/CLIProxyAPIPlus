@@ -356,6 +356,11 @@ type AntigravityConfig struct {
 	// for Antigravity credentials suspended with 403 TOS_VIOLATION. Defaults to
 	// false to preserve existing self-healing refresh behavior.
 	SkipRefreshOnTOSViolation bool `yaml:"skip-refresh-on-tos-violation,omitempty" json:"skip-refresh-on-tos-violation,omitempty"`
+
+	// QuotaAccountBlock controls whether a quota 429 on any Antigravity model blocks
+	// the whole credential for at least one hour. Defaults to true; set false to keep
+	// the 429 cooldown scoped to the failing model.
+	QuotaAccountBlock *bool `yaml:"quota-account-block,omitempty" json:"quota-account-block,omitempty"`
 }
 
 // AntigravityLocalRateLimitConfig tunes the per-credential token bucket. Zero values keep

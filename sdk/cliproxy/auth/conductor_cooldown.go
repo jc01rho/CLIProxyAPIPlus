@@ -3020,6 +3020,13 @@ func (m *Manager) markResult(ctx context.Context, result Result) bool {
 			m.notifyAuthChangeLocked(auth.ID)
 		}
 
+		if block := m.antigravityQuota429AccountBlock(result); block > 0 && !wasTerminalUnauthorized && !auth.Disabled && auth.Status != StatusDisabled && !m.cooldownDisabledForAuth(auth) {
+			until := now.Add(block)
+			if until.After(auth.credentialRetryAfter) {
+				auth.credentialRetryAfter = until
+			}
+			auth.cooldownRecordedSeq = m.currentExecutionSeq()
+		}
 		if rejectsToken {
 			tokenToReject := result.AccessToken
 			if tokenToReject == "" {
@@ -4939,6 +4946,44 @@ func (m *Manager) isAntigravityHandoffError(auth *Auth, statusCode int, result R
 	default:
 		return false
 	}
+}
+
+// antigravityQuota429AccountCooldown is how long an Antigravity credential stays
+// out of rotation after any of its models is rate limited.
+const antigravityQuota429AccountCooldown = time.Hour
+
+// antigravityQuota429AccountBlock returns how long the whole account must stay
+// out of rotation after result, or zero when the result does not warrant it. A 429
+// on any Antigravity model blocks the account for every model for at least
+// antigravityQuota429AccountCooldown, so the pool rotates to another account
+// instead of retrying sibling models on the same exhausted quota. A longer
+// provider retry hint wins; request-scoped failures never take an account down.
+// A non-Gemini route keeps its model-scoped state while the credits fallback is
+// enabled, because that fallback retries the quota 429 on the same account.
+func antigravityGeminiModelName(model string) bool {
+	return strings.Contains(strings.ToLower(model), "gemini")
+}
+
+func (m *Manager) antigravityQuota429AccountBlock(result Result) time.Duration {
+	if result.Success || result.Error == nil || !isAntigravityProvider(result.Provider) {
+		return 0
+	}
+	if statusCodeFromResult(result.Error) != http.StatusTooManyRequests || shouldSkipCredentialCooldown(result.Error) {
+		return 0
+	}
+	cfg, _ := m.runtimeConfig.Load().(*internalconfig.Config)
+	if cfg != nil && cfg.Antigravity.QuotaAccountBlock != nil && !*cfg.Antigravity.QuotaAccountBlock {
+		return 0
+	}
+	if cfg != nil && cfg.QuotaExceeded.AntigravityCredits &&
+		!antigravityGeminiModelName(result.Model) && !antigravityGeminiModelName(result.RouteModel) {
+		return 0
+	}
+	cooldown := antigravityQuota429AccountCooldown
+	if result.RetryAfter != nil && *result.RetryAfter > cooldown {
+		cooldown = *result.RetryAfter
+	}
+	return cooldown
 }
 
 // isAntigravityCapacityExhausted reports whether err is the upstream's
