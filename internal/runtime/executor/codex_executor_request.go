@@ -666,9 +666,7 @@ func applyCodexHeadersWithSIWC(r *http.Request, auth *cliproxyauth.Auth, useSIWC
 		return
 	}
 
-	if ginHeaders != nil && ginHeaders.Get("X-Codex-Beta-Features") != "" {
-		r.Header.Set("X-Codex-Beta-Features", ginHeaders.Get("X-Codex-Beta-Features"))
-	}
+	misc.EnsureHeader(r.Header, ginHeaders, "X-Codex-Beta-Features", "")
 	// A native Codex client already carries the identity cortexkit/openai-auth
 	// builds (codex-request.ts prepareCodexRequest), so its own values are kept;
 	// a translated request carries none and gets the reference identity so the
@@ -686,6 +684,8 @@ func applyCodexHeadersWithSIWC(r *http.Request, auth *cliproxyauth.Auth, useSIWC
 	ensureHeaderWithPriority(r.Header, ginHeaders, "Session-Id", threadID, "")
 	ensureHeaderWithPriority(r.Header, ginHeaders, "Version", codexVersion, "")
 	ensureHeaderWithPriority(r.Header, ginHeaders, "X-Codex-Turn-Metadata", codexTurnMetadata(threadID, windowID), "")
+	ensureMultiValueHeader(r.Header, ginHeaders, "X-Codex-Exclude")
+	ensureMultiValueHeader(r.Header, ginHeaders, "X-Codex-Exclude-Stream-Fields")
 	misc.EnsureHeader(r.Header, ginHeaders, "X-Openai-Internal-Codex-Responses-Lite", "")
 
 	cfgUserAgent, cfgBetaFeatures := codexHeaderDefaults(cfg, auth)

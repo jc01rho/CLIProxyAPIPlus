@@ -217,27 +217,30 @@ func (h *BaseAPIHandler) providersForExecution(ctx context.Context, modelName, o
 	return providers, model, errMsg
 }
 
-func (h *BaseAPIHandler) getRequestDetailsWithOptions(ctx context.Context, modelName string, allowImageModel, allowSpeechModel bool) (providers []string, normalizedModel string, err *interfaces.ErrorMessage) {
-	resolvedModelName := modelName
-	initialSuffix := thinking.ParseSuffix(modelName)
-	if initialSuffix.ModelName == "auto" {
-		if h != nil && h.AuthManager != nil && h.AuthManager.HomeEnabled() {
-			resolvedModelName = modelName
-		} else {
-			resolvedBase := util.ResolveAutoModel(initialSuffix.ModelName)
-			if initialSuffix.HasSuffix {
-				resolvedModelName = fmt.Sprintf("%s(%s)", resolvedBase, initialSuffix.RawSuffix)
-			} else {
-				resolvedModelName = resolvedBase
-			}
-		}
-	} else {
-		if h != nil && h.AuthManager != nil && h.AuthManager.HomeEnabled() {
-			resolvedModelName = modelName
-		} else {
-			resolvedModelName = util.ResolveAutoModel(modelName)
-		}
+// ResolveRequestedModelName resolves the special "auto" model name while respecting
+// Home-managed routing and any explicitly registered "auto" (or suffixed "auto(...)") route.
+func (h *BaseAPIHandler) ResolveRequestedModelName(modelName string) string {
+	if h != nil && h.AuthManager != nil && h.AuthManager.HomeEnabled() {
+		return modelName
 	}
+	initialSuffix := thinking.ParseSuffix(modelName)
+	if initialSuffix.ModelName != "auto" {
+		return modelName
+	}
+	if len(RegisteredModelProviders(modelName, initialSuffix.ModelName)) > 0 {
+		return modelName
+	}
+	resolvedBase := util.ResolveAutoModel(initialSuffix.ModelName)
+	if initialSuffix.HasSuffix {
+		return fmt.Sprintf("%s(%s)", resolvedBase, initialSuffix.RawSuffix)
+	}
+	return resolvedBase
+}
+
+// The fork threads the request context so an unroutable model can still reach
+// AuthManager.ResolveProvidersForFallback and the gin fallback annotation.
+func (h *BaseAPIHandler) getRequestDetailsWithOptions(ctx context.Context, modelName string, allowImageModel, allowSpeechModel bool) (providers []string, normalizedModel string, err *interfaces.ErrorMessage) {
+	resolvedModelName := h.ResolveRequestedModelName(modelName)
 
 	parsed := thinking.ParseSuffix(resolvedModelName)
 	baseModel := strings.TrimSpace(parsed.ModelName)
@@ -542,7 +545,7 @@ func modelRoutersEnabled(host PluginModelRouterHost, skipPluginID string) bool {
 	return false
 }
 
-func (h *BaseAPIHandler) applyModelRouter(ctx context.Context, handlerType, modelName string, rawJSON []byte, stream bool, execOptions modelExecutionOptions) modelRouteDecision {
+func (h *BaseAPIHandler) applyModelRouter(ctx context.Context, handlerType, modelName string, rawJSON []byte, stream bool, alt string, execOptions modelExecutionOptions) modelRouteDecision {
 	var decision modelRouteDecision
 	host := h.modelRouterHost()
 	if host == nil || !modelRoutersEnabled(host, execOptions.SkipRouterPluginID) {
@@ -556,6 +559,7 @@ func (h *BaseAPIHandler) applyModelRouter(ctx context.Context, handlerType, mode
 		SourceFormat:   handlerType,
 		RequestedModel: modelName,
 		Stream:         stream,
+		Alt:            alt,
 		Headers:        modelExecutionHeaders(ctx, execOptions.Headers),
 		Query:          modelExecutionQuery(ctx, execOptions.Query),
 		Body:           cloneBytes(rawJSON),

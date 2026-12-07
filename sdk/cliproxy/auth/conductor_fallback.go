@@ -664,6 +664,7 @@ func (m *Manager) executeWithRetry(
 	var lastErr error
 	var preferredUpstreamErr error
 	var selectionCooldownDeadline time.Time
+	attemptedAuths := make(map[string]struct{})
 	retryModel := authSelectionModelFromOptions(opts, req.Model)
 	opts = withCloudflareBlockedAuthTracker(opts)
 	continuity := retryContinuitySessionFromContext(ctx)
@@ -676,6 +677,9 @@ func (m *Manager) executeWithRetry(
 		roundAttempted := make(map[string]struct{})
 		roundOpts := withAttemptedAuthTracker(opts, roundAttempted)
 		resp, errExec := execOnce(ctx, providers, req, roundOpts, maxRetryCredentials, attempt, defaultRequestRetry)
+		for authID := range roundAttempted {
+			attemptedAuths[authID] = struct{}{}
+		}
 		if continuity != nil && (errExec == nil || len(roundAttempted) > 0) {
 			continuity.priorAttemptSeen = true
 		}
@@ -683,6 +687,13 @@ func (m *Manager) executeWithRetry(
 			return resp, nil
 		}
 		if isTerminalRequestStopError(errExec) {
+			// Upstream keeps a later-round Antigravity replay stop from masking the
+			// upstream failure an earlier round already produced (#8745). Upstream
+			// applies this inside Execute/ExecuteCount; this fork's retry loop lives
+			// here, so the same preference is applied at this boundary.
+			if isAntigravityCredentialReplayError(errExec) && (lastErr != nil || preferredUpstreamErr != nil) {
+				return cliproxyexecutor.Response{}, unwrapExecutionBoundaryError(preferredExecutionAttemptError(lastErr, preferredUpstreamErr))
+			}
 			return cliproxyexecutor.Response{}, errExec
 		}
 		if isCredentialTerminatedError(errExec) {
@@ -774,7 +785,7 @@ func (m *Manager) executeWithRetry(
 	if preferredUpstreamErr != nil {
 		lastErr = preferredExecutionAttemptError(lastErr, preferredUpstreamErr)
 	}
-	lastErr = m.annotatePoolCooldownTerminalError(ctx, providers, retryModel, opts, lastErr, selectionCooldownDeadline)
+	lastErr = m.annotatePoolCooldownTerminalErrorWithAttempted(ctx, providers, retryModel, opts, lastErr, selectionCooldownDeadline, attemptedAuths)
 	return cliproxyexecutor.Response{}, lastErr
 }
 
@@ -793,6 +804,7 @@ func (m *Manager) executeStreamWithRetry(
 	var preferredUpstreamErr error
 	var selectionCooldownDeadline time.Time
 	homeRetryLimit := -1
+	attemptedAuths := make(map[string]struct{})
 	retryModel := authSelectionModelFromOptions(opts, req.Model)
 	opts = withCloudflareBlockedAuthTracker(opts)
 	continuity := retryContinuitySessionFromContext(ctx)
@@ -819,6 +831,9 @@ func (m *Manager) executeStreamWithRetry(
 			continuity.setLastStreamProvider("")
 		}
 		result, errStream := execOnce(ctx, providers, req, roundOpts, maxRetryCredentials, &homeRetryLimit, attempt, defaultRequestRetry)
+		for authID := range roundAttempted {
+			attemptedAuths[authID] = struct{}{}
+		}
 		if continuity != nil && (errStream == nil || len(roundAttempted) > 0) {
 			continuity.priorAttemptSeen = true
 		}
@@ -826,6 +841,16 @@ func (m *Manager) executeStreamWithRetry(
 			return result, nil
 		}
 		if isTerminalRequestStopError(errStream) {
+			// See executeWithRetry: a later-round Antigravity replay stop must not
+			// mask the earlier round's upstream failure (#8745).
+			if isAntigravityCredentialReplayError(errStream) && (lastErr != nil || preferredUpstreamErr != nil) {
+				preferredErr := unwrapExecutionBoundaryError(preferredExecutionAttemptError(lastErr, preferredUpstreamErr))
+				var bootstrapErr *streamBootstrapError
+				if errors.As(preferredErr, &bootstrapErr) && bootstrapErr != nil {
+					return streamErrorResult(bootstrapErr.Headers(), preferredErr), nil
+				}
+				return nil, preferredErr
+			}
 			// Return the stop still marked so route fallback and ExecuteStream see
 			// it; ExecuteStream converts it with unwrapStoppedStreamError.
 			return nil, errStream
@@ -854,6 +879,12 @@ func (m *Manager) executeStreamWithRetry(
 		if m.HomeEnabled() && retryRoundPending {
 			if wait, okWait := pendingHomeRetryRoundDelay(errStream, maxWait, &homeRetryLimit, pinnedAuthIDFromMetadata(opts.Metadata) == ""); okWait && m.homeRetryAllowed(attempt-1, homeRetryLimit) {
 				if retryRoundWaited {
+					// Upstream #8745: a Home retry round that cannot reach the
+					// committed Antigravity credential must surface the upstream
+					// failure of the earlier round, not its own admission error.
+					if priorErr := preferredExecutionAttemptError(lastErr, preferredUpstreamErr); priorErr != nil && (isHomeRetryRoundExhausted(errStream) || (!upstreamAttempted && committedAntigravityCredentialID(ctx) != "")) {
+						errStream = preferredExecutionAttemptError(errStream, priorErr)
+					}
 					return nil, errStream
 				}
 				if errWait := waitForCooldown(ctx, wait, maxWait); errWait != nil {
@@ -890,7 +921,12 @@ func (m *Manager) executeStreamWithRetry(
 		if continuity != nil {
 			continuity.priorAttemptSeen = true
 		}
-		lastErr = keepPreferredCandidateError(lastErr, errStream)
+		// Upstream #8745: once a Home round is pinned to the committed Antigravity
+		// credential, an admission-only failure must not displace the upstream error
+		// an earlier round already recorded.
+		if !(m.HomeEnabled() && lastErr != nil && !upstreamAttempted && committedAntigravityCredentialID(ctx) != "" && !errors.Is(errStream, context.Canceled) && !errors.Is(errStream, context.DeadlineExceeded)) {
+			lastErr = keepPreferredCandidateError(lastErr, errStream)
+		}
 		if continuity != nil && upstreamAttempted && m.isCodexAttemptFailure(errStream, roundAttempted) {
 			if _, okContinuity := m.canRunCodexContinuity(ctx, providers); okContinuity && isPositiveQuotaRejectionError(errStream) {
 				eligibility := authSelectionEligibilityForRequest(ctx, opts)
@@ -949,11 +985,11 @@ func (m *Manager) executeStreamWithRetry(
 	// the earlier upstream error as the visible cause (upstream
 	// preferredUpstreamErr semantics preserved through the route-fallback
 	// wrapper).
-	if preferredUpstreamErr != nil && !isDirectStreamTerminalError(lastErr) && (!m.HomeEnabled() || isHomeRetryRoundExhausted(lastErr)) {
+	if preferredUpstreamErr != nil && !isDirectStreamTerminalError(lastErr) && (!m.HomeEnabled() || isHomeRetryRoundExhausted(lastErr) || (!hasUpstreamExecutionAttempt(lastErr) && committedAntigravityCredentialID(ctx) != "")) {
 		lastErr = preferredExecutionAttemptError(lastErr, preferredUpstreamErr)
 	}
 	if !m.HomeEnabled() {
-		lastErr = m.annotatePoolCooldownTerminalError(ctx, providers, retryModel, opts, lastErr, selectionCooldownDeadline)
+		lastErr = m.annotatePoolCooldownTerminalErrorWithAttempted(ctx, providers, retryModel, opts, lastErr, selectionCooldownDeadline, attemptedAuths)
 	}
 	return nil, lastErr
 }
