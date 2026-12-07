@@ -161,9 +161,9 @@ func isManagedClaudeBeta(beta string) bool {
 //	11 mid-conversation-tool-changes-2026-07-01  models accepting a role=system turn, except Sonnet 5
 //	12 inline-tools-2026-09-15            inline tool_addition blocks, or requested
 //	13 advisor-tool-2026-03-01            requests declaring advisor tools or requesting advisor beta
+//	13b tool-provenance-2026-10-26        every non-probe/helper request, or requested
 //	14 thinking-token-count-2026-05-13    every request except quota probes
 //	15 advanced-tool-use-2025-11-20       requests using tool search or another advanced tool-use feature
-//	15b tool-provenance-2026-10-26        every non-probe/helper request, or requested
 //	16 mid-conversation-system-clear-at-2026-08-21  progress-display models, messages with clear_at, or requested
 //	17 effort-2025-11-24                  effort-supporting models with active thinking
 //	18 dangerous-tool-use-2026-09-03      safeguards body, or requested
@@ -240,14 +240,14 @@ func claudeCodeCLIBetasForEntrypoint(body []byte, requested map[string]bool, oau
 	if requested[claudeAdvisorToolBeta] || claudeBodyHasAdvisorTool(body) {
 		betas = append(betas, claudeAdvisorToolBeta)
 	}
+	if (!isQuotaProbe && !isProbeOrHelper) || requested[claudeToolProvenanceBeta] {
+		betas = append(betas, claudeToolProvenanceBeta)
+	}
 	if !isQuotaProbe || requested[claudeThinkingTokenCountBeta] {
 		betas = append(betas, claudeThinkingTokenCountBeta)
 	}
 	if requested[claudeAdvancedToolUseBeta] || claudeBodyUsesAdvancedToolUse(body) {
 		betas = append(betas, claudeAdvancedToolUseBeta)
-	}
-	if (!isQuotaProbe && !isProbeOrHelper) || requested[claudeToolProvenanceBeta] {
-		betas = append(betas, claudeToolProvenanceBeta)
 	}
 	if !claudeUsesLegacySystemReminder(body) && claudeIncludeMidConvClearAt(body, requested) {
 		betas = append(betas, claudeMidConvSystemClearAtBeta)
@@ -809,12 +809,14 @@ func claudePassthroughEntrypoint(body []byte, incomingHeaders http.Header) strin
 	if ep := extractClaudeBillingTagValue(billingText, "cc_entrypoint"); ep != "" {
 		return ep
 	}
-	if ua := helps.HeaderValueCaseInsensitive(incomingHeaders, "User-Agent"); ua != "" {
-		if start := strings.Index(ua, "(external,"); start >= 0 {
-			rest := ua[start+len("(external,"):]
-			if end := strings.IndexByte(rest, ')'); end >= 0 {
-				if ep := strings.TrimSpace(rest[:end]); ep != "" {
-					return ep
+	if ua := strings.TrimSpace(helps.HeaderValueCaseInsensitive(incomingHeaders, "User-Agent")); ua != "" {
+		if _, comment, ok := strings.Cut(ua, "("); ok {
+			if inner, _, okClose := strings.Cut(comment, ")"); okClose {
+				fields := strings.Split(inner, ",")
+				if len(fields) >= 2 && strings.EqualFold(strings.TrimSpace(fields[0]), "external") {
+					if ep := strings.TrimSpace(fields[1]); ep != "" {
+						return ep
+					}
 				}
 			}
 		}
@@ -840,9 +842,9 @@ var claudeFirstPartyBetaCanonicalOrder = []string{
 	claudeMidConvToolChangesBeta,
 	claudeInlineToolsBeta,
 	claudeAdvisorToolBeta,
+	claudeToolProvenanceBeta,
 	claudeThinkingTokenCountBeta,
 	claudeAdvancedToolUseBeta,
-	claudeToolProvenanceBeta,
 	claudeMidConvSystemClearAtBeta,
 	claudeEffortBeta,
 	claudeDangerousToolUseBeta,
@@ -1748,6 +1750,13 @@ func applyClaudeHeadersWithDeviceProfile(
 			}
 		}
 	}
+	omitProxyExtendedCacheTTL := wirePolicy.Cloak && !confirmedClaudeCode && !helps.ClaudePayloadHas1hTTL(body) &&
+		(cloakSettings.cacheTTL == config.ClaudeCloakCacheTTL5m ||
+			isExplicitPromptCacheModeContext(r.Context()) ||
+			countCacheControls(body) > 0 ||
+			isClaudeBodyCacheFinalizedContext(r.Context()))
+	isNewThread := strings.TrimSpace(ojson.GetBytesNoCopy(body, "thread.previous_message_id").String()) == ""
+	omitNewThreadProxyExtendedCacheTTL := preserveThreadCapabilities && isNewThread && omitProxyExtendedCacheTTL && !requestedMap[claudeExtendedCacheTTLBeta]
 	// A Thread declares capabilities for all turns, not just its first body.
 	// Preserve them before binding the final emitted profile to its response ID.
 	if preserveThreadCapabilities {
@@ -1768,13 +1777,16 @@ func applyClaudeHeadersWithDeviceProfile(
 		} else {
 			threadCapabilities = incomingBetas
 			if useOAuthBetas {
-				threadCapabilities = withClaudeOAuthCredentialBetas(threadCapabilities, !wirePolicy.Uncloak)
+				threadCapabilities = withClaudeOAuthCredentialBetas(threadCapabilities, !wirePolicy.Uncloak && !omitNewThreadProxyExtendedCacheTTL)
 			}
 			for _, beta := range extraBetas {
 				threadCapabilities = withClaudeBetaAppended(threadCapabilities, beta)
 			}
 			// Keep required protocol additions after the client-declared capabilities.
 			for _, beta := range strings.Split(baseBetas, ",") {
+				if omitNewThreadProxyExtendedCacheTTL && strings.TrimSpace(beta) == claudeExtendedCacheTTLBeta {
+					continue
+				}
 				threadCapabilities = withClaudeBetaAppended(threadCapabilities, beta)
 			}
 			if advisorNeeded {
@@ -1819,6 +1831,9 @@ func applyClaudeHeadersWithDeviceProfile(
 				baseBetas = withoutClaudeBeta(baseBetas, claudeThinkingDisplayUpdatesBeta)
 			}
 			if helps.IsClaudeSubagentRequest(incomingHeaders, body) && !helps.ClaudeSubagentRequests1h(incomingHeaders, body) {
+				baseBetas = withoutClaudeBeta(baseBetas, claudeExtendedCacheTTLBeta)
+			}
+			if omitProxyExtendedCacheTTL {
 				baseBetas = withoutClaudeBeta(baseBetas, claudeExtendedCacheTTLBeta)
 			}
 			reqModel := strings.ToLower(strings.TrimSpace(ojson.GetBytesNoCopy(body, "model").String()))
@@ -2248,22 +2263,15 @@ func classifyClaudeGzipResponse(resp *http.Response) (string, error) {
 // every Header.Get in the pipeline has already happened. A caller that reads
 // the request's headers after sending must look them up case-insensitively.
 var claudeWireHeaderCasing = map[string]string{
-	"X-Stainless-Os":                            "x-stainless-os",
-	"X-Stainless-Arch":                          "x-stainless-arch",
-	"X-Stainless-Lang":                          "x-stainless-lang",
-	"X-Stainless-Package-Version":               "x-stainless-package-version",
-	"X-Stainless-Retry-Count":                   "x-stainless-retry-count",
-	"X-Stainless-Runtime":                       "x-stainless-runtime",
-	"X-Stainless-Runtime-Version":               "x-stainless-runtime-version",
-	"X-Stainless-Timeout":                       "x-stainless-timeout",
-	"X-Claude-Code-Session-Id":                  "x-claude-code-session-id",
-	"X-Claude-Code-Request-Class":               "x-claude-code-request-class",
-	"X-Claude-Code-Prompt-Id":                   "x-claude-code-prompt-id",
-	"Anthropic-Beta":                            "anthropic-beta",
-	"Anthropic-Version":                         "anthropic-version",
+	"X-Stainless-Os":              "X-Stainless-OS",
+	"Anthropic-Beta":              "anthropic-beta",
+	"Anthropic-Version":           "anthropic-version",
+	"X-App":                       "x-app",
+	"X-Claude-Code-Prompt-Id":     "x-claude-code-prompt-id",
+	"X-Claude-Code-Request-Class": "x-claude-code-request-class",
+	"X-Client-Request-Id":         "x-client-request-id",
+
 	"Anthropic-Dangerous-Direct-Browser-Access": "anthropic-dangerous-direct-browser-access",
-	"X-App":               "x-app",
-	"X-Client-Request-Id": "x-client-request-id",
 }
 
 // claudeConditionalWireHeaderCasing holds wire names for headers only some

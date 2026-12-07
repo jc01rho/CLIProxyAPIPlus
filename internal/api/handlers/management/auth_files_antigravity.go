@@ -8,6 +8,22 @@ import (
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
+// persistAntigravityPrimaryInfoMetadata mirrors the record's resolved
+// primary/standby role into Metadata so the persisted credential file carries
+// it. It runs immediately before each save path writes the record.
+func persistAntigravityPrimaryInfoMetadata(record *coreauth.Auth) {
+	if record == nil || record.PrimaryInfo == nil {
+		return
+	}
+	if record.Metadata == nil {
+		record.Metadata = map[string]any{}
+	}
+	record.Metadata["primary_info"] = map[string]any{
+		"is_primary": record.PrimaryInfo.IsPrimary,
+		"order":      record.PrimaryInfo.Order,
+	}
+}
+
 // initAntigravityPrimaryInfo assigns a primary/standby role to a new antigravity
 // credential. It is default-on (works even when AntigravityPrimaryHandoff is false)
 // so that existing antigravity multi-account setups get deterministic primary

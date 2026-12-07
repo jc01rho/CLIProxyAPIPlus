@@ -14,31 +14,34 @@ import (
 )
 
 // claudeCode2_1_302WireHeaderOrder is the application header name sequence the
-// reference client sends on an OAuth POST /v1/messages over HTTP/1.1, from the
-// vendored cortexkit/anthropic-auth vectors.json (headers_wire_order) with the
+// reference client sends on an OAuth POST /v1/messages over HTTP/1.1, minus the
 // transport-owned names (Connection, Host, Accept-Encoding, Content-Length) and
-// User-Agent removed; the probe body carries no billing prompt id, so
-// x-claude-code-prompt-id is absent here and checked per vector below. Go sorts
-// header names bytewise, which is exactly the reference order.
+// User-Agent. X-Claude-Code-Session-Id and the X-Stainless-* names survive
+// canonicalisation unchanged (Go already renders them this way); only
+// anthropic-*, x-app, the x-claude-code-request-class/prompt-id/sandy-plover
+// trio, and x-client-request-id are lowercase on the wire. The probe body
+// carries no billing prompt id, so x-claude-code-prompt-id is absent here and
+// checked per vector below. Go sorts header names bytewise, which is exactly
+// the reference order.
 var claudeCode2_1_302WireHeaderOrder = []string{
 	"Accept",
 	"Authorization",
 	"Content-Type",
+	"X-Claude-Code-Session-Id",
+	"X-Stainless-Arch",
+	"X-Stainless-Lang",
+	"X-Stainless-OS",
+	"X-Stainless-Package-Version",
+	"X-Stainless-Retry-Count",
+	"X-Stainless-Runtime",
+	"X-Stainless-Runtime-Version",
+	"X-Stainless-Timeout",
 	"anthropic-beta",
 	"anthropic-dangerous-direct-browser-access",
 	"anthropic-version",
 	"x-app",
 	"x-claude-code-request-class",
-	"x-claude-code-session-id",
 	"x-client-request-id",
-	"x-stainless-arch",
-	"x-stainless-lang",
-	"x-stainless-os",
-	"x-stainless-package-version",
-	"x-stainless-retry-count",
-	"x-stainless-runtime",
-	"x-stainless-runtime-version",
-	"x-stainless-timeout",
 }
 
 func newClaudeWireProbeRequest(t *testing.T, rawURL string) *http.Request {
