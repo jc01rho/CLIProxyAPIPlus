@@ -922,25 +922,6 @@ func UnwrapStreamingIdleTimeout(rt http.RoundTripper) http.RoundTripper {
 	}
 }
 
-// RewrapStreamingIdleTimeout restores the streaming-idle-timeout guard that
-// wrapped the transport in original, now that inner replaces it. Callers that
-// must substitute a concrete transport on a proxy-aware client (e.g.
-// antigravity's HTTP/1.1 fingerprint enforcement) use this so the guard
-// NewProxyAwareHTTPClient installed is not silently dropped. When original
-// carried no guard, inner is returned unchanged.
-//
-// processDefault is cleared: inner is the caller's own transport, so it must
-// not be mistaken for the untouched process-default bounded transport.
-func RewrapStreamingIdleTimeout(original, inner http.RoundTripper) http.RoundTripper {
-	if inner == nil {
-		return nil
-	}
-	if guard, ok := original.(idleTimeoutRoundTripper); ok {
-		return idleTimeoutRoundTripper{next: inner, idleTimeout: guard.idleTimeout}
-	}
-	return inner
-}
-
 type idleTimeoutRoundTripper struct {
 	next        http.RoundTripper
 	idleTimeout time.Duration

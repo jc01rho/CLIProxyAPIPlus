@@ -421,6 +421,37 @@ func TestWebSearchResultsFromGrounding_DeduplicatesAndSkipsEmptyURLs(t *testing.
 	}
 }
 
+func TestWebSearchStreamWritersAcceptURLOnlyChunks(t *testing.T) {
+	groundingMetadata := ojson.Parse(`{
+		"groundingChunks": [
+			{"web": {"url": " https://example.com/url-only ", "title": "URL only"}},
+			{"web": {"uri": 42, "url": "https://example.com/typed"}},
+			{"web": {"url": ["https://example.com/array"]}}
+		],
+		"groundingSupports": [
+			{"segment": {"startIndex": 0, "endIndex": 4, "text": "Fact"}, "groundingChunkIndices": [0]}
+		]
+	}`)
+
+	if !hasValidAntigravityWebGrounding(groundingMetadata) {
+		t.Fatal("hasValidAntigravityWebGrounding() = false, want true for a web.url-only chunk")
+	}
+	results := webSearchResultsFromGrounding(groundingMetadata)
+	if got := ojson.GetBytesNoCopy(results, "#").Int(); got != 2 {
+		t.Fatalf("result count = %d, want 2 string-backed url chunks: %s", got, string(results))
+	}
+	if got := ojson.GetBytesNoCopy(results, "0.url").String(); got != "https://example.com/url-only" {
+		t.Fatalf("first url = %q, want trimmed web.url: %s", got, string(results))
+	}
+	if got := ojson.GetBytesNoCopy(results, "1.url").String(); got != "https://example.com/typed" {
+		t.Fatalf("second url = %q, want web.url fallback past a non-string uri: %s", got, string(results))
+	}
+	supports := parseWebSearchGroundingSupports(groundingMetadata)
+	if len(supports) != 1 || len(supports[0].ChunkURLs) != 1 || supports[0].ChunkURLs[0] != "https://example.com/url-only" {
+		t.Fatalf("supports = %#v, want the citation to carry the web.url", supports)
+	}
+}
+
 func TestExtractWebSearchFromAntigravitySkipsNonStringChunkFields(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
