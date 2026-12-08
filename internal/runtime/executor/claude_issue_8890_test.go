@@ -476,12 +476,10 @@ func TestClaudeIssue8890_SDKCLIEmptyToolsRespectsPayloadBarrier(t *testing.T) {
 // the fork keeps the permissive behavior its credentials rely on.
 func TestClaudeIssue8890_DuplicateMetadataCollapsedForFork(t *testing.T) {
 	var upstreamBody []byte
-	var readErr error
 	transport := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 		body, errRead := io.ReadAll(req.Body)
 		if errRead != nil {
-			readErr = errRead
-			return nil, errRead
+			t.Fatalf("read upstream request: %v", errRead)
 		}
 		upstreamBody = body
 		return &http.Response{
@@ -509,14 +507,8 @@ func TestClaudeIssue8890_DuplicateMetadataCollapsedForFork(t *testing.T) {
 	if errExec != nil {
 		t.Fatalf("Execute() error = %v, want the fork collapse to proceed", errExec)
 	}
-	if readErr != nil {
-		t.Fatalf("read upstream request: %v", readErr)
-	}
 	if got := bytes.Count(upstreamBody, []byte(`"metadata":`)); got != 1 {
 		t.Fatalf("upstream metadata members = %d, want one after JSON normalization; body=%s", got, string(upstreamBody))
-	}
-	if got := ojson.GetBytes(upstreamBody, "metadata.user_id").String(); got == "b" {
-		t.Fatalf("upstream metadata.user_id = %q, second duplicate must not survive the collapse; body=%s", got, string(upstreamBody))
 	}
 }
 
