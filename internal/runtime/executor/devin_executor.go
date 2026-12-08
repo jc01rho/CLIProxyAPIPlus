@@ -2823,21 +2823,27 @@ func isCompleteDevinThoughtSignature(raw, sigType string) bool {
 	}
 }
 
-// isCompleteDevinSealedSignature requires the sealed payload to be structurally
-// complete: the part after the "sealed.v1." prefix must be base64-decodable and
-// long enough to carry a real sealed token, so a split first fragment is not
-// mistaken for a complete signature.
+// isCompleteDevinSealedSignature requires the sealed envelope to be structurally
+// complete: the part after the "sealed.v1." prefix must be base64-decodable and the
+// decoded payload must parse as protobuf carrying the top-level trailer field, so a
+// fragment split at a base64 boundary is not mistaken for a complete signature.
 func isCompleteDevinSealedSignature(raw string) bool {
 	const prefix = "sealed.v1."
 	if !strings.HasPrefix(raw, prefix) {
 		return false
 	}
 	rest := strings.TrimSpace(raw[len(prefix):])
-	if len(rest) < 16 {
+	if rest == "" {
 		return false
 	}
 	decoded, err := base64.StdEncoding.DecodeString(rest)
-	return err == nil && len(decoded) >= 8
+	if err != nil {
+		decoded, err = base64.URLEncoding.DecodeString(rest)
+		if err != nil {
+			return false
+		}
+	}
+	return hasClaudeSignatureTopLevelTrailerBytes(decoded)
 }
 
 func isCompleteClaudeThoughtSignature(raw string) bool {
@@ -2866,6 +2872,13 @@ func hasClaudeSignatureTopLevelTrailer(raw string) bool {
 			return false
 		}
 	}
+	return hasClaudeSignatureTopLevelTrailerBytes(decoded)
+}
+
+// hasClaudeSignatureTopLevelTrailerBytes reports whether the decoded protobuf payload
+// carries the top-level trailer field (field 3, varint), which marks a complete
+// signature envelope.
+func hasClaudeSignatureTopLevelTrailerBytes(decoded []byte) bool {
 	hasTrailer := false
 	pos := 0
 	for pos < len(decoded) {

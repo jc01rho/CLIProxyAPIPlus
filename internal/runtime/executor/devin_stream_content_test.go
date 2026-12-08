@@ -548,6 +548,76 @@ func TestDevinGeminiThoughtSignatureRoundTrip(t *testing.T) {
 	}
 }
 
+// TestDevinStreamSealedSignatureSplitKeepsSingleThought locks the sealed-signature
+// completeness check: a sealed signature split into three fragments (including at a
+// base64 4-char boundary) must not be judged complete early, so the stream emits
+// exactly one thinking block and no signature delta after it closes.
+func TestDevinStreamSealedSignatureSplitKeepsSingleThought(t *testing.T) {
+	// Build a sealed envelope: "sealed.v1." + base64(protobuf with field-3 varint trailer).
+	inner := protowire.AppendTag(nil, 1, protowire.BytesType)
+	inner = protowire.AppendString(inner, "payload")
+	inner = protowire.AppendTag(inner, 3, protowire.VarintType)
+	inner = protowire.AppendVarint(inner, 1)
+	signature := "sealed.v1." + base64.StdEncoding.EncodeToString(inner)
+
+	format := sdktranslator.FormatClaude
+	third := len(signature) / 3
+	var frames bytes.Buffer
+	frames.Write(devinContentTestFrame(9, "planning"))
+	frames.Write(devinContentTestFrame(10, signature[:third]))
+	frames.Write(devinContentTestFrame(10, signature[third:2*third]))
+	frames.Write(devinContentTestFrame(10, signature[2*third:]))
+	frames.Write(devinContentTestFrame(3, "hello"))
+	frames.Write(helps.WrapConnectEnvelopeWithFlag(helps.ConnectFlagEndStream, []byte(`{}`)))
+
+	out := make(chan cliproxyexecutor.StreamChunk, 64)
+	original := []byte(`{"model":"devin/swe-2","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+	opts := cliproxyexecutor.Options{SourceFormat: format, OriginalRequest: original}
+	req := cliproxyexecutor.Request{
+		Model:   "devin/swe-2",
+		Payload: sdktranslator.TranslateRequest(format, sdktranslator.FormatInteractions, "devin/swe-2", original, true),
+	}
+	e := &DevinExecutor{}
+	e.streamDevinFrames(context.Background(), &frames, req, opts, "swe-2-high", format, nil, out)
+	events, errs := devinContentTestEvents(out)
+	if len(errs) > 0 {
+		t.Fatalf("unexpected stream errors: %v", errs)
+	}
+
+	thinkingStarts := 0
+	thinkingStops := 0
+	sigDeltaAfterStop := false
+	textSeen := false
+	for _, event := range events {
+		switch event.Get("type").String() {
+		case "content_block_start":
+			if event.Get("content_block.type").String() == "thinking" {
+				thinkingStarts++
+			}
+			if event.Get("content_block.type").String() == "text" {
+				textSeen = true
+			}
+		case "content_block_stop":
+			if thinkingStops > 0 || thinkingStarts > 0 {
+				thinkingStops++
+			}
+		case "content_block_delta":
+			if event.Get("delta.type").String() == "signature_delta" && thinkingStops > 0 {
+				sigDeltaAfterStop = true
+			}
+		}
+	}
+	if thinkingStarts != 1 {
+		t.Errorf("thinking blocks = %d, want exactly 1 (no early signature completion)", thinkingStarts)
+	}
+	if sigDeltaAfterStop {
+		t.Error("signature_delta emitted after the thinking block closed")
+	}
+	if !textSeen {
+		t.Error("text block never started; content stayed queued behind an incomplete signature")
+	}
+}
+
 // TestDevinStreamClaudeClosesThoughtAfterSignature locks the block-format streaming
 // order: once the thought signature is complete, content and tool calls stream
 // immediately, and the thinking block is closed (content_block_stop) before the text
