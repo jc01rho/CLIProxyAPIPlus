@@ -588,21 +588,21 @@ func TestDevinStreamClaudeClosesThoughtAfterSignature(t *testing.T) {
 		t.Fatalf("unexpected stream errors: %v", errs)
 	}
 
-	thinkingStopSeen := false
+	thinkingStopCount := 0
 	textStartSeen := false
 	toolSeen := false
 	for _, event := range events {
 		switch event.Get("type").String() {
 		case "content_block_stop":
 			if event.Get("index").Int() == 0 {
-				thinkingStopSeen = true
+				thinkingStopCount++
 			}
 		case "content_block_start":
 			switch event.Get("content_block.type").String() {
 			case "text":
 				textStartSeen = true
-				if !thinkingStopSeen {
-					t.Errorf("text block started before thinking block closed: %s", event.Raw)
+				if thinkingStopCount != 1 {
+					t.Errorf("text block started with %d thinking content_block_stop events, want exactly 1 before it: %s", thinkingStopCount, event.Raw)
 				}
 			case "tool_use":
 				toolSeen = true
@@ -612,7 +612,10 @@ func TestDevinStreamClaudeClosesThoughtAfterSignature(t *testing.T) {
 			}
 		}
 	}
-	if !thinkingStopSeen || !textStartSeen || !toolSeen {
-		t.Errorf("thinkingStop=%v textStart=%v tool=%v; want all true", thinkingStopSeen, textStartSeen, toolSeen)
+	if thinkingStopCount != 1 {
+		t.Errorf("thinking content_block_stop count = %d, want exactly 1", thinkingStopCount)
+	}
+	if !textStartSeen || !toolSeen {
+		t.Errorf("textStart=%v tool=%v; want both true", textStartSeen, toolSeen)
 	}
 }

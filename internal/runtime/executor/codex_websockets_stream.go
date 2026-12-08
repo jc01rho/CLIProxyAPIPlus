@@ -498,15 +498,14 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 				}
 				notifyDisconnect := !failoverPending && len(bufferedChunks) > 0
 				if sess != nil {
-					// Always delay the disconnect notification when buffered payload chunks
-					// precede the terminal error, regardless of the bootstrap time budget:
-					// an immediate notify lets the conductor read the terminal error only
-					// after the request context is already canceled.
+					// Never send an immediate disconnect notification on this path: it lets
+					// the conductor read the terminal error only after the request context is
+					// already canceled, breaking transparent failover. When buffered payload
+					// chunks precede the error, the notify rides the delayed
+					// bootstrapDisconnectErr delivery path instead.
+					e.invalidateUpstreamConnWithoutDisconnectNotify(sess, conn, "terminal_failure", streamErr)
 					if notifyDisconnect {
-						e.invalidateUpstreamConnWithoutDisconnectNotify(sess, conn, "terminal_failure", streamErr)
 						bootstrapDisconnectErr = streamErr
-					} else {
-						e.invalidateUpstreamConn(sess, conn, "terminal_failure", streamErr)
 					}
 					sess.clearActive(conn, readCh)
 					unlockStreamSession()

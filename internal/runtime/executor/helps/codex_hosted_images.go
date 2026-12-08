@@ -67,6 +67,12 @@ func ResolveCodexCredentialDisableImageGenerationMode(cfg *config.Config, auth *
 // credential attribute, then the matching codex-api-key entry, and finally the global
 // multimedia.disable-image-generation value.
 func ResolveCodexDisableImageGenerationMode(cfg *config.Config, auth *cliproxyauth.Auth) config.DisableImageGenerationMode {
+	if auth == nil {
+		if cfg != nil {
+			return cfg.DisableImageGeneration
+		}
+		return config.DisableImageGenerationOff
+	}
 	if raw, ok := auth.ImageGenerationModeOverride(); ok {
 		if mode, errParse := config.ParseDisableImageGenerationMode(raw); errParse == nil {
 			return mode

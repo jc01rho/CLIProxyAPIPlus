@@ -1304,7 +1304,10 @@ func (e *DevinExecutor) streamDevinFramesForAuth(
 			if thoughtHasSignature && isCompleteDevinThoughtSignature(currentThoughtSig.String(), thoughtSignatureType) {
 				thoughtSignatureComplete = true
 			}
-			if !streamContentEarly && thoughtSignatureComplete && len(pendingActions) > 0 {
+			// Block-oriented formats close the thought step as soon as its signature is
+			// complete, even with no queued actions, so later content/tool calls never
+			// emit while the thought step is still open.
+			if !streamContentEarly && thoughtSignatureComplete {
 				if !flushPendingActions() {
 					return
 				}
