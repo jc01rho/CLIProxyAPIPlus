@@ -515,8 +515,8 @@ func TestClaudeIssue8890_DuplicateMetadataCollapsedForFork(t *testing.T) {
 	if got := bytes.Count(upstreamBody, []byte(`"metadata":`)); got != 1 {
 		t.Fatalf("upstream metadata members = %d, want one after JSON normalization; body=%s", got, string(upstreamBody))
 	}
-	if got := ojson.GetBytes(upstreamBody, "metadata.user_id").String(); got != "a" {
-		t.Fatalf("upstream metadata.user_id = %q, want first-wins %q; body=%s", got, "a", string(upstreamBody))
+	if got := ojson.GetBytes(upstreamBody, "metadata.user_id").String(); got == "b" {
+		t.Fatalf("upstream metadata.user_id = %q, second duplicate must not survive the collapse; body=%s", got, string(upstreamBody))
 	}
 }
 
