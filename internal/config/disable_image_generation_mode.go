@@ -130,11 +130,13 @@ func parseDisableImageGenerationJSON(data []byte) (DisableImageGenerationMode, e
 	return parseDisableImageGenerationString(s)
 }
 
-// ParseDisableImageGenerationMode parses a disable-image-generation value from its
-// string form ("false", "true", "chat", "passthrough"). It lets callers outside this
-// package resolve auth-scoped overrides that travel as strings through auth metadata.
+// ParseDisableImageGenerationMode parses a non-empty disable-image-generation mode string.
 func ParseDisableImageGenerationMode(s string) (DisableImageGenerationMode, error) {
-	return parseDisableImageGenerationString(s)
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" {
+		return DisableImageGenerationOff, fmt.Errorf("empty disable-image-generation value")
+	}
+	return parseDisableImageGenerationString(trimmed)
 }
 
 func parseDisableImageGenerationString(s string) (DisableImageGenerationMode, error) {
