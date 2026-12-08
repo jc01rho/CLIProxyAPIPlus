@@ -202,6 +202,9 @@ api-keys:
 			if errValidate := ValidateV8Config([]byte(raw)); errValidate != nil {
 				t.Fatalf("ValidateV8Config() error = %v for disable-image-generation on %s group, want warn-and-ignore", errValidate, provider)
 			}
+			if _, errParse := ParseConfigBytes([]byte(raw)); errParse != nil {
+				t.Fatalf("ParseConfigBytes() error = %v for disable-image-generation on %s group, want warn-and-ignore", errParse, provider)
+			}
 		})
 	}
 
@@ -385,8 +388,24 @@ func TestSaveConfigPreserveComments_CodexDisableImageGenerationRoundTrip(t *test
 				if errValidate := ValidateV8Config([]byte(raw)); errValidate != nil {
 					t.Fatalf("ValidateV8Config() error = %v, want warn-and-ignore for api-keys.%s[].keys[].disable-image-generation=%s", errValidate, tc.provider, tc.value)
 				}
-				if _, errParse := ParseConfigBytes([]byte(raw)); errParse != nil {
+				cfg, errParse := ParseConfigBytes([]byte(raw))
+				if errParse != nil {
 					t.Fatalf("ParseConfigBytes() error = %v, want warn-and-ignore for api-keys.%s[].keys[].disable-image-generation=%s", errParse, tc.provider, tc.value)
+				}
+				// The field is only consumed by codex executors; for other providers the
+				// v8 loader must drop it rather than apply it.
+				var dropped bool
+				switch tc.provider {
+				case "xai":
+					dropped = len(cfg.XAIKey) == 1 && cfg.XAIKey[0].DisableImageGeneration == nil
+				case "meta":
+					dropped = len(cfg.MetaKey) == 1 && cfg.MetaKey[0].DisableImageGeneration == nil
+				default:
+					// claude / openai-compatibility key structs carry no such field
+					dropped = true
+				}
+				if !dropped {
+					t.Fatalf("parsed config still carries disable-image-generation for %s; want it dropped (provider=%s value=%s)", tc.provider, tc.provider, tc.value)
 				}
 			})
 		}
