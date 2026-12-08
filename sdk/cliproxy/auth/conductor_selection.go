@@ -111,10 +111,12 @@ type requiredAuthKindContextKey struct{}
 type credentialPolicyContextKey struct{}
 
 type authSelectionEligibility struct {
-	decisions        bool
-	requiredKind     string
-	credentialPolicy string
-	disallowFreeAuth bool
+	decisions                 bool
+	requiredKind              string
+	credentialPolicy          string
+	disallowFreeAuth          bool
+	requireImageGeneration    bool
+	globalImageGenDisabledAll bool
 }
 
 func withRequiredAuthKind(ctx context.Context, requiredKind string) context.Context {
@@ -133,13 +135,62 @@ func credentialPolicyFromContext(ctx context.Context) string {
 	return policy
 }
 
+func codexAuthDisableImageGenerationOverride(auth *Auth) (internalconfig.DisableImageGenerationMode, bool) {
+	if auth == nil || !strings.EqualFold(strings.TrimSpace(auth.Provider), "codex") {
+		return internalconfig.DisableImageGenerationOff, false
+	}
+	raw := strings.TrimSpace(authAttribute(auth, AttributeCodexDisableImageGeneration))
+	if raw == "" {
+		return internalconfig.DisableImageGenerationOff, false
+	}
+	mode, errParse := internalconfig.ParseDisableImageGenerationMode(raw)
+	if errParse != nil {
+		return internalconfig.DisableImageGenerationOff, false
+	}
+	return mode, true
+}
+
+// HasImageGenerationEnabledOverride reports whether any active credential explicitly
+// overrides disable-image-generation to a mode that allows /v1/images/* endpoints.
+func (m *Manager) HasImageGenerationEnabledOverride() bool {
+	if m == nil {
+		return false
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, auth := range m.auths {
+		if isAuthDisabled(auth) {
+			continue
+		}
+		if mode, ok := codexAuthDisableImageGenerationOverride(auth); ok && mode != internalconfig.DisableImageGenerationAll {
+			return true
+		}
+	}
+	return false
+}
+
 func authSelectionEligibilityForRequest(ctx context.Context, opts cliproxyexecutor.Options) authSelectionEligibility {
-	eligibility := authSelectionEligibility{decisions: opts.SourceFormat == translator.FormatOpenAIDecisions, disallowFreeAuth: disallowFreeAuthFromMetadata(opts.Metadata)}
+	eligibility := authSelectionEligibility{
+		decisions:                 opts.SourceFormat == translator.FormatOpenAIDecisions,
+		disallowFreeAuth:          disallowFreeAuthFromMetadata(opts.Metadata),
+		requireImageGeneration:    requireImageGenerationFromMetadata(opts.Metadata),
+		globalImageGenDisabledAll: globalDisableImageGenerationAllFromMetadata(opts.Metadata),
+	}
 	if ctx != nil {
 		eligibility.requiredKind, _ = ctx.Value(requiredAuthKindContextKey{}).(string)
 		eligibility.credentialPolicy, _ = ctx.Value(credentialPolicyContextKey{}).(string)
 	}
 	return eligibility
+}
+
+func (e authSelectionEligibility) disallowsForImageGeneration(auth *Auth) bool {
+	if !e.requireImageGeneration || auth == nil {
+		return false
+	}
+	if mode, ok := codexAuthDisableImageGenerationOverride(auth); ok {
+		return mode == internalconfig.DisableImageGenerationAll
+	}
+	return e.globalImageGenDisabledAll
 }
 
 func (e authSelectionEligibility) allows(auth *Auth, model string) bool {
@@ -153,6 +204,9 @@ func (e authSelectionEligibility) allows(auth *Auth, model string) bool {
 		return false
 	}
 	if e.disallowFreeAuth && isFreeCodexAuth(auth) {
+		return false
+	}
+	if e.disallowsForImageGeneration(auth) {
 		return false
 	}
 	return auth.allowsModelProtocol(model, e.decisions)
@@ -181,9 +235,20 @@ func (m *Manager) DecisionsProvidersForModel(model string) []string {
 	return providers
 }
 
-func (e authSelectionEligibility) noCandidateError(tried map[string]struct{}) error {
+func (e authSelectionEligibility) imageGenerationDisabledError() error {
+	return &Error{
+		Code:       ErrorCodeRequestScoped,
+		Message:    "image generation is disabled for all available credentials",
+		HTTPStatus: http.StatusNotFound,
+	}
+}
+
+func (e authSelectionEligibility) noCandidateError(tried map[string]struct{}, skippedImageGenDisabled bool) error {
 	if e.decisions && len(tried) == 0 {
 		return &Error{Code: "model_not_found", Message: "no account supports /v1/decisions for the requested model", HTTPStatus: http.StatusNotFound}
+	}
+	if e.requireImageGeneration && len(tried) == 0 && (e.globalImageGenDisabledAll || skippedImageGenDisabled) {
+		return e.imageGenerationDisabledError()
 	}
 	return &Error{Code: "auth_not_found", Message: "no auth available"}
 }
@@ -2959,6 +3024,7 @@ func (m *Manager) pickNextLegacy(ctx context.Context, provider, model string, op
 	if trackTransientAffinity {
 		affinityCandidates = make([]*Auth, 0, len(m.auths))
 	}
+	skippedImageGenDisabled := false
 	for _, candidate := range m.auths {
 		if isAuthDisabled(candidate) {
 			continue
@@ -2976,6 +3042,9 @@ func (m *Manager) pickNextLegacy(ctx context.Context, provider, model string, op
 			continue
 		}
 		if !eligibility.allows(candidate, model) {
+			if eligibility.disallowsForImageGeneration(candidate) && (modelKey == "" || m.authSupportsRouteModel(registryRef, candidate, model)) {
+				skippedImageGenDisabled = true
+			}
 			continue
 		}
 		if !m.authMatchesThresholdRule(candidate, model, opts) {
@@ -3023,7 +3092,7 @@ func (m *Manager) pickNextLegacy(ctx context.Context, provider, model string, op
 		if contextLimitTokens > 0 {
 			return nil, nil, authNotFoundAfterContextLimit(contextLimitTokens, contextLimitLimit, contextLimitModel, timeGateExcluded)
 		}
-		if errNoCandidate := eligibility.noCandidateError(tried); !isAuthNotFoundError(errNoCandidate) {
+		if errNoCandidate := eligibility.noCandidateError(tried, skippedImageGenDisabled); !isAuthNotFoundError(errNoCandidate) {
 			return nil, nil, errNoCandidate
 		}
 		return nil, nil, authNotFoundAfterSelection(timeGateExcluded)
@@ -3556,6 +3625,7 @@ func (m *Manager) pickNextMixedLegacy(ctx context.Context, providers []string, m
 	if trackTransientAffinity {
 		affinityCandidates = make([]*Auth, 0, len(m.auths))
 	}
+	skippedImageGenDisabled := false
 	for _, candidate := range m.auths {
 		if isAuthDisabled(candidate) {
 			continue
@@ -3582,6 +3652,12 @@ func (m *Manager) pickNextMixedLegacy(ctx context.Context, providers []string, m
 			continue
 		}
 		if _, ok := m.executorLocked(providerKey); !ok {
+			continue
+		}
+		if !eligibility.allows(candidate, model) {
+			if eligibility.disallowsForImageGeneration(candidate) && (modelKey == "" || m.authSupportsRouteModel(registryRef, candidate, model)) {
+				skippedImageGenDisabled = true
+			}
 			continue
 		}
 		if modelKey != "" && !m.authSupportsRouteModel(registryRef, candidate, model) {
@@ -3621,7 +3697,7 @@ func (m *Manager) pickNextMixedLegacy(ctx context.Context, providers []string, m
 		if contextLimitTokens > 0 {
 			return nil, nil, "", authNotFoundAfterContextLimit(contextLimitTokens, contextLimitLimit, contextLimitModel, timeGateExcluded)
 		}
-		if errNoCandidate := eligibility.noCandidateError(tried); !isAuthNotFoundError(errNoCandidate) {
+		if errNoCandidate := eligibility.noCandidateError(tried, skippedImageGenDisabled); !isAuthNotFoundError(errNoCandidate) {
 			return nil, nil, "", errNoCandidate
 		}
 		return nil, nil, "", authNotFoundAfterSelection(timeGateExcluded)
