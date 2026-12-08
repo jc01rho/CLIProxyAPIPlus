@@ -547,3 +547,149 @@ func TestDevinGeminiThoughtSignatureRoundTrip(t *testing.T) {
 		})
 	}
 }
+
+// TestDevinStreamSealedSignatureSplitKeepsSingleThought locks the sealed-signature
+// completeness check: a sealed signature split into three fragments (including at a
+// base64 4-char boundary) must not be judged complete early, so the stream emits
+// exactly one thinking block and no signature delta after it closes.
+func TestDevinStreamSealedSignatureSplitKeepsSingleThought(t *testing.T) {
+	// Build a sealed envelope: "sealed.v1." + base64(protobuf with field-3 varint trailer).
+	inner := protowire.AppendTag(nil, 1, protowire.BytesType)
+	inner = protowire.AppendString(inner, "payload")
+	inner = protowire.AppendTag(inner, 3, protowire.VarintType)
+	inner = protowire.AppendVarint(inner, 1)
+	signature := "sealed.v1." + base64.StdEncoding.EncodeToString(inner)
+
+	format := sdktranslator.FormatClaude
+	// Split at 22 chars so the first fragment leaves rest=12 chars: field 1 decodes
+	// completely but the trailer is missing, which is exactly the boundary case the
+	// structural trailer check must reject.
+	split1 := 22
+	split2 := split1 + (len(signature)-split1)/2
+	var frames bytes.Buffer
+	frames.Write(devinContentTestFrame(9, "planning"))
+	frames.Write(devinContentTestFrame(10, signature[:split1]))
+	frames.Write(devinContentTestFrame(10, signature[split1:split2]))
+	frames.Write(devinContentTestFrame(10, signature[split2:]))
+	frames.Write(devinContentTestFrame(3, "hello"))
+	frames.Write(helps.WrapConnectEnvelopeWithFlag(helps.ConnectFlagEndStream, []byte(`{}`)))
+
+	out := make(chan cliproxyexecutor.StreamChunk, 64)
+	original := []byte(`{"model":"devin/swe-2","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+	opts := cliproxyexecutor.Options{SourceFormat: format, OriginalRequest: original}
+	req := cliproxyexecutor.Request{
+		Model:   "devin/swe-2",
+		Payload: sdktranslator.TranslateRequest(format, sdktranslator.FormatInteractions, "devin/swe-2", original, true),
+	}
+	e := &DevinExecutor{}
+	e.streamDevinFrames(context.Background(), &frames, req, opts, "swe-2-high", format, nil, out)
+	events, errs := devinContentTestEvents(out)
+	if len(errs) > 0 {
+		t.Fatalf("unexpected stream errors: %v", errs)
+	}
+
+	thinkingStarts := 0
+	thinkingStops := 0
+	sigDeltaAfterStop := false
+	textSeen := false
+	for _, event := range events {
+		switch event.Get("type").String() {
+		case "content_block_start":
+			if event.Get("content_block.type").String() == "thinking" {
+				thinkingStarts++
+			}
+			if event.Get("content_block.type").String() == "text" {
+				textSeen = true
+			}
+		case "content_block_stop":
+			if thinkingStops > 0 || thinkingStarts > 0 {
+				thinkingStops++
+			}
+		case "content_block_delta":
+			if event.Get("delta.type").String() == "signature_delta" && thinkingStops > 0 {
+				sigDeltaAfterStop = true
+			}
+		}
+	}
+	if thinkingStarts != 1 {
+		t.Errorf("thinking blocks = %d, want exactly 1 (no early signature completion)", thinkingStarts)
+	}
+	if sigDeltaAfterStop {
+		t.Error("signature_delta emitted after the thinking block closed")
+	}
+	if !textSeen {
+		t.Error("text block never started; content stayed queued behind an incomplete signature")
+	}
+}
+
+// TestDevinStreamClaudeClosesThoughtAfterSignature locks the block-format streaming
+// order: once the thought signature is complete, content and tool calls stream
+// immediately, and the thinking block is closed (content_block_stop) before the text
+// block starts.
+func TestDevinStreamClaudeClosesThoughtAfterSignature(t *testing.T) {
+	payload := make([]byte, 1+8+16+16+32)
+	payload[0] = 0x80
+	for i := 9; i < len(payload); i++ {
+		payload[i] = byte(i)
+	}
+	signature := base64.URLEncoding.EncodeToString(payload)
+	format := sdktranslator.FormatClaude
+
+	var frames bytes.Buffer
+	frames.Write(devinContentTestFrame(9, "planning"))
+	frames.Write(devinContentTestFrame(10, signature[:20]))
+	frames.Write(devinContentTestFrame(10, signature[20:]))
+	frames.Write(devinContentTestFrame(3, "hello"))
+	var tool []byte
+	for i, value := range []string{"call_1", "bash", `{"cmd":"ls"}`} {
+		tool = protowire.AppendTag(tool, protowire.Number(i+1), protowire.BytesType)
+		tool = protowire.AppendString(tool, value)
+	}
+	frames.Write(devinContentTestFrame(6, string(tool)))
+	frames.Write(helps.WrapConnectEnvelopeWithFlag(helps.ConnectFlagEndStream, []byte(`{}`)))
+
+	out := make(chan cliproxyexecutor.StreamChunk, 64)
+	original := []byte(`{"model":"devin/swe-2","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+	opts := cliproxyexecutor.Options{SourceFormat: format, OriginalRequest: original}
+	req := cliproxyexecutor.Request{
+		Model:   "devin/swe-2",
+		Payload: sdktranslator.TranslateRequest(format, sdktranslator.FormatInteractions, "devin/swe-2", original, true),
+	}
+	e := &DevinExecutor{}
+	e.streamDevinFrames(context.Background(), &frames, req, opts, "swe-2-high", format, nil, out)
+	events, errs := devinContentTestEvents(out)
+	if len(errs) > 0 {
+		t.Fatalf("unexpected stream errors: %v", errs)
+	}
+
+	thinkingStopCount := 0
+	textStartSeen := false
+	toolSeen := false
+	for _, event := range events {
+		switch event.Get("type").String() {
+		case "content_block_stop":
+			if event.Get("index").Int() == 0 {
+				thinkingStopCount++
+			}
+		case "content_block_start":
+			switch event.Get("content_block.type").String() {
+			case "text":
+				textStartSeen = true
+				if thinkingStopCount != 1 {
+					t.Errorf("text block started with %d thinking content_block_stop events, want exactly 1 before it: %s", thinkingStopCount, event.Raw)
+				}
+			case "tool_use":
+				toolSeen = true
+				if !textStartSeen {
+					t.Errorf("tool block started before text block: %s", event.Raw)
+				}
+			}
+		}
+	}
+	if thinkingStopCount != 1 {
+		t.Errorf("thinking content_block_stop count = %d, want exactly 1", thinkingStopCount)
+	}
+	if !textStartSeen || !toolSeen {
+		t.Errorf("textStart=%v tool=%v; want both true", textStartSeen, toolSeen)
+	}
+}
