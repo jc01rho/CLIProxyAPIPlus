@@ -449,16 +449,16 @@ func expandV8Groups(groups *yaml.Node, provider string) (*yaml.Node, error) {
 		if provider == "openai-compatibility" {
 			item := deepCopyNode(group)
 			if yamlPath(item, "disable-image-generation") != nil {
-				log.Warnf("api-keys.%s: disable-image-generation is only supported for codex; ignoring group field", provider)
+				log.Warnf("api-keys.%s group[%d] (%s): disable-image-generation is only supported for codex; ignoring group field", provider, index, yamlPath(group, "name").Value)
 				deleteYAMLPath(item, "disable-image-generation")
 			}
 			deleteYAMLPath(item, "keys")
 			deleteYAMLPath(item, "auth_index")
 			deleteYAMLPath(item, "auth-index")
 			cleanKeys := deepCopyNode(keys)
-			for _, k := range cleanKeys.Content {
-				if yamlPath(k, "disable-image-generation") != nil {
-					log.Warnf("api-keys.%s: disable-image-generation is only supported for codex; ignoring key field", provider)
+			for keyIdx, k := range cleanKeys.Content {
+				if yamlPath(k, "disable-image-generation") != nil && yamlPath(k, "disable-image-generation").Tag != "!!null" {
+					log.Warnf("api-keys.%s group[%d] keys[%d]: disable-image-generation is only supported for codex; ignoring key field", provider, index, keyIdx)
 					deleteYAMLPath(k, "disable-image-generation")
 				}
 				deleteYAMLPath(k, "auth_index")
@@ -471,14 +471,16 @@ func expandV8Groups(groups *yaml.Node, provider string) (*yaml.Node, error) {
 		for i := 0; i < len(group.Content); i += 2 {
 			field := group.Content[i].Value
 			if field == "disable-image-generation" && provider != "codex" {
-				log.Warnf("api-keys.%s: disable-image-generation is only supported for codex; ignoring group field", provider)
+				if group.Content[i+1].Tag != "!!null" {
+					log.Warnf("api-keys.%s group[%d] (%s): disable-image-generation is only supported for codex; ignoring group field", provider, index, yamlPath(group, "name").Value)
+				}
 				continue
 			}
 			if field != "name" && field != "base-url" && field != "keys" && !isAllowedV8GroupField(provider, field) {
 				return nil, fmt.Errorf("api-keys.%s: unsupported group field %s", provider, field)
 			}
 		}
-		for _, key := range keys.Content {
+		for keyIdx, key := range keys.Content {
 			if key.Kind != yaml.MappingNode {
 				return nil, fmt.Errorf("api-keys.%s key must be a mapping", provider)
 			}
@@ -510,7 +512,9 @@ func expandV8Groups(groups *yaml.Node, provider string) (*yaml.Node, error) {
 					continue
 				}
 				if field == "disable-image-generation" && provider != "codex" {
-					log.Warnf("api-keys.%s: disable-image-generation is only supported for codex; ignoring key field", provider)
+					if key.Content[i+1].Tag != "!!null" {
+						log.Warnf("api-keys.%s group[%d] keys[%d]: disable-image-generation is only supported for codex; ignoring key field", provider, index, keyIdx)
+					}
 					continue
 				}
 				if key.Content[i+1].Tag == "!!null" {
