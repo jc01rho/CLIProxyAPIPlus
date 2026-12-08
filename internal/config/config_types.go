@@ -1274,6 +1274,8 @@ type CodexKey struct {
 	// DisableImageGeneration overrides the global disable-image-generation for this
 	// credential when set. Nil inherits the global value, and the field accepts the
 	// same four states as the global key: false, true, "chat", and "passthrough".
+	// Only codex executors consume this field at runtime; for other providers (whose
+	// key structs alias CodexKey, e.g. XAIKey/MetaKey) the v8 loader warns and drops it.
 	DisableImageGeneration *DisableImageGenerationMode `yaml:"disable-image-generation,omitempty" json:"disable-image-generation,omitempty"`
 	// DisableCooling overrides the global cooling policy for this credential when set.
 	// True disables auth/model cooldowns; false explicitly enables them.
