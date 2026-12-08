@@ -2819,14 +2819,25 @@ func isCompleteDevinThoughtSignature(raw, sigType string) bool {
 		return isCompleteDevinSealedSignature(s)
 	default:
 		return isCompleteClaudeThoughtSignature(s) ||
-			internalsignature.IsDevinOpenAIReasoningSignature(s) ||
-			isCompleteDevinSealedSignature(s)
+			internalsignature.IsDevinOpenAIReasoningSignature(s)
 	}
 }
 
+// isCompleteDevinSealedSignature requires the sealed payload to be structurally
+// complete: the part after the "sealed.v1." prefix must be base64-decodable and
+// long enough to carry a real sealed token, so a split first fragment is not
+// mistaken for a complete signature.
 func isCompleteDevinSealedSignature(raw string) bool {
 	const prefix = "sealed.v1."
-	return strings.HasPrefix(raw, prefix) && len(raw) > len(prefix)
+	if !strings.HasPrefix(raw, prefix) {
+		return false
+	}
+	rest := strings.TrimSpace(raw[len(prefix):])
+	if len(rest) < 16 {
+		return false
+	}
+	decoded, err := base64.StdEncoding.DecodeString(rest)
+	return err == nil && len(decoded) >= 8
 }
 
 func isCompleteClaudeThoughtSignature(raw string) bool {
