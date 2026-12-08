@@ -1048,7 +1048,7 @@ func resolveCodexImageGenerationMode(cfg *config.Config, auth *cliproxyauth.Auth
 	}
 	raw, ok := auth.ImageGenerationModeOverride()
 	if !ok {
-		return global
+		return helps.ResolveCodexDisableImageGenerationMode(cfg, auth)
 	}
 	mode, err := config.ParseDisableImageGenerationMode(raw)
 	if err != nil {

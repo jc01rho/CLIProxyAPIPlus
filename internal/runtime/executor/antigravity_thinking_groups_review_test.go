@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -119,6 +120,30 @@ func TestAntigravityThinkingGroupsReviewCooldownUsesTarget(t *testing.T) {
 	}
 }
 
+// reviewCooldownRecorder captures the cooldown records the manager persists so
+// the test can assert the credential-wide deadline through exported state.
+type reviewCooldownRecorder struct {
+	mu      sync.Mutex
+	records []cliproxyauth.CooldownStateRecord
+}
+
+func (r *reviewCooldownRecorder) Load(context.Context) ([]cliproxyauth.CooldownStateRecord, error) {
+	return nil, nil
+}
+
+func (r *reviewCooldownRecorder) Save(_ context.Context, records []cliproxyauth.CooldownStateRecord) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.records = append([]cliproxyauth.CooldownStateRecord(nil), records...)
+	return nil
+}
+
+func (r *reviewCooldownRecorder) snapshot() []cliproxyauth.CooldownStateRecord {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]cliproxyauth.CooldownStateRecord(nil), r.records...)
+}
+
 func TestAntigravityThinkingGroupsReviewLocalManagerCooldown(t *testing.T) {
 	client := newFakeAntigravityKVClient()
 	useFakeAntigravityKVClient(t, client, true, nil)
@@ -126,6 +151,8 @@ func TestAntigravityThinkingGroupsReviewLocalManagerCooldown(t *testing.T) {
 	cfg := &config.Config{}
 	manager := cliproxyauth.NewManager(nil, nil, nil)
 	manager.SetConfig(cfg)
+	cooldowns := &reviewCooldownRecorder{}
+	manager.SetCooldownStateStore(cooldowns)
 	manager.RegisterExecutor(newAntigravityExecutorUpstreamNonStream(cfg))
 	registered, errRegister := manager.Register(t.Context(), auth)
 	if errRegister != nil {
@@ -154,12 +181,64 @@ func TestAntigravityThinkingGroupsReviewLocalManagerCooldown(t *testing.T) {
 	if _, errExecute := manager.Execute(ctx, []string{"antigravity"}, req, opts); errExecute == nil || calls != 1 {
 		t.Fatalf("routed request did not exercise target cooldown: calls=%d err=%v", calls, errExecute)
 	}
-	req.Payload = []byte(`{"messages":[{"role":"user","content":"hi"}]}`)
-	if _, errExecute := manager.Execute(ctx, []string{"antigravity"}, req, opts); errExecute != nil {
-		t.Fatalf("source model was blocked by the target cooldown: %v", errExecute)
+
+	// The cooldown is still recorded against the resolved target model, not the
+	// requested source model: only the thinking-group target carries a
+	// model-scoped state.
+	now := time.Now()
+	cooled, ok := manager.GetByID(auth.ID)
+	if !ok || cooled == nil {
+		t.Fatal("credential missing from manager")
 	}
+	targetCooling := false
+	for model, state := range cooled.ModelStates {
+		if state == nil || !state.Unavailable || !state.NextRetryAfter.After(now) {
+			continue
+		}
+		if strings.EqualFold(model, reviewLow) {
+			targetCooling = true
+			continue
+		}
+		if strings.EqualFold(model, reviewHigh) {
+			t.Fatalf("source model %s inherited the target cooldown", model)
+		}
+	}
+	if !targetCooling {
+		t.Fatalf("target model %s has no model-scoped cooldown: %+v", reviewLow, cooled.ModelStates)
+	}
+
+	// Fork contract (#85): a 429 on any Antigravity model blocks the whole
+	// account for at least an hour, so the source model can no longer be served
+	// on this credential even though its own model-scoped state is clean.
+	var accountBlock time.Duration
+	for _, record := range cooldowns.snapshot() {
+		if record.Model == "" {
+			accountBlock = record.CredentialRetryAfter.Sub(now)
+		}
+	}
+	if accountBlock < 59*time.Minute || accountBlock > 61*time.Minute {
+		t.Fatalf("account-wide cooldown = %v, want ~1h (#85)", accountBlock)
+	}
+
+	req.Payload = []byte(`{"messages":[{"role":"user","content":"hi"}]}`)
+	_, errSource := manager.Execute(ctx, []string{"antigravity"}, req, opts)
+	var sourceErr *cliproxyauth.Error
+	if !errors.As(errSource, &sourceErr) || sourceErr.Code != "auth_unavailable" {
+		t.Fatalf("source model was not refused by the account-wide block: %v", errSource)
+	}
+	if calls != 1 {
+		t.Fatalf("source model still reached upstream during the account block: %d upstream calls", calls)
+	}
+	if after, _ := manager.GetByID(auth.ID); after != nil {
+		for model, state := range after.ModelStates {
+			if strings.EqualFold(model, reviewHigh) && state != nil && state.Unavailable {
+				t.Fatalf("source model %s was cooled down instead of the account", model)
+			}
+		}
+	}
+
 	req.Model = reviewLow
-	if _, errExecute := manager.Execute(ctx, []string{"antigravity"}, req, opts); errExecute == nil || calls != 2 {
+	if _, errExecute := manager.Execute(ctx, []string{"antigravity"}, req, opts); errExecute == nil || calls != 1 {
 		t.Fatalf("direct target escaped cooldown: calls=%d err=%v", calls, errExecute)
 	}
 }

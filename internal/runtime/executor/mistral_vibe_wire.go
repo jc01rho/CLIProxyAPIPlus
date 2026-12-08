@@ -45,17 +45,17 @@ func applyMistralVibeHeaders(httpReq *http.Request, apiKey, sessionID string) {
 }
 
 type mistralVibeChatRequest struct {
-	Model             string                  `json:"model"`
-	Messages          []json.RawMessage       `json:"messages"`
-	Temperature       float64                 `json:"temperature"`
-	Stream            bool                    `json:"stream"`
-	Metadata          mistralVibeMetadata     `json:"metadata"`
-	TopP              *float64                `json:"top_p,omitempty"`
-	MaxTokens         *int64                  `json:"max_tokens,omitempty"`
-	Tools             []mistralVibeTool       `json:"tools,omitempty"`
-	ParallelToolCalls *bool                   `json:"parallel_tool_calls,omitempty"`
-	ToolChoice        json.RawMessage         `json:"tool_choice,omitempty"`
-	ReasoningEffort   string                  `json:"reasoning_effort,omitempty"`
+	Model             string              `json:"model"`
+	Messages          []json.RawMessage   `json:"messages"`
+	Temperature       float64             `json:"temperature"`
+	Stream            bool                `json:"stream"`
+	Metadata          mistralVibeMetadata `json:"metadata"`
+	TopP              *float64            `json:"top_p,omitempty"`
+	MaxTokens         *int64              `json:"max_tokens,omitempty"`
+	Tools             []mistralVibeTool   `json:"tools,omitempty"`
+	ParallelToolCalls *bool               `json:"parallel_tool_calls,omitempty"`
+	ToolChoice        json.RawMessage     `json:"tool_choice,omitempty"`
+	ReasoningEffort   string              `json:"reasoning_effort,omitempty"`
 }
 
 type mistralVibeMetadata struct {
@@ -502,10 +502,10 @@ func buildMistralVibeRequestBody(baseModel string, translated, rawOriginal []byt
 }
 
 type mistralAggregatedToolCall struct {
-	ID       string
-	Type     string
-	Name     string
-	Args     strings.Builder
+	ID   string
+	Type string
+	Name string
+	Args strings.Builder
 }
 
 func aggregateMistralVibeSSE(r io.Reader) ([]byte, error) {

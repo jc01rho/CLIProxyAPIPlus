@@ -110,7 +110,11 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 	requestPath := helps.PayloadRequestPath(opts)
 	if imageMode := resolveCodexImageGenerationMode(e.cfg, auth); imageMode == config.DisableImageGenerationOff {
 		if !useSIWC {
-			ensureImageGenerationToolDoc(doc, baseModel, auth, opts.Headers)
+			checkModel := req.Model
+			if strings.TrimSpace(checkModel) == "" {
+				checkModel = baseModel
+			}
+			ensureImageGenerationToolDoc(doc, checkModel, auth, opts.Headers)
 			if !codexAuthUsesAPIKey(auth) {
 				normalizeCodexImageGenerationToolsDoc(doc)
 			}
@@ -295,17 +299,17 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 					helps.RecordAPIResponseError(ctx, e.cfg, streamErr)
 					reporter.PublishFailure(ctx, streamErr)
 					overloadFailover := isCodexOverloadBootstrapFailure(terminalBody)
-					billingQuotaFailover := isCodexBillingQuotaError(terminalBody)
-					if overloadFailover || billingQuotaFailover {
+					accountQuotaFailover := isCodexAccountQuotaError(terminalBody)
+					if overloadFailover || accountQuotaFailover {
 						timeSinceStart := nowCodexBootstrap().Sub(bootstrapStart)
 						timeoutReached := bootstrapTimeout > 0 && timeSinceStart >= bootstrapTimeout
 						if !timeoutReached {
-							// Transient capacity or structured billing quota rejection smuggled into
+							// Transient capacity or account-wide quota rejection smuggled into
 							// an HTTP 200 stream. Fail the attempt before the downstream headers are
 							// committed so the conductor can transparently retry on another credential,
 							// and report the status the upstream refused to put on the wire.
-							if billingQuotaFailover {
-								helps.LogWithRequestID(ctx).Debugf("codex executor: bootstrap billing quota rejection after %d buffered lines, failing over", bufferedFrames)
+							if accountQuotaFailover {
+								helps.LogWithRequestID(ctx).Debugf("codex executor: bootstrap account quota rejection after %d buffered lines, failing over", bufferedFrames)
 								return nil, streamErr
 							}
 							helps.LogWithRequestID(ctx).Debugf("codex executor: bootstrap overload rejection after %d buffered lines, failing over", bufferedFrames)
