@@ -547,3 +547,72 @@ func TestDevinGeminiThoughtSignatureRoundTrip(t *testing.T) {
 		})
 	}
 }
+
+// TestDevinStreamClaudeClosesThoughtAfterSignature locks the block-format streaming
+// order: once the thought signature is complete, content and tool calls stream
+// immediately, and the thinking block is closed (content_block_stop) before the text
+// block starts.
+func TestDevinStreamClaudeClosesThoughtAfterSignature(t *testing.T) {
+	payload := make([]byte, 1+8+16+16+32)
+	payload[0] = 0x80
+	for i := 9; i < len(payload); i++ {
+		payload[i] = byte(i)
+	}
+	signature := base64.URLEncoding.EncodeToString(payload)
+	format := sdktranslator.FormatClaude
+
+	var frames bytes.Buffer
+	frames.Write(devinContentTestFrame(9, "planning"))
+	frames.Write(devinContentTestFrame(10, signature[:20]))
+	frames.Write(devinContentTestFrame(10, signature[20:]))
+	frames.Write(devinContentTestFrame(3, "hello"))
+	var tool []byte
+	for i, value := range []string{"call_1", "bash", `{"cmd":"ls"}`} {
+		tool = protowire.AppendTag(tool, protowire.Number(i+1), protowire.BytesType)
+		tool = protowire.AppendString(tool, value)
+	}
+	frames.Write(devinContentTestFrame(6, string(tool)))
+	frames.Write(helps.WrapConnectEnvelopeWithFlag(helps.ConnectFlagEndStream, []byte(`{}`)))
+
+	out := make(chan cliproxyexecutor.StreamChunk, 64)
+	original := []byte(`{"model":"devin/swe-2","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+	opts := cliproxyexecutor.Options{SourceFormat: format, OriginalRequest: original}
+	req := cliproxyexecutor.Request{
+		Model:   "devin/swe-2",
+		Payload: sdktranslator.TranslateRequest(format, sdktranslator.FormatInteractions, "devin/swe-2", original, true),
+	}
+	e := &DevinExecutor{}
+	e.streamDevinFrames(context.Background(), &frames, req, opts, "swe-2-high", format, nil, out)
+	events, errs := devinContentTestEvents(out)
+	if len(errs) > 0 {
+		t.Fatalf("unexpected stream errors: %v", errs)
+	}
+
+	thinkingStopSeen := false
+	textStartSeen := false
+	toolSeen := false
+	for _, event := range events {
+		switch event.Get("type").String() {
+		case "content_block_stop":
+			if event.Get("index").Int() == 0 {
+				thinkingStopSeen = true
+			}
+		case "content_block_start":
+			switch event.Get("content_block.type").String() {
+			case "text":
+				textStartSeen = true
+				if !thinkingStopSeen {
+					t.Errorf("text block started before thinking block closed: %s", event.Raw)
+				}
+			case "tool_use":
+				toolSeen = true
+				if !textStartSeen {
+					t.Errorf("tool block started before text block: %s", event.Raw)
+				}
+			}
+		}
+	}
+	if !thinkingStopSeen || !textStartSeen || !toolSeen {
+		t.Errorf("thinkingStop=%v textStart=%v tool=%v; want all true", thinkingStopSeen, textStartSeen, toolSeen)
+	}
+}

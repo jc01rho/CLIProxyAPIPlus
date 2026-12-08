@@ -13,6 +13,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
+	log "github.com/sirupsen/logrus"
 )
 
 const codexResponsesLiteHeaderName = "X-OpenAI-Internal-Codex-Responses-Lite"
@@ -61,9 +62,17 @@ func ResolveCodexCredentialDisableImageGenerationMode(cfg *config.Config, auth *
 }
 
 // ResolveCodexDisableImageGenerationMode returns the effective disable-image-generation
-// mode for a Codex request, preferring the synthesized credential attribute, then the
-// matching codex-api-key entry, and finally the global multimedia.disable-image-generation value.
+// mode for a Codex request. Resolution order is unified across the executor, the payload
+// finalizer, and the images endpoint: auth metadata override, then the synthesized
+// credential attribute, then the matching codex-api-key entry, and finally the global
+// multimedia.disable-image-generation value.
 func ResolveCodexDisableImageGenerationMode(cfg *config.Config, auth *cliproxyauth.Auth) config.DisableImageGenerationMode {
+	if raw, ok := auth.ImageGenerationModeOverride(); ok {
+		if mode, errParse := config.ParseDisableImageGenerationMode(raw); errParse == nil {
+			return mode
+		}
+		log.Warnf("codex: ignoring invalid per-credential disable-image-generation override %q", raw)
+	}
 	if mode, ok := ResolveCodexCredentialDisableImageGenerationMode(cfg, auth); ok {
 		return mode
 	}

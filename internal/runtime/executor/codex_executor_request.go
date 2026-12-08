@@ -1039,23 +1039,11 @@ func normalizeCodexResponsesLiteHTTP(body []byte, headers http.Header) ([]byte, 
 }
 
 // resolveCodexImageGenerationMode returns the disable-image-generation mode in effect
-// for this request. A per-credential override on the selected auth wins over the global
-// config value; an absent or unparseable override falls back to the global value.
+// for this request. Resolution is unified with the payload finalizer and the images
+// endpoint via helps.ResolveCodexDisableImageGenerationMode (override -> attribute ->
+// codex-api-key entry -> global).
 func resolveCodexImageGenerationMode(cfg *config.Config, auth *cliproxyauth.Auth) config.DisableImageGenerationMode {
-	global := config.DisableImageGenerationOff
-	if cfg != nil {
-		global = cfg.DisableImageGeneration
-	}
-	raw, ok := auth.ImageGenerationModeOverride()
-	if !ok {
-		return helps.ResolveCodexDisableImageGenerationMode(cfg, auth)
-	}
-	mode, err := config.ParseDisableImageGenerationMode(raw)
-	if err != nil {
-		log.Warnf("codex executor: ignoring invalid per-credential disable-image-generation %q; using global %q", raw, global.String())
-		return global
-	}
-	return mode
+	return helps.ResolveCodexDisableImageGenerationMode(cfg, auth)
 }
 
 // codexPayloadConfigForAuth lets the final payload barrier honor a per-credential
