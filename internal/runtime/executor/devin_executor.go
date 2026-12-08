@@ -2808,18 +2808,17 @@ func isCompleteDevinThoughtSignature(raw, sigType string) bool {
 	if s == "" {
 		return false
 	}
+	// Early thought-close is only safe for signature types whose completeness can be
+	// verified structurally. Fernet (openai) and gemini heuristics cannot distinguish a
+	// complete signature from a fragment split at a base64 boundary, so those types keep
+	// queuing until the regular flush point.
 	switch strings.TrimSpace(sigType) {
 	case "anthropic":
 		return isCompleteClaudeThoughtSignature(s)
-	case "openai":
-		return internalsignature.IsDevinOpenAIReasoningSignature(s)
-	case "gemini":
-		return internalsignature.DetectSignatureProvider(s) == internalsignature.SignatureProviderGemini
 	case "sealed":
 		return isCompleteDevinSealedSignature(s)
 	default:
-		return isCompleteClaudeThoughtSignature(s) ||
-			internalsignature.IsDevinOpenAIReasoningSignature(s)
+		return isCompleteClaudeThoughtSignature(s) || isCompleteDevinSealedSignature(s)
 	}
 }
 

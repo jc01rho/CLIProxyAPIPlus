@@ -561,12 +561,16 @@ func TestDevinStreamSealedSignatureSplitKeepsSingleThought(t *testing.T) {
 	signature := "sealed.v1." + base64.StdEncoding.EncodeToString(inner)
 
 	format := sdktranslator.FormatClaude
-	third := len(signature) / 3
+	// Split at 22 chars so the first fragment leaves rest=12 chars: field 1 decodes
+	// completely but the trailer is missing, which is exactly the boundary case the
+	// structural trailer check must reject.
+	split1 := 22
+	split2 := split1 + (len(signature)-split1)/2
 	var frames bytes.Buffer
 	frames.Write(devinContentTestFrame(9, "planning"))
-	frames.Write(devinContentTestFrame(10, signature[:third]))
-	frames.Write(devinContentTestFrame(10, signature[third:2*third]))
-	frames.Write(devinContentTestFrame(10, signature[2*third:]))
+	frames.Write(devinContentTestFrame(10, signature[:split1]))
+	frames.Write(devinContentTestFrame(10, signature[split1:split2]))
+	frames.Write(devinContentTestFrame(10, signature[split2:]))
 	frames.Write(devinContentTestFrame(3, "hello"))
 	frames.Write(helps.WrapConnectEnvelopeWithFlag(helps.ConnectFlagEndStream, []byte(`{}`)))
 
