@@ -202,8 +202,20 @@ api-keys:
 			if errValidate := ValidateV8Config([]byte(raw)); errValidate != nil {
 				t.Fatalf("ValidateV8Config() error = %v for disable-image-generation on %s group, want warn-and-ignore", errValidate, provider)
 			}
-			if _, errParse := ParseConfigBytes([]byte(raw)); errParse != nil {
+			cfg, errParse := ParseConfigBytes([]byte(raw))
+			if errParse != nil {
 				t.Fatalf("ParseConfigBytes() error = %v for disable-image-generation on %s group, want warn-and-ignore", errParse, provider)
+			}
+			// The group-level value must be dropped, not leaked into key structs.
+			switch provider {
+			case "xai":
+				if len(cfg.XAIKey) > 0 && cfg.XAIKey[0].DisableImageGeneration != nil {
+					t.Fatalf("group disable-image-generation leaked into XAIKey: %v", *cfg.XAIKey[0].DisableImageGeneration)
+				}
+			case "meta":
+				if len(cfg.MetaKey) > 0 && cfg.MetaKey[0].DisableImageGeneration != nil {
+					t.Fatalf("group disable-image-generation leaked into MetaKey: %v", *cfg.MetaKey[0].DisableImageGeneration)
+				}
 			}
 		})
 	}
