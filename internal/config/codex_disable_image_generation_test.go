@@ -187,9 +187,9 @@ api-keys:
 	}
 }
 
-func TestCodexDisableImageGenerationRejectedOnOtherV8ProvidersAndInvalidValue(t *testing.T) {
-	for _, provider := range []string{"claude", "gemini", "xai", "meta"} {
-		t.Run("unsupported_group/"+provider, func(t *testing.T) {
+func TestCodexDisableImageGenerationIgnoredOnOtherV8ProvidersAndInvalidValue(t *testing.T) {
+	for _, provider := range []string{"claude", "gemini", "xai", "meta", "openai-compatibility"} {
+		t.Run("ignored_group/"+provider, func(t *testing.T) {
 			raw := `config-version: 8
 api-keys:
   ` + provider + `:
@@ -199,8 +199,8 @@ api-keys:
       keys:
         - api-key: k1
 `
-			if errValidate := ValidateV8Config([]byte(raw)); errValidate == nil {
-				t.Fatalf("ValidateV8Config() succeeded for disable-image-generation on %s group, want error", provider)
+			if errValidate := ValidateV8Config([]byte(raw)); errValidate != nil {
+				t.Fatalf("ValidateV8Config() error = %v for disable-image-generation on %s group, want warn-and-ignore", errValidate, provider)
 			}
 		})
 	}
@@ -366,7 +366,7 @@ func TestSaveConfigPreserveComments_CodexDisableImageGenerationRoundTrip(t *test
 		}
 	})
 
-	t.Run("reject_non_codex_v8_per_key_disable_image_generation", func(t *testing.T) {
+	t.Run("ignore_non_codex_v8_per_key_disable_image_generation", func(t *testing.T) {
 		for _, tc := range []struct {
 			name     string
 			provider string
@@ -382,11 +382,11 @@ func TestSaveConfigPreserveComments_CodexDisableImageGenerationRoundTrip(t *test
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				raw := "config-version: 8\napi-keys:\n  " + tc.provider + ":\n    - name: grp\n      base-url: https://example.invalid/v1\n      keys:\n        - api-key: sk-test\n          disable-image-generation: " + tc.value + "\n"
-				if errValidate := ValidateV8Config([]byte(raw)); errValidate == nil {
-					t.Fatalf("ValidateV8Config() = nil, want error for api-keys.%s[].keys[].disable-image-generation=%s", tc.provider, tc.value)
+				if errValidate := ValidateV8Config([]byte(raw)); errValidate != nil {
+					t.Fatalf("ValidateV8Config() error = %v, want warn-and-ignore for api-keys.%s[].keys[].disable-image-generation=%s", errValidate, tc.provider, tc.value)
 				}
-				if _, errParse := ParseConfigBytes([]byte(raw)); errParse == nil {
-					t.Fatalf("ParseConfigBytes() = nil, want error for api-keys.%s[].keys[].disable-image-generation=%s", tc.provider, tc.value)
+				if _, errParse := ParseConfigBytes([]byte(raw)); errParse != nil {
+					t.Fatalf("ParseConfigBytes() error = %v, want warn-and-ignore for api-keys.%s[].keys[].disable-image-generation=%s", errParse, tc.provider, tc.value)
 				}
 			})
 		}
