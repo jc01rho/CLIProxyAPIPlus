@@ -7,7 +7,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/gorilla/websocket"
@@ -23,10 +25,30 @@ func codexDisableImageGenModePtr(m config.DisableImageGenerationMode) *config.Di
 	return &m
 }
 
+func recvTestBytes(t *testing.T, ch <-chan []byte, what string) []byte {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(10 * time.Second):
+		t.Fatalf("timed out waiting for %s", what)
+		return nil
+	}
+}
+
+func waitTestDone(t *testing.T, done <-chan struct{}, what string) {
+	t.Helper()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("timed out waiting for %s", what)
+	}
+}
+
 func runCodexCaptureRequest(t *testing.T, transport string, stream bool, cfg *config.Config, auth *cliproxyauth.Auth, model string, payload []byte) []byte {
 	t.Helper()
 
-	capturedBody := make(chan []byte, 1)
+	capturedBody := make(chan []byte, 8)
 	completedEvent := []byte(`{"type":"response.completed","response":{"id":"resp_issue5874","object":"response","status":"completed","model":"` + model + `","output":[],"usage":{"input_tokens":10,"output_tokens":5,"total_tokens":15}}}`)
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -111,7 +133,7 @@ func runCodexCaptureRequest(t *testing.T, transport string, stream bool, cfg *co
 		}
 	}
 
-	return <-capturedBody
+	return recvTestBytes(t, capturedBody, "captured request body")
 }
 
 func payloadHasImageGenerationTool(body []byte) bool {
@@ -455,17 +477,18 @@ func TestCodexPerCredentialDisableImageGeneration_WebsocketSteerStripsImageTools
 	}
 
 	consumeTurn()
-	<-captured // initial response.create
+	recvTestBytes(t, captured, "initial response.create")
 
 	input <- cliproxyexecutor.WebsocketInput{
 		Payload: []byte(`{"type":"response.steer","previous_response_id":"r0","input":[{"role":"user","content":"steer"},{"type":"additional_tools","tools":[{"type":"image_generation"},{"type":"function","name":"lookup"}]}],"tools":[{"type":"image_generation"},{"type":"function","name":"lookup"}],"tool_choice":{"type":"allowed_tools","mode":"auto","tools":[{"type":"image_generation"},{"type":"function","name":"lookup"}]}}`),
 	}
 	consumeTurn()
-	steerBody := <-captured
+	steerBody := recvTestBytes(t, captured, "steer body")
 	cancel()
 	for range result.Chunks {
 	}
-	<-serverDone
+	exec.CloseExecutionSession(t.Name())
+	waitTestDone(t, serverDone, "upstream websocket close")
 
 	if payloadHasImageGenerationTool(steerBody) {
 		t.Fatalf("response.steer still contains top-level image_generation tool: %s", steerBody)
@@ -481,9 +504,9 @@ func TestCodexPerCredentialDisableImageGeneration_WebsocketSteerStripsImageTools
 }
 
 func TestCodexPerCredentialDisableImageGeneration_ConfigOnlyFailoverDoesNotCooldown(t *testing.T) {
-	upstreamHits := 0
+	var upstreamHits atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		upstreamHits++
+		upstreamHits.Add(1)
 		if r.Header.Get("Authorization") != "Bearer sk-enabled-fallback" {
 			t.Errorf("unexpected credential hit upstream: %q", r.Header.Get("Authorization"))
 		}
@@ -582,8 +605,8 @@ func TestCodexPerCredentialDisableImageGeneration_ConfigOnlyFailoverDoesNotCoold
 		}
 	}
 
-	if upstreamHits != 2 {
-		t.Fatalf("upstreamHits = %d, want 2", upstreamHits)
+	if got := upstreamHits.Load(); got != 2 {
+		t.Fatalf("upstreamHits = %d, want 2", got)
 	}
 	gotDisabled, ok := manager.GetByID(disabledAuth.ID)
 	if !ok || gotDisabled == nil {
