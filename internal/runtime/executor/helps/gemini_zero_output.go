@@ -33,6 +33,10 @@ const (
 	GeminiZeroOutputFailNow
 	// GeminiZeroOutputEmitErrorThenFail emits a post-commit Claude error event before failing with 502.
 	GeminiZeroOutputEmitErrorThenFail
+	// GeminiZeroOutputResendThinkingOnly marks a terminal STOP that produced only reasoning and no
+	// visible answer; a caller that enabled thinking-only resend may replace this attempt once with an
+	// answer instruction appended rather than forwarding the answerless terminal.
+	GeminiZeroOutputResendThinkingOnly
 )
 
 // IsGeminiZeroOutputAbnormalFinishReason reports whether finishReason indicates an abnormal
@@ -238,9 +242,27 @@ type GeminiZeroOutputStreamGuard struct {
 	sawCandidateShell    bool
 	sawMeaningfulOutput  bool
 	sawVisibleOutput     bool
+	sawThought           bool
+	resendThinkingOnly   bool
 	emittedToOut         bool
 	abnormalFinishReason string
 	abnormalFrame        []byte
+}
+
+// EnableThinkingOnlyResend opts this guard into reporting GeminiZeroOutputResendThinkingOnly on a
+// terminal STOP whose only output was reasoning, mirroring cortexkit's resendThinkingOnly option.
+func (g *GeminiZeroOutputStreamGuard) EnableThinkingOnlyResend() {
+	if g != nil {
+		g.resendThinkingOnly = true
+	}
+}
+
+// DisableThinkingOnlyResend stops reporting GeminiZeroOutputResendThinkingOnly after the single
+// resend has been spent, so the resent leg's terminal takes the ordinary emit path.
+func (g *GeminiZeroOutputStreamGuard) DisableThinkingOnlyResend() {
+	if g != nil {
+		g.resendThinkingOnly = false
+	}
 }
 
 // NewGeminiZeroOutputStreamGuard creates a stream guard for Gemini-family response streams.
@@ -309,6 +331,9 @@ func (g *GeminiZeroOutputStreamGuard) ObserveWithEarlyUsage(rawPayload []byte, a
 	if insp.HasVisibleOutput {
 		g.sawVisibleOutput = true
 	}
+	if insp.HasThoughtOutput {
+		g.sawThought = true
+	}
 
 	if g.abnormalFinishReason != "" {
 		if insp.HasUsageMetadata {
@@ -325,6 +350,10 @@ func (g *GeminiZeroOutputStreamGuard) ObserveWithEarlyUsage(rawPayload []byte, a
 			return nil, g.postCommitErrorAction(), g.abnormalFinishReason
 		}
 		return nil, GeminiZeroOutputContinue, g.abnormalFinishReason
+	}
+
+	if g.resendThinkingOnly && strings.EqualFold(insp.FinishReason, "STOP") && !g.sawVisibleOutput && !insp.HasVisibleOutput && g.sawThought {
+		return nil, GeminiZeroOutputResendThinkingOnly, insp.FinishReason
 	}
 
 	if insp.HasVisibleOutput || insp.HasThoughtOutput || insp.HasOutputTokens || insp.HasPromptBlock || insp.FinishReason != "" {
