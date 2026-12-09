@@ -320,6 +320,12 @@ type AntigravityConfig struct {
 	RefreshLead                 string `yaml:"refresh-lead,omitempty" json:"refresh-lead,omitempty"`
 	GzipRequestMinBytes         *int   `yaml:"gzip-request-min-bytes,omitempty" json:"gzip-request-min-bytes,omitempty"`
 	PreserveStreamUsageMetadata bool   `yaml:"preserve-stream-usage-metadata,omitempty" json:"preserve-stream-usage-metadata,omitempty"`
+
+	// ResendThinkingOnlyStops opts into cortexkit's thinking-only resend: when an Antigravity stream
+	// ends with a STOP that produced only reasoning and no answer, the request is retried once with an
+	// answer instruction appended. Defaults to false, so the answerless terminal is forwarded unchanged
+	// and no extra upstream send is billed unless explicitly enabled.
+	ResendThinkingOnlyStops bool `yaml:"resend-thinking-only-stops,omitempty" json:"resend-thinking-only-stops,omitempty"`
 	UserAgentPlatform           string `yaml:"user-agent-platform,omitempty" json:"user-agent-platform,omitempty"`
 	StrictHubEnvelope           bool   `yaml:"strict-hub-envelope,omitempty" json:"strict-hub-envelope,omitempty"`
 

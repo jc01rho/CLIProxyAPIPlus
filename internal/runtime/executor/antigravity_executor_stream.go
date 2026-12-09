@@ -542,6 +542,8 @@ func (e *AntigravityExecutor) executeStreamOnce(ctx context.Context, auth *clipr
 		contentSeen := false
 		terminalFinishReason := ""
 		emptyAbandoned := false
+		thinkingResendDone := false
+		var pendingThinkingResendFrame []byte
 		commitReplay := func() {
 			streamOK := streamErr == nil || (terminalDelivered && errors.Is(streamErr, context.Canceled) && errors.Is(ctx.Err(), context.Canceled))
 			if !replayCommitted && replayAccumulator != nil && replayAccumulator.terminal && streamOK && !translatedErrorStopped && translatedClaudeErr == nil && helps.ApplyPatchTranslationError(param) == nil {
@@ -873,6 +875,9 @@ func (e *AntigravityExecutor) executeStreamOnce(ctx context.Context, auth *clipr
 				currentLegPayload = requestPayload
 				legAttempt = 0
 				zeroOutputGuard = helps.NewGeminiZeroOutputStreamGuard(true, responseFormat)
+				if e.cfg != nil && e.cfg.Antigravity.ResendThinkingOnlyStops {
+					zeroOutputGuard.EnableThinkingOnlyResend()
+				}
 				terminalSeen = false
 				contentSeen = false
 				terminalFinishReason = ""
@@ -994,6 +999,9 @@ func (e *AntigravityExecutor) executeStreamOnce(ctx context.Context, auth *clipr
 						return false
 					}
 					return failZeroOutput(finishReason)
+				case helps.GeminiZeroOutputResendThinkingOnly:
+					pendingThinkingResendFrame = bytes.Clone(p)
+					return true
 				default:
 					for _, shell := range shells {
 						if !emitTranslatedPayload(shell) {
@@ -1370,6 +1378,24 @@ func (e *AntigravityExecutor) executeStreamOnce(ctx context.Context, auth *clipr
 				helps.RecordAPIResponseError(ctx, e.cfg, streamErr)
 				emitChunk(cliproxyexecutor.StreamChunk{Err: streamErr})
 				return
+			}
+			if len(pendingThinkingResendFrame) > 0 && scanner.Err() == nil && ctx.Err() == nil {
+				frame := pendingThinkingResendFrame
+				pendingThinkingResendFrame = nil
+				if !thinkingResendDone {
+					thinkingResendDone = true
+					currentLegPayload = appendAntigravityThinkingOnlyResendInstruction(currentLegPayload)
+					log.Warnf("antigravity executor: auth %s model %s thinking-only STOP with no answer, resending once with answer instruction", auth.ID, req.Model)
+					resendAttempt := 0
+					leg401Retried = false
+					if dialStreamLeg(currentLegPayload, false, false, &resendAttempt, &leg401Retried, 0) {
+						continue streamAttemptLoop
+					}
+					return
+				}
+				if !emitTranslatedPayload(frame) {
+					return
+				}
 			}
 			if scanner.Err() == nil && ctx.Err() == nil && !legSawUpstreamJSON {
 				if currentLeg == 1 {
