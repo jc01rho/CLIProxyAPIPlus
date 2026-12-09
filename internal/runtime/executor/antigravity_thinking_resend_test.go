@@ -11,7 +11,10 @@ func TestAppendAntigravityThinkingOnlyResendInstruction(t *testing.T) {
 
 	t.Run("ordinary user tail gains one text part", func(t *testing.T) {
 		in := []byte(`{"model":"x","request":{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}}`)
-		out := appendAntigravityThinkingOnlyResendInstruction(in)
+		out, appended := appendAntigravityThinkingOnlyResendInstruction(in)
+		if !appended {
+			t.Fatalf("expected appended=true")
+		}
 		doc := ojson.NewDoc(out)
 		parts := doc.Get("request.contents.0.parts").Array()
 		if len(parts) != 2 {
@@ -27,7 +30,10 @@ func TestAppendAntigravityThinkingOnlyResendInstruction(t *testing.T) {
 
 	t.Run("tool-result tail gets a new user content", func(t *testing.T) {
 		in := []byte(`{"request":{"contents":[{"role":"user","parts":[{"functionResponse":{"name":"f","response":{}}}]}]}}`)
-		out := appendAntigravityThinkingOnlyResendInstruction(in)
+		out, appended := appendAntigravityThinkingOnlyResendInstruction(in)
+		if !appended {
+			t.Fatalf("expected appended=true")
+		}
 		doc := ojson.NewDoc(out)
 		contents := doc.Get("request.contents").Array()
 		if len(contents) != 2 {
@@ -44,7 +50,10 @@ func TestAppendAntigravityThinkingOnlyResendInstruction(t *testing.T) {
 
 	t.Run("non-user tail gets a new user content", func(t *testing.T) {
 		in := []byte(`{"request":{"contents":[{"role":"model","parts":[{"text":"thinking"}]}]}}`)
-		out := appendAntigravityThinkingOnlyResendInstruction(in)
+		out, appended := appendAntigravityThinkingOnlyResendInstruction(in)
+		if !appended {
+			t.Fatalf("expected appended=true")
+		}
 		doc := ojson.NewDoc(out)
 		contents := doc.Get("request.contents").Array()
 		if len(contents) != 2 {
@@ -57,16 +66,22 @@ func TestAppendAntigravityThinkingOnlyResendInstruction(t *testing.T) {
 
 	t.Run("top-level contents fallback", func(t *testing.T) {
 		in := []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`)
-		out := appendAntigravityThinkingOnlyResendInstruction(in)
+		out, appended := appendAntigravityThinkingOnlyResendInstruction(in)
+		if !appended {
+			t.Fatalf("expected appended=true")
+		}
 		doc := ojson.NewDoc(out)
 		if n := len(doc.Get("contents.0.parts").Array()); n != 2 {
 			t.Fatalf("want 2 parts via top-level contents, got %d: %s", n, out)
 		}
 	})
 
-	t.Run("no contents array is a no-op", func(t *testing.T) {
+	t.Run("no contents array reports not appended", func(t *testing.T) {
 		in := []byte(`{"model":"x","request":{}}`)
-		out := appendAntigravityThinkingOnlyResendInstruction(in)
+		out, appended := appendAntigravityThinkingOnlyResendInstruction(in)
+		if appended {
+			t.Fatalf("expected appended=false for no-op")
+		}
 		if string(out) != string(in) {
 			t.Fatalf("expected no-op, got %s", out)
 		}

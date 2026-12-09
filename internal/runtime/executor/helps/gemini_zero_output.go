@@ -257,6 +257,14 @@ func (g *GeminiZeroOutputStreamGuard) EnableThinkingOnlyResend() {
 	}
 }
 
+// DisableThinkingOnlyResend stops reporting GeminiZeroOutputResendThinkingOnly after the single
+// resend has been spent, so the resent leg's terminal takes the ordinary emit path.
+func (g *GeminiZeroOutputStreamGuard) DisableThinkingOnlyResend() {
+	if g != nil {
+		g.resendThinkingOnly = false
+	}
+}
+
 // NewGeminiZeroOutputStreamGuard creates a stream guard for Gemini-family response streams.
 func NewGeminiZeroOutputStreamGuard(allowResponseWrapper bool, responseFormat sdktranslator.Format) *GeminiZeroOutputStreamGuard {
 	return &GeminiZeroOutputStreamGuard{

@@ -19,10 +19,11 @@ const antigravityThinkingOnlyResendInstruction = "Your previous attempt did not 
 // when that turn carries no functionResponse part (keeping ordinary user tails as
 // one content); a tool-result tail or any non-user tail instead gains a new user
 // content so the historical separate-completion-prompt wire shape is preserved.
-// It returns the input unchanged when the body has no contents array to extend.
-func appendAntigravityThinkingOnlyResendInstruction(payload []byte) []byte {
+// It reports appended=false (and returns the input unchanged) when the body has no contents array
+// to extend or the edit fails, so the caller can skip the extra upstream send.
+func appendAntigravityThinkingOnlyResendInstruction(payload []byte) ([]byte, bool) {
 	if len(payload) == 0 {
-		return payload
+		return payload, false
 	}
 	doc := ojson.NewDoc(payload)
 	path := "request.contents"
@@ -32,12 +33,12 @@ func appendAntigravityThinkingOnlyResendInstruction(payload []byte) []byte {
 		contents = doc.Get(path)
 	}
 	if !contents.IsArray() {
-		return payload
+		return payload, false
 	}
 
 	instrPart, errPart := json.Marshal(map[string]string{"text": antigravityThinkingOnlyResendInstruction})
 	if errPart != nil {
-		return payload
+		return payload, false
 	}
 
 	arr := contents.Array()
@@ -53,9 +54,9 @@ func appendAntigravityThinkingOnlyResendInstruction(payload []byte) []byte {
 				partRaws = append(partRaws, string(instrPart))
 				partsPath := path + "." + strconv.Itoa(len(arr)-1) + ".parts"
 				if err := doc.SetRaw(partsPath, "["+strings.Join(partRaws, ",")+"]"); err != nil {
-					return payload
+					return payload, false
 				}
-				return doc.Bytes()
+				return doc.Bytes(), true
 			}
 		}
 	}
@@ -67,9 +68,9 @@ func appendAntigravityThinkingOnlyResendInstruction(payload []byte) []byte {
 	}
 	itemRaws = append(itemRaws, newContent)
 	if err := doc.SetRaw(path, "["+strings.Join(itemRaws, ",")+"]"); err != nil {
-		return payload
+		return payload, false
 	}
-	return doc.Bytes()
+	return doc.Bytes(), true
 }
 
 func antigravityContentPartsHaveFunctionResponse(parts ojson.Result) bool {

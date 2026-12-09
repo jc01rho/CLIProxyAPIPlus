@@ -874,6 +874,8 @@ func (e *AntigravityExecutor) executeStreamOnce(ctx context.Context, auth *clipr
 				currentLeg = 1
 				currentLegPayload = requestPayload
 				legAttempt = 0
+				pendingThinkingResendFrame = nil
+				thinkingResendDone = false
 				zeroOutputGuard = helps.NewGeminiZeroOutputStreamGuard(true, responseFormat)
 				if e.cfg != nil && e.cfg.Antigravity.ResendThinkingOnlyStops {
 					zeroOutputGuard.EnableThinkingOnlyResend()
@@ -983,6 +985,9 @@ func (e *AntigravityExecutor) executeStreamOnce(ctx context.Context, auth *clipr
 			processPayload := func(p []byte) bool {
 				if isKeepalive {
 					return emitTranslatedPayload(p)
+				}
+				if len(pendingThinkingResendFrame) > 0 {
+					return true
 				}
 				shells, action, finishReason := zeroOutputGuard.ObserveWithEarlyUsage(p, e.cfg != nil && e.cfg.Antigravity.PreserveStreamUsageMetadata)
 				switch action {
@@ -1379,12 +1384,13 @@ func (e *AntigravityExecutor) executeStreamOnce(ctx context.Context, auth *clipr
 				emitChunk(cliproxyexecutor.StreamChunk{Err: streamErr})
 				return
 			}
-			if len(pendingThinkingResendFrame) > 0 && scanner.Err() == nil && ctx.Err() == nil {
+			if len(pendingThinkingResendFrame) > 0 && scanner.Err() == nil && ctx.Err() == nil && !thinkingResendDone {
 				frame := pendingThinkingResendFrame
 				pendingThinkingResendFrame = nil
-				if !thinkingResendDone {
-					thinkingResendDone = true
-					currentLegPayload = appendAntigravityThinkingOnlyResendInstruction(currentLegPayload)
+				thinkingResendDone = true
+				zeroOutputGuard.DisableThinkingOnlyResend()
+				if resendPayload, appended := appendAntigravityThinkingOnlyResendInstruction(currentLegPayload); appended {
+					currentLegPayload = resendPayload
 					log.Warnf("antigravity executor: auth %s model %s thinking-only STOP with no answer, resending once with answer instruction", auth.ID, req.Model)
 					resendAttempt := 0
 					leg401Retried = false
