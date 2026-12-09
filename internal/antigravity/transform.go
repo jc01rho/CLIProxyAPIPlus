@@ -662,11 +662,7 @@ func toGeminiSchema(schema map[string]any) map[string]any {
 			if arr, ok := v.([]interface{}); ok {
 				newArr := make([]interface{}, len(arr))
 				for i, item := range arr {
-					if itemMap, ok := item.(map[string]any); ok {
-						newArr[i] = toGeminiSchema(itemMap)
-					} else {
-						newArr[i] = item
-					}
+					newArr[i] = toGeminiSchemaFromValue(item)
 				}
 				result[k] = newArr
 			}

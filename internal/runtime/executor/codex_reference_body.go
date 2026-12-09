@@ -186,6 +186,9 @@ func codexTurnIsChainedDoc(doc *ojson.Doc) bool {
 // cortexkit/openai-auth codex-call-status.ts. GPT-6.2 and later discard replayed
 // reasoning when an earlier tool call differs from what the backend emitted, so
 // a replayed function_call that lost its status is completed again.
+// restoreCodexReplayedCallStatusDoc mirrors cortexkit openai-auth
+// restoreReplayedCallStatus: only function_call items without an existing
+// status gain status=completed on GPT-6.2+.
 func restoreCodexReplayedCallStatusDoc(doc *ojson.Doc) {
 	if doc == nil {
 		return

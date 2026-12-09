@@ -72,3 +72,49 @@ func TestToGeminiSchemaFoldsNestedListSchemas(t *testing.T) {
 		t.Fatalf("toGeminiSchema() = %s, want %s", got, want)
 	}
 }
+
+func TestToGeminiSchemaFoldsUnionElements(t *testing.T) {
+	// Elements of anyOf/oneOf/allOf must each resolve to one schema:
+	// nested lists and booleans must not survive as raw JSON Schema values.
+	cases := []struct {
+		name   string
+		schema map[string]any
+		want   string
+	}{
+		{
+			name:   "union with a nested list element",
+			schema: map[string]any{"anyOf": []any{[]any{map[string]any{"type": "string"}, map[string]any{"type": "boolean"}}, map[string]any{"type": "null"}}},
+			want:   `{"anyOf":[{"anyOf":[{"type":"STRING"},{"type":"BOOLEAN"}]},{"type":"NULL"}]}`,
+		},
+		{
+			name:   "union with a boolean element",
+			schema: map[string]any{"anyOf": []any{true, map[string]any{"type": "string"}}},
+			want:   `{"anyOf":[{},{"type":"STRING"}]}`,
+		},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			got, errMarshal := json.Marshal(toGeminiSchema(tc.schema))
+			if errMarshal != nil {
+				t.Fatalf("marshal: %v", errMarshal)
+			}
+			if string(got) != tc.want {
+				t.Fatalf("toGeminiSchema() = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestToGeminiSchemaFoldsNestedListInUnionItems(t *testing.T) {
+	// items: [[{a},{b}], {c}] must not leave a raw list inside anyOf.
+	schema := map[string]any{"type": "array", "items": []any{[]any{map[string]any{"type": "string"}, map[string]any{"type": "boolean"}}, map[string]any{"type": "null"}}}
+	got, errMarshal := json.Marshal(toGeminiSchema(schema))
+	if errMarshal != nil {
+		t.Fatalf("marshal: %v", errMarshal)
+	}
+	if want := `{"items":{"anyOf":[{"anyOf":[{"type":"STRING"},{"type":"BOOLEAN"}]},{"type":"NULL"}]},"type":"ARRAY"}`; string(got) != want {
+		t.Fatalf("toGeminiSchema() = %s, want %s", got, want)
+	}
+}
