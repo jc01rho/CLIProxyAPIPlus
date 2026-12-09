@@ -214,7 +214,7 @@ func assertOnboardUserHeaders(t *testing.T, req *http.Request) {
 func assertAgyCLIUserAgent(t *testing.T, req *http.Request) {
 	t.Helper()
 	userAgent := req.Header.Get("User-Agent")
-	if !strings.HasPrefix(userAgent, "antigravity/cli/1.5.8 (aidev_client; os_type=") || !strings.HasSuffix(userAgent, "; cl=1020628950; auth_method=consumer)") {
+	if !strings.HasPrefix(userAgent, "antigravity/cli/1.5.23 (aidev_client; os_type=") || !strings.HasSuffix(userAgent, "; cl=1035033525; auth_method=consumer)") {
 		t.Fatalf("User-Agent = %q", userAgent)
 	}
 	if strings.Contains(userAgent, "google-api-nodejs-client/") {

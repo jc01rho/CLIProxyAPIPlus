@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	neturl "net/url"
+	"strconv"
 	"strings"
 
 	"github.com/MoeForge/moego/ojson"
@@ -111,6 +112,7 @@ func applyCodexReferenceBodyDoc(doc *ojson.Doc, installationID, windowID string,
 	if doc == nil {
 		return
 	}
+	restoreCodexReplayedCallStatusDoc(doc)
 	normalizeCodexFunctionToolsDoc(doc)
 	if parallel := doc.Get("parallel_tool_calls"); !responsesLite && (!parallel.Exists() || parallel.Type == ojson.Null) {
 		_ = doc.Set("parallel_tool_calls", true)
@@ -124,6 +126,103 @@ func applyCodexReferenceBodyDoc(doc *ojson.Doc, installationID, windowID string,
 	if windowID != "" {
 		_ = doc.Set("client_metadata."+codexWindowIDMetadataKey, windowID)
 	}
+}
+
+// codexGPTSeriesVersion returns the numeric part of a GPT model id, with its
+// optional minor, the way cortexkit/openai-auth gptModelVersion reads it.
+func codexGPTSeriesVersion(model string) (major, minor int, ok bool) {
+	model = strings.ToLower(strings.TrimSpace(model))
+	if !strings.HasPrefix(model, "gpt-") {
+		return 0, 0, false
+	}
+	rest := model[len("gpt-"):]
+	end := 0
+	seenDot := false
+	for end < len(rest) {
+		char := rest[end]
+		if char >= '0' && char <= '9' {
+			end++
+			continue
+		}
+		if char == '.' && !seenDot {
+			seenDot = true
+			end++
+			continue
+		}
+		break
+	}
+	if end == 0 {
+		return 0, 0, false
+	}
+	parts := strings.SplitN(strings.TrimSuffix(rest[:end], "."), ".", 2)
+	major, errMajor := strconv.Atoi(parts[0])
+	if errMajor != nil {
+		return 0, 0, false
+	}
+	if len(parts) > 1 {
+		// A minor of any width compares as a number, so gpt-6.10 outranks gpt-6.2.
+		if parsedMinor, errMinor := strconv.Atoi(parts[1]); errMinor == nil {
+			minor = parsedMinor
+		}
+	}
+	return major, minor, true
+}
+
+// codexTurnIsChainedDoc reports whether a request continues an earlier response
+// instead of sending a fresh conversation. An explicitly null or empty
+// previous_response_id is still a primary send.
+func codexTurnIsChainedDoc(doc *ojson.Doc) bool {
+	if doc == nil {
+		return false
+	}
+	prev := doc.Get("previous_response_id")
+	if !prev.Exists() || prev.Type == ojson.Null {
+		return false
+	}
+	return strings.TrimSpace(prev.String()) != ""
+}
+
+// restoreCodexReplayedCallStatusDoc mirrors restoreReplayedCallStatus in
+// cortexkit/openai-auth codex-call-status.ts. GPT-6.2 and later discard replayed
+// reasoning when an earlier tool call differs from what the backend emitted, so
+// a replayed function_call that lost its status is completed again.
+// restoreCodexReplayedCallStatusDoc mirrors cortexkit openai-auth
+// restoreReplayedCallStatus: only function_call items without an existing
+// status gain status=completed on GPT-6.2+.
+func restoreCodexReplayedCallStatusDoc(doc *ojson.Doc) {
+	if doc == nil {
+		return
+	}
+	major, minor, ok := codexGPTSeriesVersion(doc.Get("model").String())
+	if !ok || major < 6 || (major == 6 && minor < 2) {
+		return
+	}
+	input := doc.Get("input")
+	if !input.IsArray() {
+		return
+	}
+	var items []string
+	changed := false
+	input.ForEach(func(_, item ojson.Result) bool {
+		status := item.Get("status")
+		hasStatus := status.Exists() && status.Type != ojson.Null && strings.TrimSpace(status.String()) != ""
+		if item.Get("type").String() != "function_call" || hasStatus {
+			items = append(items, item.Raw)
+			return true
+		}
+		restored, errSet := ojson.SetRawBytes([]byte(item.Raw), "status", []byte(`"completed"`))
+		if errSet != nil {
+			items = append(items, item.Raw)
+			return true
+		}
+		changed = true
+		items = append(items, string(restored))
+		return true
+	})
+	if !changed {
+		return
+	}
+	_ = doc.SetRaw("input", "["+strings.Join(items, ",")+"]")
 }
 
 // codexBaseInstructionsMessageID mirrors baseInstructionsId in cortexkit/openai-auth

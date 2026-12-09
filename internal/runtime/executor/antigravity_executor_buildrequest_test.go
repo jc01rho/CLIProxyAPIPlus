@@ -214,7 +214,7 @@ func TestAntigravityBuildRequestMatchesAgy116BodyAndHeaders(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read body error: %v", err)
 	}
-	wantBody := `{"project":"project-1","requestId":"agent/conversation/1720000000000/trajectory/2","request":{"contents":[{"role":"user","parts":[{"text":"hello"}]}],"systemInstruction":{"parts":[{"text":"sys"}]},"labels":{"last_step_index":"1","model_enum":"MODEL_PLACEHOLDER_M71","trajectory_id":"trajectory","used_claude":"false","used_claude_conservative":"false","used_non_gemini_model":"false"},"generationConfig":{"temperature":0},"sessionId":"2656245455449127464"},"model":"gemini-3.6-flash-high","userAgent":"antigravity","requestType":"agent"}`
+	wantBody := `{"project":"project-1","requestId":"agent/conversation/1720000000000/trajectory/2","request":{"contents":[{"role":"user","parts":[{"text":"hello"}]}],"systemInstruction":{"parts":[{"text":"sys"}]},"labels":{"last_step_index":"1","model_enum":"MODEL_PLACEHOLDER_M71","trajectory_id":"trajectory","trajectory_source":"CORTEX_TRAJECTORY_SOURCE_CLI","used_claude":"false","used_claude_conservative":"false","used_non_gemini_model":"false"},"generationConfig":{"temperature":0},"sessionId":"2656245455449127464"},"model":"gemini-3.6-flash-high","userAgent":"antigravity","requestType":"agent"}`
 	if string(body) != wantBody {
 		t.Fatalf("body mismatch\ngot:  %s\nwant: %s", body, wantBody)
 	}

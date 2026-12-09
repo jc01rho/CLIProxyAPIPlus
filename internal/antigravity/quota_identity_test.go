@@ -17,9 +17,9 @@ func assertAgyCLIQuotaIdentity(t *testing.T, label, userAgent string) {
 	if strings.Contains(userAgent, "GeminiCLI/") {
 		t.Fatalf("%s used the Gemini CLI identity: %s", label, userAgent)
 	}
-	if !strings.HasPrefix(userAgent, "antigravity/cli/1.5.8 (aidev_client; os_type=") ||
-		!strings.HasSuffix(userAgent, "; cl=1020628950; auth_method=consumer)") {
-		t.Fatalf("%s User-Agent = %q, want the agy CLI 1.5.8 identity", label, userAgent)
+	if !strings.HasPrefix(userAgent, "antigravity/cli/1.5.23 (aidev_client; os_type=") ||
+		!strings.HasSuffix(userAgent, "; cl=1035033525; auth_method=consumer)") {
+		t.Fatalf("%s User-Agent = %q, want the agy CLI 1.5.23 identity", label, userAgent)
 	}
 }
 

@@ -51,7 +51,7 @@ func TestAntigravityFallbackVersionMeetsBackendFloor(t *testing.T) {
 // buildAntigravityHarnessUserAgent output out in the test, so it does not reuse
 // the constants it checks.
 func wantAntigravityCLIUserAgent() string {
-	return fmt.Sprintf("antigravity/cli/1.5.8 (aidev_client; os_type=%s; arch=%s; cl=1020628950; auth_method=consumer)", runtime.GOOS, runtime.GOARCH)
+	return fmt.Sprintf("antigravity/cli/1.5.23 (aidev_client; os_type=%s; arch=%s; cl=1035033525; auth_method=consumer)", runtime.GOOS, runtime.GOARCH)
 }
 
 func TestAntigravityUserAgentIsAgyCLIIdentity(t *testing.T) {
