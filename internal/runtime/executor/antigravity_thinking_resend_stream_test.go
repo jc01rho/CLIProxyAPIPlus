@@ -131,13 +131,12 @@ func TestAntigravityThinkingOnlyResendAccumulatesFirstLegUsage(t *testing.T) {
 	if streamErr != nil {
 		t.Fatalf("stream error = %v", streamErr)
 	}
-	// Leg 1 total is 15 (10 prompt + 5 candidates + 5 thoughts), leg 2 total is
-	// 20 (12 prompt + 8 candidates). Prompt tokens resolve to the latest leg, so
-	// the combined usage is 12 + (5+8) = 25 candidates-side totals: total 30
-	// with thoughtsTokenCount 5 carried from leg 1.
+	// Leg 1 usageMetadata.totalTokenCount is 15 as reported upstream, leg 2 is
+	// 20. Prompt tokens resolve to the latest leg (12), candidates and thoughts
+	// are summed (5+8=13, 5+0=5), so the combined total is 12+13+5 = 30.
 	total := ojson.GetBytesNoCopy(emitted, "usageMetadata.totalTokenCount").Int()
 	if total != 30 {
-		t.Fatalf("emitted totalTokenCount = %d, want 30 (15 first leg + 20 resend leg with latest prompt resolution): %s", total, emitted)
+		t.Fatalf("emitted totalTokenCount = %d, want 30 (latest prompt 12 + summed candidates 13 + thoughts 5): %s", total, emitted)
 	}
 	candidates := ojson.GetBytesNoCopy(emitted, "usageMetadata.candidatesTokenCount").Int()
 	if candidates != 13 {
@@ -149,7 +148,7 @@ func TestAntigravityThinkingOnlyResendAccumulatesFirstLegUsage(t *testing.T) {
 	}
 }
 
-func TestAntigravityThinkingOnlyResendAppliesPayloadRulesOnce(t *testing.T) {
+func TestAntigravityThinkingOnlyResendPayloadRuleOrdering(t *testing.T) {
 	cfg := &config.Config{
 		Antigravity: config.AntigravityConfig{ResendThinkingOnlyStops: true},
 		Payload: config.PayloadConfig{
@@ -187,7 +186,6 @@ func TestAntigravityThinkingOnlyResendAppliesPayloadRulesOnce(t *testing.T) {
 
 func TestAntigravityThinkingOnlyResendBudgetSurvivesTPURetryReset(t *testing.T) {
 	cfg := &config.Config{Antigravity: config.AntigravityConfig{ResendThinkingOnlyStops: true}}
-	var mu sync.Mutex
 	var idx atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.Contains(r.URL.Path, "streamGenerateContent") {
@@ -195,9 +193,7 @@ func TestAntigravityThinkingOnlyResendBudgetSurvivesTPURetryReset(t *testing.T) 
 			_, _ = io.WriteString(w, "{}")
 			return
 		}
-		mu.Lock()
 		n := idx.Add(1)
-		mu.Unlock()
 		w.Header().Set("Content-Type", "text/event-stream")
 		switch n {
 		case 1:
@@ -244,6 +240,13 @@ func TestAntigravityThinkingOnlyResendBudgetSurvivesTPURetryReset(t *testing.T) 
 	}
 	if !bytes.Contains(buf.Bytes(), []byte("thinking again")) {
 		t.Fatalf("second thinking-only terminal should be forwarded after budget exhaustion: %s", buf.Bytes())
+	}
+	// The reset clears prior-leg usage, so only the final leg's own usage
+	// (totalTokenCount 15) may be reported; the first leg must not leak in
+	// or be double counted.
+	total := ojson.GetBytesNoCopy(buf.Bytes(), "usageMetadata.totalTokenCount").Int()
+	if total != 15 {
+		t.Fatalf("emitted totalTokenCount = %d, want 15 (final leg only after reset): %s", total, buf.Bytes())
 	}
 }
 

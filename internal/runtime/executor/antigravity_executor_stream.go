@@ -235,6 +235,10 @@ func (e *AntigravityExecutor) executeStreamOnce(ctx context.Context, auth *clipr
 		replayRequestPayload, _ = antigravityReplayRequestEnvelopeFromDoc(doc)
 	}
 	isNativePassthrough := helps.IsAntigravityNativeContinuationPassthrough(responseFormat)
+	// captureUnfinalizedBase is always true here: the thinking-only resend leg
+	// rebuilds its payload from this base so payload rules run after the answer
+	// instruction (issue #103 #2). The flag only controls capturing the base
+	// snapshot; it does not change routing, framing, or credits behaviour.
 	reqCtx := withAntigravityRequestOptions(ctx, opts, req)
 	built, errReq := e.buildRequestForModelDocRouted(reqCtx, auth, prepared.token, selection.AntigravityModelSelection, doc, true, opts.Alt, baseURL, true, helps.AntigravitySessionIDForAuth(antigravityAuthID(auth), opts.Metadata, req.Metadata))
 	if errReq != nil {
@@ -1171,6 +1175,7 @@ func (e *AntigravityExecutor) executeStreamOnce(ctx context.Context, auth *clipr
 							}
 						} else if !isNativePassthrough && !e.matchesRequestScopedStopRule(ctx, auth, statusCode, unwrappedPayload) && helps.IsAntigravityContinuationBudgetExhaustedError(statusCode, unwrappedPayload) {
 							priorLegsUsage = helps.AccumulateAntigravityUsageMetadata(priorLegsUsage, legUsageRaw)
+							legUsageRaw = nil
 							log.Debugf("antigravity executor: continuation leg %d hit in-band budget exhaustion (status=%d), converting to synthetic MAX_TOKENS", currentLeg, statusCode)
 							finalizeSyntheticMaxTokens()
 							return
@@ -1303,7 +1308,10 @@ func (e *AntigravityExecutor) executeStreamOnce(ctx context.Context, auth *clipr
 					}
 
 					workingPayload := payload
-					if len(priorLegsUsage) > 0 && len(rawUsage) > 0 {
+					// Native passthrough normally forwards per-leg usage untouched;
+					// only a thinking-only resend leg gets the combined usage, so
+					// continuation legs keep their original passthrough behaviour.
+					if len(priorLegsUsage) > 0 && len(rawUsage) > 0 && (!isNativePassthrough || thinkingResendBudgetUsed) {
 						combinedUsage := helps.AccumulateAntigravityUsageMetadata(priorLegsUsage, rawUsage)
 						workingPayload = helps.InjectAntigravityUsageMetadata(workingPayload, combinedUsage)
 					}
@@ -1390,7 +1398,12 @@ func (e *AntigravityExecutor) executeStreamOnce(ctx context.Context, auth *clipr
 				pendingThinkingResendFrame = nil
 				thinkingResendDone = true
 				thinkingResendBudgetUsed = true
+				// The resend is a separate upstream generation, so its usage must
+				// be added to the first leg's. Prompt tokens follow the shared
+				// accumulator's latest-value policy (prompts are not summed),
+				// matching the continuation accumulation above.
 				priorLegsUsage = helps.AccumulateAntigravityUsageMetadata(priorLegsUsage, legUsageRaw)
+				legUsageRaw = nil
 				zeroOutputGuard.DisableThinkingOnlyResend()
 				if resendPayload, appended := e.buildThinkingOnlyResendPayload(reqCtx, built, leg1BaseDoc, currentLegPayload); appended {
 					currentLegPayload = resendPayload
@@ -1427,6 +1440,7 @@ func (e *AntigravityExecutor) executeStreamOnce(ctx context.Context, auth *clipr
 			}
 			if scanner.Err() == nil && ctx.Err() == nil && !isNativePassthrough && legSawContinuation {
 				priorLegsUsage = helps.AccumulateAntigravityUsageMetadata(priorLegsUsage, legUsageRaw)
+				legUsageRaw = nil
 				if currentLeg < helps.AntigravityMaxContinuationLegs {
 					if usingAICode {
 						// ContinuationToken is supported on v1internal CCPA only; route leg 2+ to v1internal.
@@ -1691,15 +1705,14 @@ func (e *AntigravityExecutor) executeCompactionStream(ctx context.Context, auth 
 }
 
 // buildThinkingOnlyResendPayload builds the one-off resend leg payload from the
-// unfinalized leg-1 business document: the answer instruction is appended first,
-// payload rules are applied exactly once via FinalizePayloadDoc, and only then
-// transport framing/serialization runs. When no unfinalized base is available it
-// falls back to appending the instruction to the already-finalized leg payload.
+// current leg's unfinalized business document: the answer instruction is appended
+// first, payload rules are applied exactly once via FinalizePayloadDoc, and only
+// then transport framing/serialization runs. When no unfinalized base is available
+// it falls back to appending the instruction to the already-finalized leg payload
+// and logs a warning, because that fallback bypasses the payload-rule barrier.
 func (e *AntigravityExecutor) buildThinkingOnlyResendPayload(ctx context.Context, built antigravityBuiltRequest, leg1BaseDoc *ojson.Doc, currentLegPayload []byte) ([]byte, bool) {
-	if len(built.fallbackUnfinalizedBase) > 0 {
-		leg1BaseDoc = ojson.NewDoc(built.fallbackUnfinalizedBase)
-	}
 	if leg1BaseDoc == nil || leg1BaseDoc.Len() == 0 {
+		log.Warnf("antigravity executor: thinking-only resend has no unfinalized base document; appending answer instruction after payload rules (barrier bypass)")
 		return appendAntigravityThinkingOnlyResendInstruction(currentLegPayload)
 	}
 	baseBytes := leg1BaseDoc.Bytes()
@@ -1708,16 +1721,10 @@ func (e *AntigravityExecutor) buildThinkingOnlyResendPayload(ctx context.Context
 		return nil, false
 	}
 	resendDoc := ojson.NewDoc(withInstruction)
-	helps.HoistAntigravityAICodeInitialCreditsDoc(resendDoc)
-	helps.StripAntigravityAICodeOnlyFieldsDoc(resendDoc)
-	hadInitialPaidCredits := helps.AntigravityDocHasInitialPaidCredits(resendDoc)
-	stagedCredits := helps.StageAntigravityV1InternalCreditsDoc(resendDoc, built.stagedExperienceForV1InternalDoc(resendDoc))
-	stagedCredits.SuppressedInitialPaidCredits = built.fallbackSuppressPaidCredits && hadInitialPaidCredits
-	helps.FinalizePayloadDoc(ctx, resendDoc)
-	wireDoc := helps.FrameAntigravityV1InternalDocForContext(ctx, resendDoc, stagedCredits)
-	if stagedCredits.SuppressedInitialPaidCredits && !helps.AntigravityPayloadExplicitlyOverridesPaidCreditsDoc(ctx, resendDoc) {
-		wireDoc = helps.SuppressAntigravityV1InternalPaidCreditsDoc(wireDoc)
+	resendPayload, errFrame := frameAntigravityV1InternalWirePayload(ctx, built, resendDoc, built.fallbackModelID)
+	if errFrame != nil {
+		log.Warnf("antigravity executor: thinking-only resend framing failed: %v", errFrame)
+		return nil, false
 	}
-	isAgent := helps.AntigravityPayloadIsAgentOrder(resendDoc, built.fallbackModelID)
-	return helps.SerializeAntigravityPayload(wireDoc, isAgent), true
+	return resendPayload, true
 }
