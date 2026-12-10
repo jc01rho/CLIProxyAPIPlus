@@ -1,0 +1,187 @@
+package auth
+
+import (
+	"context"
+	"net/http"
+	"testing"
+
+	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
+)
+
+const upstreamGuardsCapacity503 = `{"error":{"code":503,"status":"UNAVAILABLE","message":"No capacity available for model","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"MODEL_CAPACITY_EXHAUSTED"}]}}`
+
+const upstreamGuardsPlain400 = `{"error":{"type":"invalid_request_error","message":"tools.0.name: field required"}}`
+
+func upstreamGuardsRun(t *testing.T, manager *Manager, ctx context.Context, stream bool, model string) error {
+	t.Helper()
+	if !stream {
+		_, errRun := manager.Execute(ctx, []string{"antigravity"}, cliproxyexecutor.Request{Model: model}, cliproxyexecutor.Options{})
+		return errRun
+	}
+	res, errRun := manager.ExecuteStream(ctx, []string{"antigravity"}, cliproxyexecutor.Request{Model: model}, cliproxyexecutor.Options{Stream: true})
+	if errRun != nil {
+		return errRun
+	}
+	var chunkErr error
+	for chunk := range res.Chunks {
+		if chunk.Err != nil {
+			chunkErr = chunk.Err
+		}
+	}
+	return chunkErr
+}
+
+// Upstream stops the Antigravity credits retry on a plain request-invalid 400:
+// the same bad request must not be replayed on every account's paid credits. The
+// fork's 400/422 credential rotation stays for non-credits attempts.
+func TestAntigravityCreditsRetry_Plain400StopsCandidateLoop(t *testing.T) {
+	previous := quotaCooldownDisabled.Load()
+	quotaCooldownDisabled.Store(false)
+	t.Cleanup(func() { quotaCooldownDisabled.Store(previous) })
+
+	// The Antigravity credits retry only covers Anthropic routes.
+	const model = "claude-sonnet-4-6"
+	for _, stream := range []bool{false, true} {
+		mode := "execute"
+		if stream {
+			mode = "stream"
+		}
+		t.Run(mode+"/post_loop_credits_retry", func(t *testing.T) {
+			manager, exec, authIDs := setupIssue7658CreditsManager(t, "ag-guard-400-loop-"+mode, model, 3, nil, 0, nil)
+			fail := func(ctx context.Context) error {
+				if AntigravityCreditsRequested(ctx) {
+					return &Error{HTTPStatus: http.StatusBadRequest, Message: upstreamGuardsPlain400}
+				}
+				return &Error{HTTPStatus: http.StatusServiceUnavailable, Message: upstreamGuardsCapacity503}
+			}
+			exec.executeFn = func(ctx context.Context, _ *Auth, _ cliproxyexecutor.Request, _ cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
+				return cliproxyexecutor.Response{}, fail(ctx)
+			}
+			exec.streamFn = func(ctx context.Context, _ *Auth, _ cliproxyexecutor.Request, _ cliproxyexecutor.Options) (*cliproxyexecutor.StreamResult, error) {
+				return nil, fail(ctx)
+			}
+
+			errRun := upstreamGuardsRun(t, manager, context.Background(), stream, model)
+			if errRun == nil {
+				t.Fatal("expected the credits 400 to surface, got success")
+			}
+			if normal := exec.NormalCalls(); len(normal) == 0 {
+				t.Fatalf("normalCalls = %v, want the normal round to run first", normal)
+			}
+			if credits := exec.CreditsCalls(); len(credits) != 1 || credits[0] != authIDs[0] {
+				t.Fatalf("creditsCalls = %v, want [%s]: a plain 400 must stop the credits candidate loop", credits, authIDs[0])
+			}
+			if status := statusCodeFromError(errRun); status != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400 (err=%v)", status, errRun)
+			}
+		})
+
+		t.Run(mode+"/explicit_credits_request", func(t *testing.T) {
+			manager, exec, authIDs := setupIssue7658CreditsManager(t, "ag-guard-400-explicit-"+mode, model, 3, nil, 0, nil)
+			exec.executeFn = func(context.Context, *Auth, cliproxyexecutor.Request, cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
+				return cliproxyexecutor.Response{}, &Error{HTTPStatus: http.StatusBadRequest, Message: upstreamGuardsPlain400}
+			}
+			exec.streamFn = func(context.Context, *Auth, cliproxyexecutor.Request, cliproxyexecutor.Options) (*cliproxyexecutor.StreamResult, error) {
+				return nil, &Error{HTTPStatus: http.StatusBadRequest, Message: upstreamGuardsPlain400}
+			}
+
+			errRun := upstreamGuardsRun(t, manager, WithAntigravityCredits(context.Background()), stream, model)
+			if errRun == nil {
+				t.Fatal("expected the credits 400 to surface, got success")
+			}
+			if status := statusCodeFromError(errRun); status != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400 (err=%v)", status, errRun)
+			}
+			if credits := exec.CreditsCalls(); len(credits) != 1 || credits[0] != authIDs[0] {
+				t.Fatalf("creditsCalls = %v, want [%s]: a plain 400 on a credits request must not rotate accounts", credits, authIDs[0])
+			}
+		})
+	}
+}
+
+// The fork keeps rotating a plain 400 across credentials outside the credits retry.
+func TestAntigravityNormalRequest_Plain400StillRotates(t *testing.T) {
+	previous := quotaCooldownDisabled.Load()
+	quotaCooldownDisabled.Store(false)
+	t.Cleanup(func() { quotaCooldownDisabled.Store(previous) })
+
+	const model = "gemini-2.5-pro"
+	manager, exec, _ := setupIssue7658CreditsManager(t, "ag-guard-400-normal", model, 3, nil, 0, nil)
+	exec.executeFn = func(context.Context, *Auth, cliproxyexecutor.Request, cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
+		return cliproxyexecutor.Response{}, &Error{HTTPStatus: http.StatusBadRequest, Message: upstreamGuardsPlain400}
+	}
+	if errRun := upstreamGuardsRun(t, manager, context.Background(), false, model); errRun == nil {
+		t.Fatal("expected error, got success")
+	}
+	if normal := exec.NormalCalls(); len(normal) != 3 {
+		t.Fatalf("normalCalls = %v, want all 3 credentials tried (fork 400 rotation)", normal)
+	}
+	if credits := exec.CreditsCalls(); len(credits) != 0 {
+		t.Fatalf("creditsCalls = %v, want none", credits)
+	}
+}
+
+// A plugin scheduler that rejects a retry round ends the request terminally: no
+// further round runs and the Antigravity credits retry is not attempted.
+func TestAntigravitySchedulerRejectedRound_EndsWithoutCreditsRetry(t *testing.T) {
+	previous := quotaCooldownDisabled.Load()
+	quotaCooldownDisabled.Store(false)
+	t.Cleanup(func() { quotaCooldownDisabled.Store(previous) })
+
+	// The Antigravity credits retry only covers Anthropic routes.
+	const model = "claude-sonnet-4-6"
+	for _, stream := range []bool{false, true} {
+		mode := "execute"
+		if stream {
+			mode = "stream"
+		}
+		t.Run(mode, func(t *testing.T) {
+			// One credential per round, so round 0 ends on its upstream failure and
+			// round 1 still has an untried credential for the scheduler to reject.
+			manager, exec, authIDs := setupIssue7658CreditsManager(t, "ag-guard-reject-"+mode, model, 2, nil, 1, nil)
+			manager.SetRetryConfig(3, 0, 1)
+			exec.executeFn = func(ctx context.Context, _ *Auth, _ cliproxyexecutor.Request, _ cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
+				if AntigravityCreditsRequested(ctx) {
+					return cliproxyexecutor.Response{Payload: []byte("credits")}, nil
+				}
+				return cliproxyexecutor.Response{}, &Error{HTTPStatus: http.StatusServiceUnavailable, Message: upstreamGuardsCapacity503}
+			}
+			exec.streamFn = func(ctx context.Context, _ *Auth, _ cliproxyexecutor.Request, _ cliproxyexecutor.Options) (*cliproxyexecutor.StreamResult, error) {
+				if AntigravityCreditsRequested(ctx) {
+					ch := make(chan cliproxyexecutor.StreamChunk, 1)
+					ch <- cliproxyexecutor.StreamChunk{Payload: []byte("credits")}
+					close(ch)
+					return &cliproxyexecutor.StreamResult{Chunks: ch}, nil
+				}
+				return nil, &Error{HTTPStatus: http.StatusServiceUnavailable, Message: upstreamGuardsCapacity503}
+			}
+
+			scheduler := &fakePluginScheduler{}
+			scheduler.pick = func(_ context.Context, req pluginapi.SchedulerPickRequest) (pluginapi.SchedulerPickResponse, bool, error) {
+				if scheduler.calls == 1 {
+					return pluginapi.SchedulerPickResponse{Handled: true, AuthID: authIDs[0]}, true, nil
+				}
+				return pluginapi.SchedulerPickResponse{Handled: true, Reject: true, RejectReason: "round rejected by plugin"}, true, nil
+			}
+			manager.SetPluginScheduler(scheduler)
+
+			errRun := upstreamGuardsRun(t, manager, context.Background(), stream, model)
+			if errRun == nil {
+				t.Fatal("expected the first round's failure, got success (credits retry ran after a scheduler reject)")
+			}
+			if status := statusCodeFromError(errRun); status != http.StatusServiceUnavailable {
+				t.Fatalf("status = %d, want the first round's 503 (err=%v)", status, errRun)
+			}
+			if credits := exec.CreditsCalls(); len(credits) != 0 {
+				t.Fatalf("creditsCalls = %v, want none after a scheduler-rejected round", credits)
+			}
+			if normal := exec.NormalCalls(); len(normal) != 1 {
+				t.Fatalf("normalCalls = %v, want 1: no round may run after the scheduler reject", normal)
+			}
+			if scheduler.calls != 2 {
+				t.Fatalf("scheduler calls = %d, want 2 (round 0 pick, round 1 reject)", scheduler.calls)
+			}
+		})
+	}
+}
