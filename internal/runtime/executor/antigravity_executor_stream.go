@@ -273,6 +273,7 @@ func (e *AntigravityExecutor) executeStreamOnce(ctx context.Context, auth *clipr
 				return nil, err
 			}
 		}
+		cliproxyauth.RecordAntigravityBusinessExecutionAttempt(ctx, antigravityAuthID(auth))
 		var errDo error
 		httpResp, errDo = tracedClient.Do(attemptReq)
 		if errDo != nil {
