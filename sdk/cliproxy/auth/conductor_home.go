@@ -3165,7 +3165,7 @@ func (m *Manager) handleAntigravityCreditsPrepareError(creditsCtx context.Contex
 	if isRequestScopedStop(action, okAction) {
 		return wrapRequestStopError(errPrepare)
 	}
-	if !okAction && (isRequestInvalidError(errPrepare) || isAntigravityValidationRequiredError(errPrepare)) {
+	if !okAction && (isAntigravityCreditsRequestInvalidError(errPrepare) || isAntigravityValidationRequiredError(errPrepare)) {
 		return errPrepare
 	}
 	return nil
@@ -3350,7 +3350,7 @@ func (m *Manager) tryAntigravityCreditsExecuteCandidates(ctx context.Context, re
 				if isRequestScopedStop(action, okAction) {
 					return cliproxyexecutor.Response{}, false, wrapRequestStopError(errExec)
 				}
-				if !okAction && (isRequestInvalidError(errExec) || isAntigravityValidationRequiredError(errExec)) {
+				if !okAction && (isAntigravityCreditsRequestInvalidError(errExec) || isAntigravityValidationRequiredError(errExec)) {
 					return cliproxyexecutor.Response{}, false, errExec
 				}
 				if result.CredentialScope {
@@ -3460,7 +3460,7 @@ func (m *Manager) tryAntigravityCreditsExecuteStreamCandidates(ctx context.Conte
 			if isRequestScopedStop(action, okAction) {
 				return nil, false, wrapRequestStopError(errStream)
 			}
-			if !okAction && (isRequestInvalidError(errStream) || isAntigravityValidationRequiredError(errStream) || cliproxyexecutor.IsUpstreamWebsocketTurnError(errStream)) {
+			if !okAction && (isAntigravityCreditsRequestInvalidError(errStream) || isAntigravityValidationRequiredError(errStream) || cliproxyexecutor.IsUpstreamWebsocketTurnError(errStream)) {
 				return nil, false, errStream
 			}
 			continue

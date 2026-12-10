@@ -5910,6 +5910,28 @@ func isMissingModelPhrase(value string) bool {
 // (cyber_policy, context_length_exceeded, conflict, message_too_big, ...)
 // still stops rotation without penalizing the pool.
 func isRequestInvalidError(err error) bool {
+	return requestInvalidError(err, true)
+}
+
+// isAntigravityCreditsRequestInvalidError keeps upstream's request-fault stop for
+// the Antigravity credits retry: a plain 400/422 ends the credits candidate loop
+// instead of rotating the same bad request across every account's paid credits.
+func isAntigravityCreditsRequestInvalidError(err error) bool {
+	return requestInvalidError(err, false)
+}
+
+// isRequestInvalidErrorForAttempt applies upstream's request-fault stop to an
+// explicit Antigravity credits request, so a plain 400 is not replayed on every
+// account's paid credits; other requests, and other providers on a mixed route,
+// keep the fork's 400/422 rotation.
+func isRequestInvalidErrorForAttempt(ctx context.Context, provider string, err error) bool {
+	if strings.EqualFold(strings.TrimSpace(provider), "antigravity") && AntigravityCreditsRequested(ctx) {
+		return isAntigravityCreditsRequestInvalidError(err)
+	}
+	return isRequestInvalidError(err)
+}
+
+func requestInvalidError(err error, rotateClientFaults bool) bool {
 	if err == nil {
 		return false
 	}
@@ -5951,12 +5973,12 @@ func isRequestInvalidError(err error) bool {
 	// credentials and cool down the failing auth/upstream model like 5xx.
 	// 404/500-shape errors are still treated as request-scoped.
 	status := statusCodeFromError(err)
-	switch status {
-	case http.StatusBadRequest:
+	switch {
+	case rotateClientFaults && status == http.StatusBadRequest:
 		return false
-	case http.StatusNotFound:
+	case status == http.StatusNotFound:
 		return isRequestScopedNotFoundMessage(err.Error())
-	case http.StatusUnprocessableEntity:
+	case rotateClientFaults && status == http.StatusUnprocessableEntity:
 		return false
 	default:
 		if clienterror.IsRequestFault(status, err) {

@@ -494,7 +494,8 @@ func (m *Manager) Execute(ctx context.Context, providers []string, req cliproxye
 		}
 		return cliproxyexecutor.Response{}, markContinuityTerminatedError(termErr)
 	}
-	resp, lastErr := m.executeWithRouteFallback(withRetryContinuitySession(ctx, continuitySession), normalized, req, opts, m.executeMixedOnce)
+	retryCtx, retryOutcome := withRetryLoopOutcome(withRetryContinuitySession(ctx, continuitySession))
+	resp, lastErr := m.executeWithRouteFallback(retryCtx, normalized, req, opts, m.executeMixedOnce)
 	if lastErr == nil {
 		return resp, nil
 	}
@@ -517,7 +518,7 @@ func (m *Manager) Execute(ctx context.Context, providers []string, req cliproxye
 			return cliproxyexecutor.Response{}, lastErr
 		}
 		lastErr = m.normalizeSessionAffinityNeverTerminalError(lastErr, normalized, authSelectionModelFromOptions(opts, req.Model), opts)
-		if !continuitySession.terminated && hasAntigravityProvider(normalized) && shouldAttemptAntigravityCreditsFallbackForRoute(m, lastErrProvider, withoutPoolCooldownAnnotation(lastErr), normalized, req.Model) {
+		if !retryOutcome.terminalRoundRejectedByScheduler && !continuitySession.terminated && hasAntigravityProvider(normalized) && shouldAttemptAntigravityCreditsFallbackForRoute(m, lastErrProvider, withoutPoolCooldownAnnotation(lastErr), normalized, req.Model) {
 			if resp, ok, errCredits := m.tryAntigravityCreditsExecute(ctx, req, opts); errCredits != nil {
 				if isTerminalRequestStopError(errCredits) {
 					return cliproxyexecutor.Response{}, unwrapExecutionBoundaryError(errCredits)
@@ -651,7 +652,8 @@ func (m *Manager) ExecuteStream(ctx context.Context, providers []string, req cli
 		return nil, termErr
 	}
 	streamCtx := withRouteProviders(ctx, normalized)
-	result, lastErr := m.executeStreamWithRouteFallback(withRetryContinuitySession(streamCtx, continuitySession), normalized, req, opts, m.executeStreamMixedOnce)
+	retryCtx, retryOutcome := withRetryLoopOutcome(withRetryContinuitySession(streamCtx, continuitySession))
+	result, lastErr := m.executeStreamWithRouteFallback(retryCtx, normalized, req, opts, m.executeStreamMixedOnce)
 	if lastErr == nil {
 		return result, nil
 	}
@@ -673,7 +675,7 @@ func (m *Manager) ExecuteStream(ctx context.Context, providers []string, req cli
 		lastErrProvider := attemptProviderFromError(lastErr)
 		lastErr = unwrapExecutionBoundaryError(lastErr)
 		lastErr = m.normalizeSessionAffinityNeverTerminalError(lastErr, normalized, authSelectionModelFromOptions(opts, req.Model), opts)
-		if !continuitySession.terminated && hasAntigravityProvider(normalized) && shouldAttemptAntigravityCreditsFallbackForRoute(m, lastErrProvider, withoutPoolCooldownAnnotation(lastErr), normalized, req.Model) {
+		if !retryOutcome.terminalRoundRejectedByScheduler && !continuitySession.terminated && hasAntigravityProvider(normalized) && shouldAttemptAntigravityCreditsFallbackForRoute(m, lastErrProvider, withoutPoolCooldownAnnotation(lastErr), normalized, req.Model) {
 			if result, ok, errCredits := m.tryAntigravityCreditsExecuteStream(ctx, req, opts); errCredits != nil {
 				if isTerminalRequestStopErrorForProvider("antigravity", errCredits) ||
 					isTOSViolationErrorForProvider("antigravity", errCredits) || isAntigravityValidationRequiredError(errCredits) {
@@ -2072,7 +2074,7 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 					}
 					continue
 				}
-				if isTerminalRequestStopErrorForProvider(provider, errExec) || isResponsesCompactRequestFaultError(execOpts, errExec) || (!isCredentialScopedError(errExec) && isRequestInvalidError(errExec)) {
+				if isTerminalRequestStopErrorForProvider(provider, errExec) || isResponsesCompactRequestFaultError(execOpts, errExec) || (!isCredentialScopedError(errExec) && isRequestInvalidErrorForAttempt(ctx, provider, errExec)) {
 					return cliproxyexecutor.Response{}, errExec
 				}
 				authErr = errExec
@@ -3038,7 +3040,7 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 				continue
 			}
 			syncPreferredUpstreamError(&upstreamErr, errStream)
-			if isTerminalRequestStopErrorForProvider(provider, errStream) || isTOSViolationErrorForProvider(provider, errStream) || (!IsRequestScopedContinueError(errStream) && ((!isCredentialScopedError(errStream) && isRequestInvalidError(errStream)) || cliproxyexecutor.IsUpstreamWebsocketTurnError(errStream))) {
+			if isTerminalRequestStopErrorForProvider(provider, errStream) || isTOSViolationErrorForProvider(provider, errStream) || (!IsRequestScopedContinueError(errStream) && ((!isCredentialScopedError(errStream) && isRequestInvalidErrorForAttempt(ctx, provider, errStream)) || cliproxyexecutor.IsUpstreamWebsocketTurnError(errStream))) {
 				// Only redispatch needs a release acknowledgement. Preserve the final
 				// response even when Home cannot acknowledge the released admission.
 				if selection != nil {
