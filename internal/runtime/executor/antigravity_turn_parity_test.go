@@ -118,15 +118,9 @@ func TestAntigravityStrictNonAgentEnvelope(t *testing.T) {
 }
 
 func TestAntigravityStrictColdMediaIsolation(t *testing.T) {
-	// Strict cold-media isolation is a property of the Hub agent envelope
-	// (ApplyAntigravityAgentEnvelopeWithOptions), which binds cascade_id/trajectory_id
-	// to the credential grant and the request input. The fork routes plain "agent"
-	// requests through the agy CLI 1.1.6 wire (ApplyAgyAgentWireMetadata), whose
-	// trajectory_id comes from the conversation session store and carries no cascade_id,
-	// so exercise the envelope path through a subagent (custom_agent) request type.
 	run := func(grant, image string, epoch uint64) string {
 		a := &coreauth.Auth{ID: t.Name(), RegistrationEpoch: epoch, Metadata: map[string]any{"email": "same@example.invalid", "project_id": "same", "token": map[string]any{"refresh_token": grant}}}
-		doc := ojson.NewDocString(fmt.Sprintf(`{"requestType":"custom_agent","request":{"contents":[{"parts":[{"inlineData":{"mimeType":"image/png","data":%q}}]}]}}`, image))
+		doc := ojson.NewDocString(fmt.Sprintf(`{"request":{"contents":[{"parts":[{"inlineData":{"mimeType":"image/png","data":%q}}]}]}}`, image))
 		geminiToAntigravityDocForAuthWithFailover(doc, coreauth.AntigravityModelSelection{ID: "gemini"}, "p", a, false, false, true)
 		return doc.Get("request.labels.cascade_id").String() + "/" + doc.Get("request.labels.trajectory_id").String()
 	}

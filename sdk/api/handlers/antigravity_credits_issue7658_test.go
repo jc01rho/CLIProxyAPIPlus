@@ -82,7 +82,6 @@ func TestExecuteStreamWithAuthManager_FirstChunkTOSInCreditsDoesNotReplaySecondA
 	const model = "claude-sonnet-4-6-issue7658-handler-tos"
 	executor := &issue7658BootstrapTOSExecutor{}
 	manager := coreauth.NewManager(nil, &coreauth.FillFirstSelector{}, nil)
-	manager.SetAntigravityClaudeCreditsFallback(true) // upstream credits contract under test
 	manager.SetConfig(&internalconfig.Config{
 		QuotaExceeded: internalconfig.QuotaExceeded{AntigravityCredits: true},
 	})
@@ -217,7 +216,6 @@ func TestExecuteStreamWithAuthManager_IncompleteSSEBeforeValidationRequiredDoesN
 	const model = "claude-sonnet-4-6-issue7658-handler-sseval"
 	executor := &issue7658IncompleteSSEValidationExecutor{}
 	manager := coreauth.NewManager(nil, &coreauth.FillFirstSelector{}, nil)
-	manager.SetAntigravityClaudeCreditsFallback(true) // upstream credits contract under test
 	manager.SetConfig(&internalconfig.Config{
 		QuotaExceeded: internalconfig.QuotaExceeded{AntigravityCredits: true},
 	})
@@ -283,7 +281,6 @@ func TestExecuteStreamWithAuthManager_IncompleteSSEBeforeRequestScopedStopDoesNo
 		errBody:      `{"error":{"code":500,"status":"INTERNAL","message":"permission denied"}}`,
 	}
 	manager := coreauth.NewManager(nil, &coreauth.FillFirstSelector{}, nil)
-	manager.SetAntigravityClaudeCreditsFallback(true) // upstream credits contract under test
 	manager.SetConfig(&internalconfig.Config{
 		QuotaExceeded: internalconfig.QuotaExceeded{AntigravityCredits: true},
 		OAuthRequestScopedErrors: map[string][]internalconfig.RequestScopedErrorRule{

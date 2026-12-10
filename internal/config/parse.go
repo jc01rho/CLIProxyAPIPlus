@@ -227,6 +227,7 @@ func (cfg *Config) sanitizeStartupConfig() error {
 	}
 	cfg.SanitizeAntigravity()
 	cfg.SanitizeDevin()
+	cfg.SanitizeGoogleUltra()
 	cfg.SanitizeOpenAICompatibility()
 	cfg.OAuthExcludedModels = NormalizeOAuthExcludedModels(cfg.OAuthExcludedModels)
 	cfg.SanitizeOAuthModelAlias()

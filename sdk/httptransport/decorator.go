@@ -32,6 +32,17 @@ func WithoutDecorator(ctx context.Context) context.Context {
 	return WithDecorator(ctx, nil)
 }
 
+// DecoratorSuppressed reports whether ctx explicitly suppressed decoration via
+// WithoutDecorator. Helpers use it to leave transport policy to a specialized
+// executor instead of layering their own wrappers on top.
+func DecoratorSuppressed(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	decorator, ok := ctx.Value(decoratorKey{}).(Decorator)
+	return ok && decorator == nil
+}
+
 // InheritDecorator copies a decorator from fallback into ctx when ctx does not
 // already specify a decorator or explicit suppression via WithoutDecorator.
 func InheritDecorator(ctx, fallback context.Context) context.Context {

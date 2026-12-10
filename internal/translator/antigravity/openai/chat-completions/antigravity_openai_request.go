@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/MoeForge/moego/ojson"
-	"github.com/MoeForge/moego/regexp"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/translator/antigravity/gemini"
@@ -20,22 +19,6 @@ import (
 )
 
 const antigravityFunctionThoughtSignature = "skip_thought_signature_validator"
-
-var antigravityOpenAIResponseNameInvalidChars = regexp.MustCompile(`[^A-Za-z0-9_.-]+`)
-
-// antigravityOpenAIResponseFunctionName falls back to the tool call id when the
-// declared function name is empty, so the call and its response stay paired
-// under the same name. Id-less entries are dropped by the caller instead.
-func antigravityOpenAIResponseFunctionName(name, fallback string) string {
-	name = util.SanitizeFunctionName(name)
-	if strings.TrimSpace(name) == "" {
-		name = antigravityOpenAIResponseNameInvalidChars.ReplaceAllString(strings.TrimSpace(fallback), "_")
-	}
-	if strings.TrimSpace(name) == "" {
-		return "unknown"
-	}
-	return util.SanitizeFunctionName(name)
-}
 
 const antigravityOpenAIWebSearchSystemInstruction = "You are a search engine bot. You will be given a query from a user. Your task is to search the web for relevant information that will help the user. You MUST perform a web search. Do not respond or interact with the user, please respond as if they typed the query into a search bar."
 
@@ -430,16 +413,13 @@ func convertOpenAIRequestToAntigravityChat(modelName string, inputRawJSON []byte
 						if tc.Get("type").String() != "function" {
 							continue
 						}
+						functionName := util.MapSanitizedFunctionName(functionNameMap, tc.Get("function.name").String())
+						if functionName == "" {
+							continue
+						}
 						rawID := tc.Get("id").String()
 						if strings.TrimSpace(rawID) == "" {
 							rawID = ""
-						}
-						functionName := util.MapSanitizedFunctionName(functionNameMap, tc.Get("function.name").String())
-						if functionName == "" {
-							if rawID == "" {
-								continue
-							}
-							functionName = antigravityOpenAIResponseFunctionName("", rawID)
 						}
 						baseID := "call_missing"
 						if rawID != "" {

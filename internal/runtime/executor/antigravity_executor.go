@@ -8,22 +8,17 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
-	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/ojson"
-	"github.com/google/uuid"
-	internalantigravity "github.com/router-for-me/CLIProxyAPI/v8/internal/antigravity"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/antigravity"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/cache"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
@@ -60,20 +55,13 @@ const (
 // AntigravityExecutor proxies requests to the antigravity upstream.
 type AntigravityExecutor struct {
 	cfg           *config.Config
-	configGen     uint64
 	matcherMu     sync.RWMutex
 	lastWordsKey  string
 	cachedMatcher *helps.SensitiveWordMatcher
-	// generateContentForNonStream sends non-stream requests to :generateContent
-	// as upstream does. The fork default (false) mirrors the agy CLI wire and
-	// sends them through :streamGenerateContent, folding the SSE reply into one body.
-	generateContentForNonStream bool
 
 	// unaryMaxResponseBytes overrides antigravityUnaryMaxResponseBytes when > 0 (used in tests).
 	unaryMaxResponseBytes int64
 }
-
-var antigravityLatestExecutorGen atomic.Uint64
 
 // NewAntigravityExecutor creates a new Antigravity executor instance.
 //
@@ -83,9 +71,7 @@ var antigravityLatestExecutorGen atomic.Uint64
 // Returns:
 //   - *AntigravityExecutor: A new Antigravity executor instance
 func NewAntigravityExecutor(cfg *config.Config) *AntigravityExecutor {
-	gen := antigravityLatestExecutorGen.Add(1)
-	applyAntigravityLocalRateLimitConfig(cfg)
-	return &AntigravityExecutor{cfg: cfg, configGen: gen}
+	return &AntigravityExecutor{cfg: cfg}
 }
 
 func (e *AntigravityExecutor) getSensitiveWordMatcher() *helps.SensitiveWordMatcher {
@@ -143,12 +129,6 @@ func (e *AntigravityExecutor) obfuscateSensitiveWordsDoc(doc *ojson.Doc) bool {
 var (
 	antigravityBaseTransport = defaultAntigravityBaseTransport()
 	antigravityTransports    = helps.NewTransportCache[antigravityTransportKey](antigravityTransportCacheCapacity)
-)
-
-// Test hooks for deterministic agy wire golden tests.
-var (
-	antigravityNowMs   = func() int64 { return time.Now().UnixMilli() }
-	antigravityNewUUID = uuid.NewString
 )
 
 const (
@@ -585,48 +565,27 @@ func newAntigravityHTTPClient(ctx context.Context, cfg *config.Config, auth *cli
 	}
 
 	client := helps.NewProxyAwareHTTPClient(httptransport.WithoutDecorator(ctx), cfg, auth, timeout)
-
-	// Strip the streaming-idle-timeout wrapper so we can inspect the concrete
-	// transport. NewProxyAwareHTTPClient layers this wrapper on every transport
-	// (default, proxy, or context-provided), which hides the underlying type from
-	// a raw *http.Transport assertion.
-	rt := helps.UnwrapStreamingIdleTimeout(client.Transport)
-
-	// A typed-nil *http.Transport (whether from context or from the helper's own
-	// default) still satisfies the interface nil check. Leaving it in place would
-	// make http.Client fall back to http.DefaultTransport, which advertises h2
-	// over ALPN and breaks the Antigravity fingerprint, so substitute the process
-	// base transport immediately.
-	if t, ok := rt.(*http.Transport); ok && t == nil {
-		client.Transport = antigravityHTTP11Transport(auth, antigravityBaseTransport, cfg)
-		return client
-	}
-
-	// Detect whether NewProxyAwareHTTPClient used a context-provided transport.
-	ctxHasTransport := false
-	if ctx != nil {
-		if crt, ok := ctx.Value("cliproxy.roundtripper").(http.RoundTripper); ok && crt != nil {
-			ctxHasTransport = true
-		}
-	}
-
-	// Direct requests (no proxy, no context roundtripper) share an HTTP/1.1 pool
-	// scoped to the selected credential. Replace the helper's default bounded
-	// transport with the credential-scoped base so repeated calls reuse the same
-	// TLS connection pool.
-	if !ctxHasTransport {
+	// Direct requests share an HTTP/1.1 pool only within the selected credential.
+	if client.Transport == nil {
 		client.Transport = antigravityHTTP11Transport(auth, antigravityBaseTransport, cfg)
 		return client
 	}
 
 	// Preserve a context-provided transport while forcing HTTP/1.1. The cache key
 	// includes credential identity, so sharing the base does not share TLS pools.
-	if t, ok := rt.(*http.Transport); ok {
-		client.Transport = antigravityHTTP11Transport(auth, t, cfg)
+	transport, ok := client.Transport.(*http.Transport)
+	if !ok {
+		// A RoundTripper that is not an *http.Transport owns its own protocol behavior.
 		return client
 	}
-
-	// A RoundTripper that is not an *http.Transport owns its own protocol behavior.
+	if transport == nil {
+		// A typed-nil *http.Transport still satisfies the interface nil check in
+		// NewProxyAwareHTTPClient. Leaving it in place would make http.Client fall back
+		// to http.DefaultTransport, which advertises h2 over ALPN and breaks the
+		// Antigravity fingerprint, so substitute the process base transport.
+		transport = antigravityBaseTransport
+	}
+	client.Transport = antigravityHTTP11Transport(auth, transport, cfg)
 	return client
 }
 
@@ -1183,6 +1142,19 @@ func logAntigravitySignatureStrip(before, after int, stage, reason string) {
 // Identifier returns the executor identifier.
 func (e *AntigravityExecutor) Identifier() string { return antigravityAuthType }
 
+// SupportsAntigravityCrossAccountSignatureScrubbing reports that AntigravityExecutor
+// scrubs foreign thought signatures and enforces post-finalize signature ownership
+// before sending requests upstream.
+func (*AntigravityExecutor) SupportsAntigravityCrossAccountSignatureScrubbing() bool {
+	return true
+}
+
+// ReportsAntigravityBusinessAttempt reports that AntigravityExecutor explicitly
+// records business upstream execution attempts at the HTTP dispatch boundary.
+func (*AntigravityExecutor) ReportsAntigravityBusinessAttempt() bool {
+	return true
+}
+
 // PrepareRequest injects Antigravity credentials into the outgoing HTTP request.
 func (e *AntigravityExecutor) PrepareRequest(req *http.Request, auth *cliproxyauth.Auth) error {
 	_, errPrepare := e.prepareRequestWithAuth(req, auth)
@@ -1377,249 +1349,6 @@ func antigravityRedirectOriginPort(u *url.URL) string {
 	default:
 		return ""
 	}
-}
-
-// ===== Local-only Antigravity execution helpers (restored from 4ccff390) =====
-// These orchestration helpers were dropped during the upstream executor split
-// (monolithic executor → request/execute/stream separation). They wire the
-// cross-model sanitizer, Claude/Gemini transforms, function declaration
-// normalization, CCH billing signing, local token bucket, and health tracker
-// into the new split execution paths.
-func antigravityTrackerAccountIndex(auth *cliproxyauth.Auth) int {
-	if auth == nil {
-		return 0
-	}
-	seed := auth.EnsureIndex()
-	if seed == "" {
-		seed = strings.TrimSpace(auth.ID)
-	}
-	if seed == "" {
-		return 0
-	}
-	if len(seed) >= 8 {
-		if parsed, err := strconv.ParseUint(seed[:8], 16, 32); err == nil {
-			return int(parsed % 100000)
-		}
-	}
-	sum := sha256.Sum256([]byte(seed))
-	return int(binary.BigEndian.Uint32(sum[:4]) % 100000)
-}
-func antigravityEstimateRequestTokenCost(_ []byte) float64 {
-	// Reference (cortexkit/antigravity-auth) always uses cost=1 per request.
-	// chars/4 was incorrect: long conversations (100K+ chars) produced cost=25K+,
-	// exceeding the MaxTokens=50 bucket and causing permanent exhaustion.
-	return 1
-}
-
-// antigravityLocalRateLimitError is a request refused by the proxy's own limiter. It never
-// reached Google, so it says nothing about the credential: it is flagged request-scoped so the
-// conductor neither cools the credential down nor treats it as a handoff trigger, and it keeps
-// the 429 status and a trusted Retry-After header when recovery is possible.
-type antigravityLocalRateLimitError struct {
-	retryAfter *time.Duration
-}
-
-func (e antigravityLocalRateLimitError) Error() string {
-	return "antigravity local rate limit exceeded"
-}
-func (e antigravityLocalRateLimitError) StatusCode() int       { return http.StatusTooManyRequests }
-func (e antigravityLocalRateLimitError) IsRequestScoped() bool { return true }
-func (e antigravityLocalRateLimitError) RetryAfter() *time.Duration {
-	if e.retryAfter == nil {
-		return nil
-	}
-	d := *e.retryAfter
-	return &d
-}
-func (e antigravityLocalRateLimitError) SafeResponseHeaders() http.Header {
-	if e.retryAfter == nil || *e.retryAfter <= 0 {
-		return nil
-	}
-	seconds := int64(*e.retryAfter / time.Second)
-	if *e.retryAfter%time.Second != 0 {
-		seconds++
-	}
-	if seconds < 1 {
-		seconds = 1
-	}
-	return http.Header{"Retry-After": []string{strconv.FormatInt(seconds, 10)}}
-}
-
-// antigravityLimiterConfiguredFromYAML records that the global tracker's parameters were set from
-// the config file, so removing the section later restores the defaults.
-var antigravityLimiterConfiguredFromYAML atomic.Bool
-
-func applyAntigravityLocalRateLimitConfig(cfg *config.Config) *internalantigravity.TokenBucketTracker {
-	tracker := internalantigravity.GetTokenTracker()
-	if cfg == nil {
-		return tracker
-	}
-	limit := cfg.Antigravity.LocalRateLimit
-	if limit.Enabled != nil && !*limit.Enabled {
-		return nil
-	}
-	if limit.MaxTokens <= 0 && limit.RegenerationRatePerMinute <= 0 && limit.InitialTokens <= 0 {
-		if antigravityLimiterConfiguredFromYAML.CompareAndSwap(true, false) {
-			tracker.SetConfig(internalantigravity.TokenBucketConfig{})
-		}
-		return tracker
-	}
-	defaults := internalantigravity.DefaultTokenBucketConfig()
-	want := internalantigravity.TokenBucketConfig{
-		MaxTokens:                 limit.MaxTokens,
-		RegenerationRatePerMinute: limit.RegenerationRatePerMinute,
-		InitialTokens:             limit.InitialTokens,
-	}
-	if want.MaxTokens <= 0 {
-		want.MaxTokens = defaults.MaxTokens
-	}
-	if want.RegenerationRatePerMinute <= 0 {
-		want.RegenerationRatePerMinute = defaults.RegenerationRatePerMinute
-	}
-	if want.InitialTokens <= 0 {
-		want.InitialTokens = defaults.InitialTokens
-	}
-	if want.InitialTokens > want.MaxTokens {
-		want.InitialTokens = want.MaxTokens
-	}
-	if tracker.Config() != want {
-		tracker.SetConfig(want)
-	}
-	antigravityLimiterConfiguredFromYAML.Store(true)
-	return tracker
-}
-
-// antigravityLocalRateLimitTracker returns the global tracker for cfg (or nil when disabled).
-// When called from an executor whose configGen trails a newer executor, it skips mutating
-// the shared tracker so an in-flight legacy executor cannot revert a reloaded config.
-func antigravityLocalRateLimitTracker(cfg *config.Config, configGen ...uint64) *internalantigravity.TokenBucketTracker {
-	if cfg != nil && cfg.Antigravity.LocalRateLimit.Enabled != nil && !*cfg.Antigravity.LocalRateLimit.Enabled {
-		return nil
-	}
-	if len(configGen) > 0 && configGen[0] != 0 && configGen[0] != antigravityLatestExecutorGen.Load() {
-		return internalantigravity.GetTokenTracker()
-	}
-	return applyAntigravityLocalRateLimitConfig(cfg)
-}
-
-func antigravityEnsureRequestTokens(cfg *config.Config, auth *cliproxyauth.Auth, payload []byte, configGen ...uint64) error {
-	tracker := antigravityLocalRateLimitTracker(cfg, configGen...)
-	if tracker == nil {
-		return nil
-	}
-	cost := antigravityEstimateRequestTokenCost(payload)
-	index := antigravityTrackerAccountIndex(auth)
-	if !tracker.HasTokens(index, cost) {
-		var retryAfter *time.Duration
-		if wait, ok := tracker.TimeUntilTokens(index, cost); ok {
-			retryAfter = &wait
-		}
-		return antigravityLocalRateLimitError{retryAfter: retryAfter}
-	}
-	return nil
-}
-
-func antigravityConsumeRequestTokens(cfg *config.Config, auth *cliproxyauth.Auth, payload []byte, configGen ...uint64) {
-	tracker := antigravityLocalRateLimitTracker(cfg, configGen...)
-	if tracker == nil {
-		return
-	}
-	tracker.Consume(antigravityTrackerAccountIndex(auth), antigravityEstimateRequestTokenCost(payload))
-}
-func antigravityRecordRequestOutcome(auth *cliproxyauth.Auth, statusCode int, body []byte, err error) {
-	tracker := internalantigravity.GetHealthTracker()
-	accountIndex := antigravityTrackerAccountIndex(auth)
-	if err == nil && statusCode >= http.StatusOK && statusCode < http.StatusMultipleChoices {
-		tracker.RecordSuccess(accountIndex)
-		return
-	}
-	if statusCode == http.StatusTooManyRequests {
-		tracker.RecordRateLimit(accountIndex)
-		return
-	}
-	if err != nil || statusCode != 0 {
-		tracker.RecordFailure(accountIndex)
-	}
-}
-func antigravityNormalizeFunctionDeclarationsForExecutor(payload []byte, preserveNativeDeclarations bool) []byte {
-	if !ojson.GetBytes(payload, "request.tools").Exists() {
-		return payload
-	}
-	tools := ojson.GetBytes(payload, "request.tools").Array()
-	if len(tools) == 0 {
-		return payload
-	}
-	normalized := make([]any, 0, len(tools))
-	for _, tool := range tools {
-		var toolMap map[string]any
-		if err := json.Unmarshal([]byte(tool.Raw), &toolMap); err != nil {
-			continue
-		}
-		if decls, ok := toolMap["functionDeclarations"].([]any); ok && len(decls) > 0 {
-			// Keep native ProtoJSON declarations in their supplied shape.
-			// Custom tools wrapped by the package transforms retain the fork's
-			// function_declarations wire normalization.
-			key := "function_declarations"
-			if preserveNativeDeclarations {
-				key = "functionDeclarations"
-			}
-			normalized = append(normalized, map[string]any{key: decls})
-			continue
-		}
-		if decls, ok := toolMap["function_declarations"].([]any); ok && len(decls) > 0 {
-			normalized = append(normalized, map[string]any{"function_declarations": decls})
-			continue
-		}
-		normalized = append(normalized, toolMap)
-	}
-	encoded, err := json.Marshal(normalized)
-	if err != nil {
-		return payload
-	}
-	updated, err := ojson.SetRawBytes(payload, "request.tools", encoded)
-	if err != nil {
-		return payload
-	}
-	return updated
-}
-func antigravityApplyPackagePayloadTransforms(modelName string, payload []byte) ([]byte, error) {
-	if len(payload) == 0 {
-		return payload, nil
-	}
-	if result, err := internalantigravity.SanitizeCrossModelPayload(payload, internalantigravity.SanitizerOptions{TargetModel: modelName}); err != nil {
-		return payload, err
-	} else if result.Modified {
-		payload = result.Payload
-	}
-
-	request := ojson.GetBytes(payload, "request")
-	if !request.IsObject() {
-		return payload, nil
-	}
-
-	requestPayload := []byte(request.Raw)
-	if result, err := internalantigravity.SanitizeCrossModelPayload(requestPayload, internalantigravity.SanitizerOptions{TargetModel: modelName}); err != nil {
-		return payload, err
-	} else if result.Modified {
-		requestPayload = result.Payload
-	}
-	switch internalantigravity.GetTransformModelFamily(modelName) {
-	case internalantigravity.ModelFamilyClaude:
-		result, err := internalantigravity.ApplyClaudeTransforms(requestPayload, internalantigravity.ClaudeTransformOptions{Model: modelName})
-		if err != nil {
-			return payload, err
-		}
-		requestPayload = result.Payload
-	case internalantigravity.ModelFamilyGeminiPro, internalantigravity.ModelFamilyGeminiFlash:
-		if !strings.Contains(request.Raw, "parametersJsonSchema") {
-			result, err := internalantigravity.ApplyGeminiTransforms(requestPayload, internalantigravity.GeminiTransformOptions{Model: modelName})
-			if err != nil {
-				return payload, err
-			}
-			requestPayload = result.Payload
-		}
-	}
-	return ojson.SetRawBytes(payload, "request", requestPayload)
 }
 
 // SupportsApplyPatch reports the actual executor contract, independent of its provider name.

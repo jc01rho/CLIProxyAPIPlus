@@ -146,7 +146,6 @@ func TestManager_Issue7814_Non429CredentialScopeDoesNotInheritModelLongCooldown(
 
 	ctx := context.Background()
 	mgr := NewManager(nil, nil, nil)
-	disableAntigravityQuotaAccountBlock(mgr)
 	cred := &Auth{ID: "auth-issue7814-no-inherit", Provider: "antigravity", Status: StatusActive}
 	if _, errReg := mgr.Register(WithSkipPersist(ctx), cred); errReg != nil {
 		t.Fatalf("Register() error = %v", errReg)
@@ -1008,7 +1007,6 @@ func TestManager_Issue7814_CredentialQuotaPlusValidationRequiredSurvivesRestart(
 
 	ctx := context.Background()
 	mgr := NewManager(nil, &RoundRobinSelector{}, nil)
-	disableAntigravityQuotaAccountBlock(mgr)
 	cred := &Auth{ID: "auth-issue7814-quota-plus-403-restore", Provider: "antigravity", Status: StatusActive}
 	if _, errReg := mgr.Register(WithSkipPersist(ctx), cred); errReg != nil {
 		t.Fatalf("Register() error = %v", errReg)
@@ -1051,7 +1049,6 @@ func TestManager_Issue7814_CredentialQuotaPlusValidationRequiredSurvivesRestart(
 
 	// Simulate restart at +6m (after the 5m credential_quota expired, while 30m 403 is still active).
 	restoreMgr := NewManager(nil, &RoundRobinSelector{}, nil)
-	disableAntigravityQuotaAccountBlock(restoreMgr)
 	if _, errReg := restoreMgr.Register(WithSkipPersist(ctx), &Auth{
 		ID:       cred.ID,
 		Provider: "antigravity",

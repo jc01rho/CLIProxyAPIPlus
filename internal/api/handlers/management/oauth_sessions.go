@@ -717,6 +717,8 @@ func NormalizeOAuthProvider(provider string) (string, error) {
 		return "workbuddy", nil
 	case "mimocode", "mimo-code":
 		return "mimocode", nil
+	case "google-ultra", "google_ultra", "google-ai-ultra":
+		return "google-ultra", nil
 	default:
 		return "", errUnsupportedOAuthFlow
 	}

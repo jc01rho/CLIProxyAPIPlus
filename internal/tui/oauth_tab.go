@@ -31,6 +31,7 @@ var oauthProviders = []oauthProvider{
 	{"Alysis", "alysis-auth-url", "🟩", true},
 	{"Kiro", "kiro-auth-url", "🟦", true},
 	{"Meta", "meta-auth-url", "🔵", true},
+	{"Google AI Ultra", "google-ultra-auth-url", "🔷", false},
 }
 
 // oauthTabModel handles OAuth login flows.

@@ -71,11 +71,6 @@ func TestIssue7000AntigravityAliasesPreserveOtherFieldsAndToolChoice(t *testing.
 						t.Fatal(errMarshal)
 					}
 					request := ojson.GetBytes(encoded, "request")
-					// Fork wire: ApplyClaudeTransforms renames snake_case system_instruction to
-					// camelCase systemInstruction, so read the instruction under its outbound key.
-					if !request.Get(systemKey).Exists() && request.Get("systemInstruction").Exists() {
-						systemKey = "systemInstruction"
-					}
 					assertIssue7000PromptSchema(t, request.Get(systemKey), issue7000LiteralSchema)
 					for path, want := range map[string]string{
 						"generationConfig.temperature": "0.25", "generation_config.stopSequences.0": "STOP",

@@ -197,8 +197,6 @@ func TestIssue6199AntigravityProjectAcquisitionHasDeadline(t *testing.T) {
 	auth := issue6199AntigravityAuth(t.Name(), "unused-refresh")
 	delete(auth.Metadata, "project_id")
 	auth.Metadata["expired"] = time.Now().Add(time.Hour).Format(time.RFC3339)
-	// Project discovery runs through internal/auth/antigravity, whose default
-	// endpoint is daily-cloudcode-pa.googleapis.com.
 	transport := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 		if req.URL.String() != "https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist" {
 			return nil, fmt.Errorf("unexpected intercepted request: %s", req.URL)

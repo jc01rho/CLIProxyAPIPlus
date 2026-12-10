@@ -1914,9 +1914,9 @@ func (m *Manager) findAllAntigravityCreditsCandidateAuths(ctx context.Context, r
 	refusedAuths := requestRefusedAuthsFromContext(ctx)
 	attempts := requestAttemptedAuthsFromContext(ctx)
 	// When credential ownership is locked (bound request material such as
-	// thoughtSignature/continuation/keepalive, or explicit tracking without
-	// ordinary failover), a post-failure credits attempt may only reuse the
-	// sole credential already attempted by this request.
+	// continuation/keepalive, or explicit tracking without ordinary failover),
+	// a post-failure credits attempt may only reuse the sole credential already
+	// attempted by this request.
 	if attempts != nil && !attempts.ordinaryFailoverAllowed() {
 		attemptedID := attempts.soleID()
 		_, refused := refusedAuths[attemptedID]
@@ -1957,6 +1957,13 @@ func (m *Manager) findAllAntigravityCreditsCandidateAuths(ctx context.Context, r
 		if pinnedAuthID != "" && auth.ID != pinnedAuthID {
 			continue
 		}
+		// Requests carrying historical thought signatures may fail over across
+		// healthy pool credentials (where foreign signatures are scrubbed), but
+		// post-failure credits fallback must only consider credentials that
+		// actually executed a business upstream attempt for this request.
+		if attempts != nil && attempts.hasSignedRequestMaterial() && !attempts.hasExecuted(auth.ID) {
+			continue
+		}
 		if !eligibility.allows(auth, selectionModel) {
 			continue
 		}
@@ -1992,6 +1999,9 @@ func (m *Manager) findAllAntigravityCreditsCandidateAuths(ctx context.Context, r
 	var unknown []creditsCandidateEntry
 	for _, candidate := range candidates {
 		if !antigravityCreditsAllowsCandidateModel(ctx, candidate.auth, routeModel, candidate.targetModel, opts, cfg, now) {
+			continue
+		}
+		if attempts != nil && attempts.hasSignedRequestMaterial() && !attempts.hasCreditsEligible(candidate.auth.ID) {
 			continue
 		}
 		if attempts != nil && attempts.ordinaryFailoverAllowed() &&
@@ -3042,11 +3052,11 @@ func isAntigravityCreditsEligibleAttemptError(err error) bool {
 	}
 }
 
-// shouldAttemptAntigravityCreditsFallbackForRoute reports whether a failed
-// request may retry through Antigravity credits. routeModel is required so no
-// production caller can skip the fork guard that keeps a Claude/GPT route out
-// of the credits retry (#21).
-func shouldAttemptAntigravityCreditsFallbackForRoute(m *Manager, provider string, lastErr error, providers []string, routeModel string) bool {
+func shouldAttemptAntigravityCreditsFallback(m *Manager, lastErr error, providers []string) bool {
+	return shouldAttemptAntigravityCreditsFallbackForProvider(m, "", lastErr, providers)
+}
+
+func shouldAttemptAntigravityCreditsFallbackForProvider(m *Manager, provider string, lastErr error, providers []string) bool {
 	effectiveProvider := antigravityCreditsFallbackProvider(provider, lastErr, providers)
 	if isRequestTerminatedError(lastErr) ||
 		isCredentialTerminatedError(lastErr) ||
@@ -3060,18 +3070,11 @@ func shouldAttemptAntigravityCreditsFallbackForRoute(m *Manager, provider string
 		isAntigravityTerminalPolicyStopError(effectiveProvider, lastErr) {
 		return false
 	}
-	// A Claude/GPT request must not fall back to another Antigravity account,
-	// including the credits retry that borrows a different account's Google One
-	// AI credits.
-	if !m.antigravityClaudeCreditsFallback.Load() && m.antigravityClaudeOrGPTRoute(nil, routeModel) {
-		return false
-	}
 	status := statusCodeFromError(lastErr)
 	log.WithFields(log.Fields{
-		"lastErr":     errorString(lastErr),
-		"status":      status,
-		"providers":   providers,
-		"route_model": routeModel,
+		"lastErr":   errorString(lastErr),
+		"status":    status,
+		"providers": providers,
 	}).Debug("shouldAttemptAntigravityCreditsFallback")
 	if m == nil || lastErr == nil || m.HomeEnabled() {
 		return false
@@ -3155,7 +3158,7 @@ func (m *Manager) handleAntigravityCreditsPrepareError(creditsCtx context.Contex
 	if isRequestScopedStop(action, okAction) {
 		return wrapRequestStopError(errPrepare)
 	}
-	if !okAction && (isRequestInvalidError(errPrepare) || isAntigravityValidationRequiredError(errPrepare)) {
+	if !okAction && (isAntigravityCreditsRequestInvalidError(errPrepare) || isAntigravityValidationRequiredError(errPrepare)) {
 		return errPrepare
 	}
 	return nil
@@ -3340,7 +3343,7 @@ func (m *Manager) tryAntigravityCreditsExecuteCandidates(ctx context.Context, re
 				if isRequestScopedStop(action, okAction) {
 					return cliproxyexecutor.Response{}, false, wrapRequestStopError(errExec)
 				}
-				if !okAction && (isRequestInvalidError(errExec) || isAntigravityValidationRequiredError(errExec)) {
+				if !okAction && (isAntigravityCreditsRequestInvalidError(errExec) || isAntigravityValidationRequiredError(errExec)) {
 					return cliproxyexecutor.Response{}, false, errExec
 				}
 				if result.CredentialScope {
@@ -3450,7 +3453,7 @@ func (m *Manager) tryAntigravityCreditsExecuteStreamCandidates(ctx context.Conte
 			if isRequestScopedStop(action, okAction) {
 				return nil, false, wrapRequestStopError(errStream)
 			}
-			if !okAction && (isRequestInvalidError(errStream) || isAntigravityValidationRequiredError(errStream) || cliproxyexecutor.IsUpstreamWebsocketTurnError(errStream)) {
+			if !okAction && (isAntigravityCreditsRequestInvalidError(errStream) || isAntigravityValidationRequiredError(errStream) || cliproxyexecutor.IsUpstreamWebsocketTurnError(errStream)) {
 				return nil, false, errStream
 			}
 			continue

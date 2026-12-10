@@ -77,9 +77,7 @@ func TestIssue8696_AntigravityExecutorInSession401InvalidGrantPersistsAndFailsOv
 		manager := cliproxyauth.NewManager(nil, &cliproxyauth.FillFirstSelector{}, nil)
 		manager.SetRoundTripperProvider(issue7749StaticRTProvider{rt: transport})
 		manager.SetRetryConfig(2, 0, 0)
-		// This test covers the 401 invalid_grant failover, not the fork's SSE folding
-		// wire path, so it opts into the upstream :generateContent transport it stubs.
-		exec := newAntigravityExecutorUpstreamNonStream(&config.Config{})
+		exec := NewAntigravityExecutor(&config.Config{})
 		manager.RegisterExecutor(exec)
 
 		reg := registry.GetGlobalRegistry()
@@ -336,7 +334,7 @@ func TestIssue8696_AntigravityExecutorCachedRevokedGrantOn401FailsOverWithoutOAu
 	manager := cliproxyauth.NewManager(nil, &cliproxyauth.FillFirstSelector{}, nil)
 	manager.SetRoundTripperProvider(issue7749StaticRTProvider{rt: transport})
 	manager.SetRetryConfig(2, 0, 0)
-	exec := newAntigravityExecutorUpstreamNonStream(&config.Config{})
+	exec := NewAntigravityExecutor(&config.Config{})
 	manager.RegisterExecutor(exec)
 
 	reg := registry.GetGlobalRegistry()
@@ -471,7 +469,7 @@ func TestIssue8696_AntigravityExecutorCachedRevokedGrantOn401FailsOverWithoutOAu
 		mgr := cliproxyauth.NewManager(nil, &cliproxyauth.FillFirstSelector{}, nil)
 		mgr.SetRoundTripperProvider(issue7749StaticRTProvider{rt: rt401})
 		mgr.SetRetryConfig(2, 0, 0)
-		mgr.RegisterExecutor(newAntigravityExecutorUpstreamNonStream(&config.Config{}))
+		mgr.RegisterExecutor(NewAntigravityExecutor(&config.Config{}))
 
 		reg401 := registry.GetGlobalRegistry()
 		for _, auth := range []*cliproxyauth.Auth{

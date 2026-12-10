@@ -9,7 +9,6 @@ package claude
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -89,11 +88,6 @@ type Params struct {
 	// Signature caching support
 	CurrentThinkingText   strings.Builder // Accumulates thinking text for signature caching
 	CurrentThinkingSigned bool            // Tracks whether the active thinking block already has its terminal signature
-
-	// Web search support
-	WebSearchQuery   string
-	WebSearchResults []map[string]any
-	WebSearchEmitted bool
 
 	// Reverse map: sanitized Gemini function name → original Claude tool name.
 	// Populated lazily on the first response chunk from the original request JSON.
@@ -179,7 +173,7 @@ func antigravityClaudeToolUseID(modelName string, functionCall ojson.Result, fal
 // Parameters:
 //   - ctx: The context for the request, used for cancellation and timeout handling
 //   - modelName: The name of the model being used for the response (unused in current implementation)
-//   - rawJSON: The raw JSON response from the Gemini CLI API
+//   - rawJSON: The raw JSON response from the Antigravity API
 //   - param: A pointer to a parameter object for maintaining state between calls
 //
 // Returns:
@@ -403,7 +397,6 @@ func ConvertAntigravityResponseToClaude(ctx context.Context, _ string, originalR
 			params.WebSearchTextBuffer.Reset()
 			params.ResponseIndex = appendClaudeWebSearchStreamBlocks(appendEvent, params.ResponseIndex, toolUseID, textContent, groundingMetadata)
 			params.HasWebSearchTool = true
-			params.WebSearchEmitted = true
 			params.WebSearchRequests = 1
 			params.HasContent = true
 			params.HasVisibleOutput = true
@@ -617,15 +610,6 @@ func ConvertAntigravityResponseToClaude(ctx context.Context, _ string, originalR
 		}
 	}
 
-	if q, results := extractWebSearchFromAntigravity(rawJSON); q != "" || len(results) > 0 {
-		if q != "" {
-			params.WebSearchQuery = q
-		}
-		if len(results) > 0 {
-			params.WebSearchResults = results
-		}
-	}
-
 	if usageResult, isTerminalUsage := extractAntigravityChunkUsage(rawJSON); usageResult.Exists() {
 		if isTerminalUsage || !params.HasUsageMetadata {
 			if isTerminalUsage {
@@ -657,7 +641,6 @@ func ConvertAntigravityResponseToClaude(ctx context.Context, _ string, originalR
 	}
 
 	if params.HasUsageMetadata && params.HasFinishReason {
-		appendWebSearchBlocks(params, &output)
 		appendFinalEvents(params, &output, false)
 	}
 
@@ -840,136 +823,12 @@ func resolveAntigravityClaudeStopReason(finishReason string, hasToolUse bool) st
 	}
 }
 
-func buildEncryptedContent(url, title string) string {
-	payload := map[string]string{"url": url, "title": title}
-	encoded, err := json.Marshal(payload)
-	if err != nil {
-		return ""
-	}
-	return base64.StdEncoding.EncodeToString(encoded)
-}
-
-// antigravityTrimmedJSONString returns the trimmed value of field only when it
-// is a JSON string. ojson serializes numbers, booleans, and objects to text, so
-// a bare .String() would accept a wrongly typed field as a URI or title.
-func antigravityTrimmedJSONString(field ojson.Result) string {
-	if field.Type != ojson.String {
-		return ""
-	}
-	return strings.TrimSpace(field.String())
-}
-
-// antigravityGroundingChunkURL returns a grounding chunk's web.uri, falling back
-// to web.url, so every web-search writer accepts the same chunk shapes.
-func antigravityGroundingChunkURL(web ojson.Result) string {
-	if uri := antigravityTrimmedJSONString(web.Get("uri")); uri != "" {
-		return uri
-	}
-	return antigravityTrimmedJSONString(web.Get("url"))
-}
-
-func extractWebSearchFromAntigravity(rawJSON []byte) (string, []map[string]any) {
-	candidate := ojson.GetBytesNoCopy(rawJSON, "response.candidates.0")
-	if !candidate.Exists() {
-		candidate = ojson.GetBytesNoCopy(rawJSON, "candidates.0")
-	}
-	if !candidate.Exists() {
-		return "", nil
-	}
-
-	query := ""
-	if queries := candidate.Get("groundingMetadata.webSearchQueries"); queries.IsArray() {
-		for _, q := range queries.Array() {
-			if trimmed := antigravityTrimmedJSONString(q); trimmed != "" {
-				query = trimmed
-				break
-			}
-		}
-	}
-
-	chunks := candidate.Get("groundingChunks")
-	if !chunks.Exists() {
-		chunks = candidate.Get("groundingMetadata.groundingChunks")
-	}
-	if !chunks.Exists() || !chunks.IsArray() {
-		return query, nil
-	}
-
-	results := make([]map[string]any, 0, len(chunks.Array()))
-	for _, chunk := range chunks.Array() {
-		web := chunk.Get("web")
-		if !web.Exists() {
-			continue
-		}
-		url := antigravityGroundingChunkURL(web)
-		title := antigravityTrimmedJSONString(web.Get("title"))
-		if title == "" {
-			title = antigravityTrimmedJSONString(web.Get("domain"))
-		}
-		if url == "" && title == "" {
-			continue
-		}
-		item := map[string]any{
-			"type":              "web_search_result",
-			"title":             title,
-			"url":               url,
-			"encrypted_content": buildEncryptedContent(url, title),
-			"page_age":          nil,
-		}
-		results = append(results, item)
-	}
-
-	if len(results) == 0 {
-		return query, nil
-	}
-	return query, results
-}
-
-func appendWebSearchBlocks(params *Params, output *[]byte) {
-	if params.WebSearchEmitted {
-		return
-	}
-	if params.WebSearchQuery == "" && len(params.WebSearchResults) == 0 {
-		return
-	}
-
-	if params.ResponseType != 0 {
-		*output = translatorcommon.AppendSSEEventString(*output, "content_block_stop", fmt.Sprintf(`{"type":"content_block_stop","index":%d}`, params.ResponseIndex), 3)
-		params.ResponseType = 0
-		params.ResponseIndex++
-	}
-
-	toolUseID := fmt.Sprintf("srvtoolu_%d_%d", time.Now().UnixNano(), atomic.AddUint64(&toolUseIDCounter, 1))
-	serverTool := fmt.Sprintf(`{"type":"content_block_start","index":%d,"content_block":{"type":"server_tool_use","id":"","name":"web_search","input":{}}}`, params.ResponseIndex)
-	serverTool, _ = ojson.Set(serverTool, "content_block.id", toolUseID)
-	if params.WebSearchQuery != "" {
-		serverTool, _ = ojson.Set(serverTool, "content_block.input.query", params.WebSearchQuery)
-	}
-	*output = translatorcommon.AppendSSEEventString(*output, "content_block_start", serverTool, 3)
-	*output = translatorcommon.AppendSSEEventString(*output, "content_block_stop", fmt.Sprintf(`{"type":"content_block_stop","index":%d}`, params.ResponseIndex), 3)
-	params.ResponseIndex++
-
-	resultBlock := fmt.Sprintf(`{"type":"content_block_start","index":%d,"content_block":{"type":"web_search_tool_result","tool_use_id":"","content":[]}}`, params.ResponseIndex)
-	resultBlock, _ = ojson.Set(resultBlock, "content_block.tool_use_id", toolUseID)
-	if len(params.WebSearchResults) > 0 {
-		if raw, err := json.Marshal(params.WebSearchResults); err == nil {
-			resultBlock, _ = ojson.SetRaw(resultBlock, "content_block.content", string(raw))
-		}
-	}
-	*output = translatorcommon.AppendSSEEventString(*output, "content_block_start", resultBlock, 3)
-	*output = translatorcommon.AppendSSEEventString(*output, "content_block_stop", fmt.Sprintf(`{"type":"content_block_stop","index":%d}`, params.ResponseIndex), 3)
-	params.ResponseIndex++
-
-	params.HasContent = true
-	params.WebSearchEmitted = true
-}
-
-// ConvertAntigravityResponseToClaudeNonStream converts a non-streaming Gemini CLI response to a non-streaming Claude response.
+// ConvertAntigravityResponseToClaudeNonStream converts a non-streaming Antigravity response to a non-streaming Claude response.
 //
 // Parameters:
 //   - ctx: The context for the request.
 //   - modelName: The name of the model.
-//   - rawJSON: The raw JSON response from the Gemini CLI API.
+//   - rawJSON: The raw JSON response from the Antigravity API.
 //   - param: A pointer to a parameter object for the conversion.
 //
 // Returns:
@@ -1195,24 +1054,6 @@ func ConvertAntigravityResponseToClaudeNonStream(ctx context.Context, _ string, 
 
 	flushThinking()
 	flushText()
-	if query, results := extractWebSearchFromAntigravity(rawJSON); query != "" || len(results) > 0 {
-		toolUseID := fmt.Sprintf("srvtoolu_%d", time.Now().UnixNano())
-		serverTool := `{"type":"server_tool_use","id":"","name":"web_search","input":{}}`
-		serverTool, _ = ojson.Set(serverTool, "id", toolUseID)
-		if query != "" {
-			serverTool, _ = ojson.Set(serverTool, "input.query", query)
-		}
-		blocks = append(blocks, []byte(serverTool))
-
-		resultBlock := `{"type":"web_search_tool_result","tool_use_id":"","content":[]}`
-		resultBlock, _ = ojson.Set(resultBlock, "tool_use_id", toolUseID)
-		if len(results) > 0 {
-			if raw, err := json.Marshal(results); err == nil {
-				resultBlock, _ = ojson.SetRaw(resultBlock, "content", string(raw))
-			}
-		}
-		blocks = append(blocks, []byte(resultBlock))
-	}
 
 	if len(blocks) > 0 {
 		_ = responseDoc.SetRawBytes("content", translatorcommon.JoinRawArray(blocks))

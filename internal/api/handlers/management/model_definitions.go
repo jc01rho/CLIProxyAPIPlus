@@ -75,19 +75,24 @@ func (h *Handler) GetStaticModelDefinitions(c *gin.Context) {
 
 	normalizedChannel := strings.ToLower(strings.TrimSpace(channel))
 	isV8 := c.GetBool(ConfigV8ContextKey)
+	staticModels := registry.GetStaticModelDefinitionsByChannel(normalizedChannel)
 	var candidates []*registry.ModelInfo
-	if isV8 && normalizedChannel == "antigravity" {
-		candidates = registry.GetGlobalRegistry().GetModelCandidatesByProvider("antigravity")
+	if isV8 && (normalizedChannel == "antigravity" || len(staticModels) == 0 || h.hasAuthModelProvider(normalizedChannel)) {
+		candidates = registry.GetGlobalRegistry().GetModelCandidatesByProvider(normalizedChannel)
 	}
 	var models []*registry.ModelInfo
 	fromPluginStatic := false
 	fromStatic := false
 	if len(candidates) > 0 {
-		// Upstream #8839: a v8 Antigravity query answers with the native
-		// pre-exclusion candidates on top of the static catalog, never with the
-		// post-alias runtime registry view.
-		models = registry.GetStaticModelDefinitionsByChannel(normalizedChannel)
+		// Upstream #8839: a v8 query answers with the native pre-exclusion
+		// candidates on top of the static catalog (or plugin-declared static models),
+		// never with the post-alias runtime registry view.
+		models = staticModels
 		fromStatic = len(models) > 0
+		if !fromStatic {
+			models = h.pluginStaticModelDefinitionsByChannel(normalizedChannel)
+			fromPluginStatic = len(models) > 0
+		}
 	} else {
 		// Plugin-declared static models win for plugin channels; otherwise the fork
 		// prefers runtime registry models over the static catalog.
@@ -97,7 +102,7 @@ func (h *Handler) GetStaticModelDefinitions(c *gin.Context) {
 			models = sortedRegistryModelDefinitions(normalizedChannel)
 		}
 		if len(models) == 0 {
-			models = registry.GetStaticModelDefinitionsByChannel(normalizedChannel)
+			models = staticModels
 			fromStatic = len(models) > 0
 		}
 	}
@@ -172,6 +177,16 @@ func mergeModelDefinitionCandidates(base, candidates []*registry.ModelInfo) []*r
 		merged = append(merged, candidate)
 	}
 	return merged
+}
+
+func (h *Handler) hasAuthModelProvider(channel string) bool {
+	var host *pluginhost.Host
+	if h != nil {
+		h.mu.Lock()
+		host = h.pluginHost
+		h.mu.Unlock()
+	}
+	return host != nil && host.HasAuthModelProvider(channel)
 }
 
 func sortedRegistryModelDefinitions(channel string) []*registry.ModelInfo {

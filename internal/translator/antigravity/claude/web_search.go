@@ -240,7 +240,7 @@ func hasValidAntigravityWebGrounding(groundingMetadata ojson.Result) bool {
 	}
 	if chunks := groundingMetadata.Get("groundingChunks"); chunks.IsArray() {
 		for _, c := range chunks.Array() {
-			if antigravityGroundingChunkURL(c.Get("web")) != "" {
+			if uri := c.Get("web.uri"); uri.Type == ojson.String && strings.TrimSpace(uri.String()) != "" {
 				return true
 			}
 		}
@@ -299,7 +299,7 @@ func webSearchResultsFromGrounding(groundingMetadata ojson.Result) []byte {
 		if !web.Exists() {
 			continue
 		}
-		uri := antigravityGroundingChunkURL(web)
+		uri := strings.TrimSpace(web.Get("uri").String())
 		if uri == "" {
 			continue
 		}
@@ -331,7 +331,7 @@ func parseWebSearchGroundingSupports(groundingMetadata ojson.Result) []webSearch
 	for i, chunk := range chunks {
 		web := chunk.Get("web")
 		if web.Exists() {
-			chunkData[i].URL = antigravityGroundingChunkURL(web)
+			chunkData[i].URL = web.Get("uri").String()
 			chunkData[i].Title = web.Get("title").String()
 		}
 	}

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/MoeForge/moego/json"
+	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	homekv "github.com/router-for-me/CLIProxyAPI/v8/internal/home"
@@ -789,12 +790,7 @@ func TestMaybeRefreshAntigravityCreditsHint_RefreshesExpiredHintAndRecoversCredi
 	}
 }
 
-// TestAntigravityManagerExecuteAndStream_ClaudeRouteSkipsCreditsRetry pins the
-// fork contract from #21: a Claude route never enters the Antigravity credits
-// retry, because that retry borrows another account's Google One AI credits.
-// The upstream QUOTA_EXHAUSTED failure therefore surfaces unchanged even after
-// the account's credits are topped up.
-func TestAntigravityManagerExecuteAndStream_ClaudeRouteSkipsCreditsRetry(t *testing.T) {
+func TestAntigravityManagerExecuteAndStream_ToppedUpCreditsDoNotBypassQuotaCooldown(t *testing.T) {
 	for _, stream := range []bool{false, true} {
 		mode := "execute"
 		if stream {
@@ -805,36 +801,63 @@ func TestAntigravityManagerExecuteAndStream_ClaudeRouteSkipsCreditsRetry(t *test
 			t.Cleanup(resetAntigravityCreditsRetryState)
 
 			const model = "claude-sonnet-4-6"
-			var creditsRequests atomic.Int32
-			var loadCodeAssistCalls atomic.Int32
+			var toppedUp atomic.Bool
+			var loadCodeAssistCalls, generateCalls atomic.Int32
 
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				body, _ := io.ReadAll(r.Body)
 				_ = r.Body.Close()
 
 				if r.URL.Path == "/v1internal:loadCodeAssist" {
-					loadCodeAssistCalls.Add(1)
+					callNum := loadCodeAssistCalls.Add(1)
 					w.Header().Set("Content-Type", "application/json")
-					_, _ = w.Write([]byte(`{"paidTier":{"id":"tier-1","availableCredits":[{"creditType":"GOOGLE_ONE_AI","creditAmount":"2516","minimumCreditAmountForUsage":"50"}]}}`))
+					if toppedUp.Load() {
+						_, _ = w.Write([]byte(`{"paidTier":{"id":"tier-1","availableCredits":[{"creditType":"GOOGLE_ONE_AI","creditAmount":"2516","minimumCreditAmountForUsage":"50"}]}}`))
+					} else if callNum == 1 {
+						_, _ = w.Write([]byte(`{"paidTier":{"id":"tier-1","availableCredits":[{"creditType":"GOOGLE_ONE_AI","creditAmount":"100","minimumCreditAmountForUsage":"50"}]}}`))
+					} else {
+						_, _ = w.Write([]byte(`{"paidTier":{"id":"tier-1","availableCredits":[{"creditType":"GOOGLE_ONE_AI","creditAmount":"0","minimumCreditAmountForUsage":"50"}]}}`))
+					}
 					return
 				}
-				if strings.Contains(string(body), `"enabledCreditTypes":["GOOGLE_ONE_AI"]`) {
-					creditsRequests.Add(1)
+
+				generateCalls.Add(1)
+				hasCreditsFlag := strings.Contains(string(body), `"enabledCreditTypes":["GOOGLE_ONE_AI"]`)
+				if !hasCreditsFlag {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusTooManyRequests)
+					_, _ = w.Write([]byte(`{
+						"error": {
+							"code": 429,
+							"message": "You have exhausted your capacity on this model. Your quota will reset after 1h0m0s.",
+							"status": "RESOURCE_EXHAUSTED",
+							"details": [
+								{"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": "QUOTA_EXHAUSTED"},
+								{"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "3600s"}
+							]
+						}
+					}`))
+					return
 				}
 
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusTooManyRequests)
-				_, _ = w.Write([]byte(`{
-					"error": {
-						"code": 429,
-						"message": "You have exhausted your capacity on this model. Your quota will reset after 1h0m0s.",
-						"status": "RESOURCE_EXHAUSTED",
-						"details": [
-							{"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": "QUOTA_EXHAUSTED"},
-							{"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "3600s"}
-						]
-					}
-				}`))
+				if !toppedUp.Load() {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusTooManyRequests)
+					_, _ = w.Write([]byte(`{
+						"error": {
+							"code": 429,
+							"message": "Insufficient Google One AI credits balance.",
+							"status": "RESOURCE_EXHAUSTED",
+							"details": [
+								{"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": "INSUFFICIENT_G1_CREDITS_BALANCE"}
+							]
+						}
+					}`))
+					return
+				}
+
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = w.Write([]byte("data: {\"response\":{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"recovered\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":1,\"candidatesTokenCount\":1,\"totalTokenCount\":2}}}\n\n"))
 			}))
 			defer server.Close()
 
@@ -846,7 +869,7 @@ func TestAntigravityManagerExecuteAndStream_ClaudeRouteSkipsCreditsRetry(t *test
 			manager.SetConfig(cfg)
 			manager.RegisterExecutor(exec)
 
-			authID := fmt.Sprintf("ag-claude-credits-skip-%s-%d", mode, time.Now().UnixNano())
+			authID := fmt.Sprintf("ag-topup-recovery-%s-%d", mode, time.Now().UnixNano())
 			registry.GetGlobalRegistry().RegisterClient(authID, "antigravity", []*registry.ModelInfo{{ID: model}})
 			t.Cleanup(func() {
 				registry.GetGlobalRegistry().UnregisterClient(authID)
@@ -881,39 +904,60 @@ func TestAntigravityManagerExecuteAndStream_ClaudeRouteSkipsCreditsRetry(t *test
 				ResponseFormat: sdktranslator.FormatAntigravity,
 			}
 
+			// The caller authorizes paid usage up front. The first request is refused for insufficient balance.
 			cliproxyauth.SetAntigravityCreditsHint(authID, cliproxyauth.AntigravityCreditsHint{
-				Known:           true,
-				Available:       true,
-				CreditAmount:    100,
-				MinCreditAmount: 50,
-				UpdatedAt:       time.Now(),
+				Known: true, Available: true, CreditAmount: 100, MinCreditAmount: 50, UpdatedAt: time.Now(),
 			}, registered.RegistrationEpoch)
-
-			var errExecute error
-			if stream {
-				_, errExecute = manager.ExecuteStream(context.Background(), []string{"antigravity"}, req, opts)
-			} else {
-				_, errExecute = manager.Execute(context.Background(), []string{"antigravity"}, req, opts)
+			run := func(ctx context.Context) error {
+				if stream {
+					_, errStream := manager.ExecuteStream(ctx, []string{"antigravity"}, req, opts)
+					return errStream
+				}
+				_, errExec := manager.Execute(ctx, []string{"antigravity"}, req, opts)
+				return errExec
+			}
+			errDenied := run(cliproxyauth.WithAntigravityCredits(context.Background()))
+			var refusal interface{ StatusCode() int }
+			if !errors.As(errDenied, &refusal) || refusal.StatusCode() != http.StatusTooManyRequests ||
+				ojson.Get(errDenied.Error(), "error.details.0.reason").String() != "INSUFFICIENT_G1_CREDITS_BALANCE" {
+				t.Fatalf("first request error = %v, want original insufficient balance denial", errDenied)
+			}
+			if got := generateCalls.Load(); got != 1 {
+				t.Fatalf("inference requests = %d, want 1", got)
 			}
 			if value, ok := antigravityCreditsHintRefreshByID.Load(refreshKey); ok {
 				if state, ok := value.(*antigravityCreditsHintRefreshState); ok && state != nil {
 					waitForAntigravityCreditsRefresh(t, state)
 				}
 			}
-			if errExecute == nil {
-				t.Fatal("request succeeded, want the upstream QUOTA_EXHAUSTED failure")
+			if _, failed := antigravityCreditsFailureByAuth.Load(newAntigravityCreditsCacheKey(authID, cliproxyauth.AntigravityCreditsScope(registered))); !failed {
+				t.Fatal("expected auth to be marked permanently disabled after INSUFFICIENT_G1_CREDITS_BALANCE")
 			}
-			if status, okStatus := errExecute.(interface{ StatusCode() int }); !okStatus || status.StatusCode() != http.StatusTooManyRequests {
-				t.Fatalf("error = %v, want a 429 upstream failure", errExecute)
+			hint, ok := cliproxyauth.GetAntigravityCreditsHint(authID, registered.RegistrationEpoch)
+			if !ok || !hint.Known || hint.Available {
+				t.Fatalf("hint after exhaustion = %#v (ok=%v), want Known=true Available=false", hint, ok)
 			}
-			if got := creditsRequests.Load(); got != 0 {
-				t.Fatalf("credits retry requests = %d, want 0: a Claude route must not borrow credits", got)
+
+			// Refresh balance independently. It may change the billing hint, not the model cooldown.
+			toppedUp.Store(true)
+			callsBeforeTopUp := loadCodeAssistCalls.Load()
+			exec.updateAntigravityCreditsBalance(context.Background(), registered, "token")
+			if loadCodeAssistCalls.Load() != callsBeforeTopUp+1 {
+				t.Fatalf("balance refresh calls = %d, want exactly one", loadCodeAssistCalls.Load()-callsBeforeTopUp)
 			}
-			if got := loadCodeAssistCalls.Load(); got != 0 {
-				t.Fatalf("loadCodeAssist calls = %d, want 0: no credits retry means no balance probe", got)
+			if errRun := run(context.Background()); errRun == nil ||
+				!strings.Contains(errRun.Error(), "model_cooldown") || !strings.Contains(errRun.Error(), "Insufficient Google One AI credits balance.") {
+				t.Errorf("request during model cooldown = %v, want cooldown with original denial", errRun)
+			}
+			if got := generateCalls.Load(); got != 1 {
+				t.Errorf("inference requests after top-up = %d, want no additional calls", got)
+			}
+			hint, ok = cliproxyauth.GetAntigravityCreditsHint(authID, registered.RegistrationEpoch)
+			if !ok || !hint.Known || !hint.Available || hint.CreditAmount != 2516 {
+				t.Fatalf("hint after recovery = %#v (ok=%v), want Known=true Available=true CreditAmount=2516", hint, ok)
 			}
 			if _, failed := antigravityCreditsFailureByAuth.Load(newAntigravityCreditsCacheKey(authID, cliproxyauth.AntigravityCreditsScope(registered))); failed {
-				t.Fatal("auth was marked credits-disabled; the route never entered the credits retry")
+				t.Fatal("expected permanently disabled credits state to be cleared after recovery")
 			}
 		})
 	}

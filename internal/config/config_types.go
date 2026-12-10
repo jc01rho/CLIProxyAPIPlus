@@ -260,6 +260,19 @@ type SensitivePatternRule struct {
 	Replacement string `yaml:"replacement" json:"replacement"`
 }
 
+// GoogleUltraConfig configures provider-wide Google AI Ultra OAuth credentials and client attribution.
+// Google AI Ultra login and inference remain disabled until client-id, client-secret, and client-version are all set.
+type GoogleUltraConfig struct {
+	// ClientID is the Google OAuth client ID configured by the user for Google AI Ultra sign-in.
+	ClientID string `yaml:"client-id,omitempty" json:"client-id,omitempty"`
+
+	// ClientSecret is the Google OAuth client secret configured by the user for Google AI Ultra sign-in.
+	ClientSecret string `yaml:"client-secret,omitempty" json:"client-secret,omitempty"`
+
+	// ClientVersion is the client attribution version sent in x-goog-api-client and User-Agent headers.
+	ClientVersion string `yaml:"client-version,omitempty" json:"client-version,omitempty"`
+}
+
 // DevinConfig configures provider-wide Devin request behavior.
 type DevinConfig struct {
 	// ModelLevelCooling scopes Devin daily/weekly usage quota cooldowns to the requested model
@@ -320,12 +333,6 @@ type AntigravityConfig struct {
 	RefreshLead                 string `yaml:"refresh-lead,omitempty" json:"refresh-lead,omitempty"`
 	GzipRequestMinBytes         *int   `yaml:"gzip-request-min-bytes,omitempty" json:"gzip-request-min-bytes,omitempty"`
 	PreserveStreamUsageMetadata bool   `yaml:"preserve-stream-usage-metadata,omitempty" json:"preserve-stream-usage-metadata,omitempty"`
-
-	// ResendThinkingOnlyStops opts into cortexkit's thinking-only resend: when an Antigravity stream
-	// ends with a STOP that produced only reasoning and no answer, the request is retried once with an
-	// answer instruction appended. Defaults to false, so the answerless terminal is forwarded unchanged
-	// and no extra upstream send is billed unless explicitly enabled.
-	ResendThinkingOnlyStops bool `yaml:"resend-thinking-only-stops,omitempty" json:"resend-thinking-only-stops,omitempty"`
 	UserAgentPlatform           string `yaml:"user-agent-platform,omitempty" json:"user-agent-platform,omitempty"`
 	StrictHubEnvelope           bool   `yaml:"strict-hub-envelope,omitempty" json:"strict-hub-envelope,omitempty"`
 
@@ -348,11 +355,6 @@ type AntigravityConfig struct {
 	// "disabled" to explicitly disable the pause.
 	TOSPauseWindow string `yaml:"tos-pause-window,omitempty" json:"tos-pause-window,omitempty"`
 
-	// LocalRateLimit configures the proxy-side per-credential request limiter. It rejects
-	// requests locally, before they reach Google, once a credential has used up its token
-	// bucket.
-	LocalRateLimit AntigravityLocalRateLimitConfig `yaml:"local-rate-limit,omitempty" json:"local-rate-limit,omitempty"`
-
 	// AICodeEndpointMode selects the upstream Antigravity inference protocol.
 	// Supported values: "" / "v1internal" (default), "auto", "v1alpha".
 	// Overridden at runtime by the USE_AICODE=true|false environment variable.
@@ -362,28 +364,6 @@ type AntigravityConfig struct {
 	// for Antigravity credentials suspended with 403 TOS_VIOLATION. Defaults to
 	// false to preserve existing self-healing refresh behavior.
 	SkipRefreshOnTOSViolation bool `yaml:"skip-refresh-on-tos-violation,omitempty" json:"skip-refresh-on-tos-violation,omitempty"`
-
-	// QuotaAccountBlock controls whether a quota 429 on any Antigravity model blocks
-	// the whole credential for at least one hour. Defaults to true; set false to keep
-	// the 429 cooldown scoped to the failing model.
-	QuotaAccountBlock *bool `yaml:"quota-account-block,omitempty" json:"quota-account-block,omitempty"`
-}
-
-// AntigravityLocalRateLimitConfig tunes the per-credential token bucket. Zero values keep
-// the built-in defaults, so an empty section changes nothing.
-type AntigravityLocalRateLimitConfig struct {
-	// Enabled turns the limiter on or off. Defaults to true; set to false to disable it.
-	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
-
-	// MaxTokens is the bucket capacity per credential, i.e. the largest burst. Defaults to 50.
-	MaxTokens float64 `yaml:"max-tokens,omitempty" json:"max-tokens,omitempty"`
-
-	// RegenerationRatePerMinute is the sustained request rate per credential. Defaults to 6.
-	RegenerationRatePerMinute float64 `yaml:"regeneration-rate-per-minute,omitempty" json:"regeneration-rate-per-minute,omitempty"`
-
-	// InitialTokens is the starting balance of a credential that has not been used yet.
-	// Defaults to 50 (clamped to MaxTokens).
-	InitialTokens float64 `yaml:"initial-tokens,omitempty" json:"initial-tokens,omitempty"`
 }
 
 // AntigravityConnectionPoolConfig controls upstream HTTP/1.1 connection pooling behavior for Antigravity.

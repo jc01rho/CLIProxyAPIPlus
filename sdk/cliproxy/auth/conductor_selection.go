@@ -1157,9 +1157,6 @@ func (m *Manager) availableAuthsForRouteModelForRequest(ctx context.Context, aut
 	unauthorizedCount := 0
 	var earliest time.Time
 	for _, candidate := range auths {
-		if m.shouldExcludeAntigravityNonPrimary(provider, candidate) || soleAntigravityPrimaryExcluded(provider, auths, candidate) {
-			continue
-		}
 		blocked, reason, next := m.isAuthBlockedForRouteModel(ctx, candidate, routeModel, now, clientHeaders...)
 		if !blocked {
 			priority := authPriority(candidate)
@@ -1255,16 +1252,6 @@ func (m *Manager) availableAuthsForSelector(ctx context.Context, selector Select
 		selectorAuths = highestPriorityAuths(allAuths)
 	}
 	return priorityAuths, selectorAuths, nil
-}
-
-func (m *Manager) shouldExcludeAntigravityNonPrimary(provider string, auth *Auth) bool {
-	if !strings.EqualFold(strings.TrimSpace(provider), "antigravity") {
-		return false
-	}
-	if auth == nil || auth.PrimaryInfo == nil {
-		return false
-	}
-	return !auth.PrimaryInfo.IsPrimary
 }
 
 func selectionArgForSelector(selector Selector, routeModel string) string {
@@ -2394,6 +2381,12 @@ func (m *Manager) shouldRetryAfterErrorWithAttempted(ctx context.Context, opts c
 		}
 		pinnedAuthID = committedID
 	}
+	if filtered, restricted := m.filterSignedAntigravityFailoverProviders(ctx, providers); restricted {
+		if len(filtered) == 0 {
+			return 0, false
+		}
+		providers = filtered
+	}
 	if affinity, ok := m.Selector().(*SessionAffinitySelector); ok && affinity != nil && affinity.rebindNeverForModel(model) {
 		var authErr *Error
 		if errors.As(err, &authErr) && authErr != nil && authErr.Code == "session_auth_unavailable" {
@@ -3035,9 +3028,6 @@ func (m *Manager) pickNextLegacy(ctx context.Context, provider, model string, op
 		if (!isWeightedRobin || eligibility.requiredKind != "") && canonicalSchedulingProvider(executorKeyFromAuth(candidate)) != targetKey {
 			continue
 		}
-		if soleAntigravityPrimaryExcludedAmong(provider, m.auths, candidate) {
-			continue
-		}
 		if !trackPinnedAccounting && pinnedAuthID != "" && candidate.ID != pinnedAuthID {
 			continue
 		}
@@ -3676,9 +3666,6 @@ func (m *Manager) pickNextMixedLegacy(ctx context.Context, providers []string, m
 			contextLimitTokens = tokens
 			contextLimitLimit = limit
 			contextLimitModel = model
-			continue
-		}
-		if soleAntigravityPrimaryExcludedAmong("antigravity", m.auths, candidate) {
 			continue
 		}
 		if trackTransientAffinity {

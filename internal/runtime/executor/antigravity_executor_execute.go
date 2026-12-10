@@ -306,22 +306,14 @@ func (e *AntigravityExecutor) Execute(ctx context.Context, auth *cliproxyauth.Au
 		scrubAntigravityThoughtSignaturesDoc(ctx, doc, auth, selection.ID, opts, req)
 	}
 	ensureAntigravityGeminiBoundaryUserContentDoc(selection.ID, doc)
-	if errTokens := antigravityEnsureRequestTokens(e.cfg, auth, doc.Bytes(), e.configGen); errTokens != nil {
-		err = errTokens
-		// A local refusal never reached Google: it must not count against the credential's health.
-		return resp, err
-	}
 	var replayRequestPayload []byte
 	if replayScope.valid() {
 		replayRequestPayload, _ = antigravityReplayRequestEnvelopeFromDoc(doc)
 	}
 
-	// Fork default: send non-stream requests over :streamGenerateContent like the
-	// agy CLI and fold the SSE reply into one body (generateContentForNonStream opts out).
-	nonStreamSSE := !e.generateContentForNonStream
 	isNativePassthrough := helps.IsAntigravityNativeContinuationPassthrough(responseFormat)
 	reqCtx := withAntigravityRequestOptions(ctx, opts, req)
-	built, errReq := e.buildRequestForModelDocRouted(reqCtx, auth, prepared.token, selection.AntigravityModelSelection, doc, nonStreamSSE, opts.Alt, baseURL, !isNativePassthrough, helps.AntigravitySessionIDForAuth(antigravityAuthID(auth), opts.Metadata, req.Metadata))
+	built, errReq := e.buildRequestForModelDocRouted(reqCtx, auth, prepared.token, selection.AntigravityModelSelection, doc, false, opts.Alt, baseURL, !isNativePassthrough, helps.AntigravitySessionIDForAuth(antigravityAuthID(auth), opts.Metadata, req.Metadata))
 	if errReq != nil {
 		err = errReq
 		return resp, err
@@ -405,6 +397,7 @@ unaryLegLoop:
 					return resp, err
 				}
 			}
+			cliproxyauth.RecordAntigravityBusinessExecutionAttempt(ctx, antigravityAuthID(auth))
 			var errDo error
 			httpResp, errDo = tracedClient.Do(attemptReq)
 			if errDo != nil {
@@ -428,7 +421,6 @@ unaryLegLoop:
 				if errors.Is(errDo, context.Canceled) || errors.Is(errDo, context.DeadlineExceeded) {
 					return resp, errDo
 				}
-				antigravityRecordRequestOutcome(auth, 0, nil, errDo)
 				err = errDo
 				return resp, err
 			}
@@ -512,7 +504,6 @@ unaryLegLoop:
 				err = errRead
 				return resp, err
 			}
-			antigravityAttemptSessionRecovery(ctx, auth, bodyBytes)
 
 			if httpResp.StatusCode < http.StatusOK || httpResp.StatusCode >= http.StatusMultipleChoices {
 				if !isContinuationLeg && usingAICode && !aicodeFallbackUsed {
@@ -616,7 +607,6 @@ unaryLegLoop:
 				log.Debugf("antigravity executor: upstream error status: %d, body: %s", httpResp.StatusCode, helps.SummarizeErrorBody(httpResp.Header.Get("Content-Type"), bodyBytes))
 				err = e.applyAntigravityUpstreamError(ctx, auth, selection.ID, useCredits, replayScope, httpResp.StatusCode, httpResp.Header, bodyBytes, antigravityFailedAICodeToken(usingAICode, attemptReq))
 				err = annotateAntigravityUnauthorizedError(err, httpResp.StatusCode, retried401, usingAICode, httpResp.Header.Get("Content-Type"), bodyBytes, bodyTruncated)
-				antigravityRecordRequestOutcome(auth, httpResp.StatusCode, bodyBytes, nil)
 				return resp, err
 			}
 			if bodyTruncated {
@@ -704,7 +694,6 @@ unaryLegLoop:
 				}
 				err = e.applyAntigravityUpstreamError(ctx, auth, selection.ID, useCredits, replayScope, statusCode, httpResp.Header, unwrappedBody, antigravityFailedAICodeToken(usingAICode, attemptReq))
 				err = annotateAntigravityUnauthorizedError(err, statusCode, retried401, usingAICode, httpResp.Header.Get("Content-Type"), unwrappedBody, false)
-				antigravityRecordRequestOutcome(auth, statusCode, bodyBytes, nil)
 				helps.RecordAPIResponseError(ctx, e.cfg, err)
 				return resp, err
 			}
@@ -719,11 +708,6 @@ unaryLegLoop:
 		totalResponseBytes += int64(len(bodyBytes))
 		if usingAICode {
 			e.clearAICodeLocationBlockedIfGeneration(auth, aicodeLocGen)
-		}
-		if nonStreamSSE {
-			// With the fork's SSE wire a non-stream client still gets one JSON body.
-			bodyBytes = e.foldAntigravityNonStreamSSE(bodyBytes, usingAICode)
-		} else if usingAICode {
 			bodyBytes = helps.FromAICodeGenerateContentPayload(bodyBytes)
 		}
 		if isContinuationLeg {
@@ -795,8 +779,6 @@ unaryLegLoop:
 	} else {
 		rawResponseBody = bodyBytes
 	}
-	antigravityRecordRequestOutcome(auth, http.StatusOK, bodyBytes, nil)
-	antigravityConsumeRequestTokens(e.cfg, auth, requestPayload, e.configGen)
 	if _, zeroErrMsg, zeroOutput := helps.CheckGeminiZeroOutputNonStream(responseFormat, bodyBytes, true); zeroOutput {
 		antiDetail := helps.ParseAntigravityUsage(bodyBytes)
 		helps.ApplyGeminiRequestImageConfig(&antiDetail, canonicalTranslated)
@@ -1063,11 +1045,6 @@ func (e *AntigravityExecutor) executeClaudeNonStream(ctx context.Context, auth *
 		scrubAntigravityThoughtSignaturesDoc(ctx, doc, auth, selection.ID, opts, req)
 	}
 	ensureAntigravityGeminiBoundaryUserContentDoc(selection.ID, doc)
-	if errTokens := antigravityEnsureRequestTokens(e.cfg, auth, doc.Bytes(), e.configGen); errTokens != nil {
-		err = errTokens
-		// A local refusal never reached Google: it must not count against the credential's health.
-		return resp, err
-	}
 	var replayRequestPayload []byte
 	if replayScope.valid() {
 		replayRequestPayload, _ = antigravityReplayRequestEnvelopeFromDoc(doc)
@@ -1185,6 +1162,7 @@ claudeLegLoop:
 					return resp, err
 				}
 			}
+			cliproxyauth.RecordAntigravityBusinessExecutionAttempt(ctx, antigravityAuthID(auth))
 			var errDo error
 			httpResp, errDo = tracedClient.Do(attemptReq)
 			if errDo != nil {
@@ -1208,7 +1186,6 @@ claudeLegLoop:
 				if errors.Is(errDo, context.Canceled) || errors.Is(errDo, context.DeadlineExceeded) {
 					return resp, errDo
 				}
-				antigravityRecordRequestOutcome(auth, 0, nil, errDo)
 				err = errDo
 				return resp, err
 			}
@@ -1279,7 +1256,6 @@ claudeLegLoop:
 					err = errRead
 					return resp, err
 				}
-				antigravityAttemptSessionRecovery(ctx, auth, bodyBytes)
 				if !isContinuationLeg && usingAICode && !aicodeFallbackUsed {
 					if fbReason, okFB := e.shouldFallbackAICodeToV1InternalWithFlags(reqCtx, auth, built.aicodeExperimentFlags, httpResp.StatusCode, httpResp.StatusCode, bodyBytes); okFB {
 						log.Debugf("antigravity executor: aicode returned %d %s for %s, falling back to v1internal", httpResp.StatusCode, fbReason, antigravityAuthID(auth))
@@ -1379,7 +1355,6 @@ claudeLegLoop:
 				helps.AppendAPIResponseChunk(ctx, e.cfg, bodyBytes)
 				err = e.applyAntigravityUpstreamError(ctx, auth, selection.ID, useCredits, replayScope, httpResp.StatusCode, httpResp.Header, bodyBytes, antigravityFailedAICodeToken(usingAICode, attemptReq))
 				err = annotateAntigravityUnauthorizedError(err, httpResp.StatusCode, legRetried401, usingAICode, httpResp.Header.Get("Content-Type"), bodyBytes, bodyTruncated)
-				antigravityRecordRequestOutcome(auth, httpResp.StatusCode, bodyBytes, nil)
 				return resp, err
 			}
 			helps.RecordAPIResponseMetadata(ctx, e.cfg, httpResp.StatusCode, httpResp.Header.Clone())
@@ -1490,7 +1465,6 @@ claudeLegLoop:
 						}
 						err = e.applyAntigravityUpstreamError(ctx, auth, selection.ID, useCredits, replayScope, statusCode, antigravityInBandSSEHeaders(httpResp.Header), unwrappedPayload, antigravityFailedAICodeToken(usingAICode, attemptReq))
 						err = annotateAntigravityUnauthorizedError(err, statusCode, legRetried401, usingAICode, "application/json", unwrappedPayload, false)
-						antigravityRecordRequestOutcome(auth, statusCode, unwrappedPayload, nil)
 						helps.RecordAPIResponseError(ctx, e.cfg, err)
 						reporter.PublishFailure(ctx, err)
 						return resp, err
@@ -1611,10 +1585,6 @@ claudeLegLoop:
 		}
 		break claudeLegLoop
 	}
-	// Stream success
-	antigravityRecordRequestOutcome(auth, http.StatusOK, nil, nil)
-	antigravityConsumeRequestTokens(e.cfg, auth, requestPayload, e.configGen)
-
 	if pendingFilterMsg != "" {
 		filterErr := statusErr{code: http.StatusBadRequest, msg: pendingFilterMsg}
 		helps.RecordAPIResponseError(ctx, e.cfg, filterErr)
@@ -1720,21 +1690,6 @@ func geminiPayloadHasContentParts(payload []byte) bool {
 }
 
 const antigravityPartsPlaceholder = `"__cpa_parts_placeholder__"`
-
-// foldAntigravityNonStreamSSE folds the fork's non-stream SSE wire into one
-// v1internal JSON body. AICode frames are decoded per frame before folding.
-func (e *AntigravityExecutor) foldAntigravityNonStreamSSE(body []byte, aicode bool) []byte {
-	if !aicode {
-		return e.convertStreamToNonStream(body)
-	}
-	var chunks [][]byte
-	for _, line := range bytes.Split(body, []byte("\n")) {
-		if payload := helps.JSONPayload(line); len(payload) > 0 {
-			chunks = append(chunks, helps.FromAICodeGenerateContentPayload(payload))
-		}
-	}
-	return e.convertStreamChunksToNonStream(chunks)
-}
 
 func (e *AntigravityExecutor) convertStreamToNonStream(stream []byte) []byte {
 	var chunks [][]byte
@@ -1851,7 +1806,7 @@ func (e *AntigravityExecutor) convertStreamChunksToNonStream(chunks [][]byte) []
 	}
 
 	for _, line := range chunks {
-		trimmed := helps.JSONPayload(line)
+		trimmed := bytes.TrimSpace(line)
 		if len(trimmed) == 0 || !ojson.ValidBytes(trimmed) {
 			continue
 		}

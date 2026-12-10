@@ -1,10 +1,5 @@
 package executor
 
-// Fork: project discovery (loadCodeAssist/onboardUser) runs through
-// internal/auth/antigravity (AntigravityAuth.FetchProjectIDWithTier), whose default
-// endpoint is daily-cloudcode-pa.googleapis.com, so the discovery URLs of these
-// upstream issue-7751 stubs point there.
-
 import (
 	"context"
 	"errors"
@@ -125,7 +120,7 @@ func TestMissingAntigravityProjectIDError_PreservesCauseTOSViolationAndMetadata(
 
 func TestAntigravityPrepareRequestAuth_Discovery429PreservesRetryDelayAndUnwrap_Issue7751(t *testing.T) {
 	const rateLimitBody = `{"error":{"code":429,"message":"Too Many Requests","status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"37s"}]}}`
-	exec := newAntigravityExecutorUpstreamNonStream(&config.Config{})
+	exec := NewAntigravityExecutor(&config.Config{})
 	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 		return &http.Response{
 			StatusCode: http.StatusTooManyRequests,
@@ -207,7 +202,7 @@ func TestAntigravityPrepareRequestAuth_EmptyProjectIDFromDiscoveryCoolsAndRotate
 		}
 	})
 
-	exec := newAntigravityExecutorUpstreamNonStream(&config.Config{})
+	exec := NewAntigravityExecutor(&config.Config{})
 	manager := cliproxyauth.NewManager(nil, &cliproxyauth.FillFirstSelector{}, nil)
 	manager.SetRoundTripperProvider(issue7751StaticRTProvider{rt: transport})
 	manager.RegisterExecutor(exec)
@@ -321,7 +316,7 @@ func TestAntigravityPrepareRequestAuth_NetTimeoutPreservesTransientTransportAndR
 		}
 	})
 
-	exec := newAntigravityExecutorUpstreamNonStream(&config.Config{})
+	exec := NewAntigravityExecutor(&config.Config{})
 	future := time.Now().UTC().Add(time.Hour).Format(time.RFC3339)
 
 	// Direct PrepareRequestAuth contract check.
@@ -499,7 +494,7 @@ func TestAntigravityPrepareRequestAuth_DiscoveryTOSViolationDisablesCredentialAn
 			resetAntigravityCreditsRetryState()
 			t.Cleanup(resetAntigravityCreditsRetryState)
 
-			exec := newAntigravityExecutorUpstreamNonStream(&config.Config{})
+			exec := NewAntigravityExecutor(&config.Config{})
 			future := time.Now().UTC().Add(time.Hour).Format(time.RFC3339)
 			directCtx := context.WithValue(context.Background(), "cliproxy.roundtripper", tc.transport)
 
@@ -662,7 +657,7 @@ func TestAntigravityPrepareRequestAuth_ExpiredTokenSingleDiscoveryPreservesTOSAn
 			}
 		})
 
-		exec := newAntigravityExecutorUpstreamNonStream(&config.Config{})
+		exec := NewAntigravityExecutor(&config.Config{})
 		expired := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)
 		auth := &cliproxyauth.Auth{
 			ID:       "ag-expired-tos-" + uuid.NewString(),
@@ -727,7 +722,7 @@ func TestAntigravityPrepareRequestAuth_ExpiredTokenSingleDiscoveryPreservesTOSAn
 			}
 		})
 
-		exec := newAntigravityExecutorUpstreamNonStream(&config.Config{})
+		exec := NewAntigravityExecutor(&config.Config{})
 		expired := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)
 		auth := &cliproxyauth.Auth{
 			ID:       "ag-expired-429-" + uuid.NewString(),
@@ -788,7 +783,7 @@ func TestAntigravityPrepareRequestAuth_IncompleteOnboardingPollingIsTransientNot
 			}
 		})
 
-		exec := newAntigravityExecutorUpstreamNonStream(&config.Config{})
+		exec := NewAntigravityExecutor(&config.Config{})
 		future := time.Now().UTC().Add(time.Hour).Format(time.RFC3339)
 		ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", transport)
 		_, errPrepare := exec.PrepareRequestAuth(ctx, &cliproxyauth.Auth{
@@ -887,7 +882,7 @@ func TestAntigravityPrepareRequestAuth_TransientDiscoveryFailuresTriggerRequestR
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				exec := newAntigravityExecutorUpstreamNonStream(&config.Config{})
+				exec := NewAntigravityExecutor(&config.Config{})
 				future := time.Now().UTC().Add(time.Hour).Format(time.RFC3339)
 
 				// Direct PrepareRequestAuth check on the failing round-1 reply.

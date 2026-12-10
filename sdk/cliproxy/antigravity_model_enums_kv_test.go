@@ -28,8 +28,7 @@ func TestAntigravityModelEnumLocalKVRestart(t *testing.T) {
 	var calls atomic.Int32
 	generation := make(chan ojson.Result, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Fork: non-stream Execute uses the agy CLI wire (:streamGenerateContent?alt=sse).
-		if r.URL.Path == "/v1internal:generateContent" || r.URL.Path == "/v1internal:streamGenerateContent" {
+		if r.URL.Path == "/v1internal:generateContent" {
 			body, errRead := io.ReadAll(r.Body)
 			if errRead != nil {
 				t.Error(errRead)
@@ -37,13 +36,7 @@ func TestAntigravityModelEnumLocalKVRestart(t *testing.T) {
 				return
 			}
 			generation <- ojson.ParseBytes(body)
-			reply := `{"response":{"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":1,"candidatesTokenCount":1,"totalTokenCount":2}}}`
-			if r.URL.Path == "/v1internal:streamGenerateContent" {
-				w.Header().Set("Content-Type", "text/event-stream")
-				_, _ = io.WriteString(w, "data: "+reply+"\n\n")
-				return
-			}
-			_, _ = io.WriteString(w, reply)
+			_, _ = io.WriteString(w, `{"response":{"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":1,"candidatesTokenCount":1,"totalTokenCount":2}}}`)
 			return
 		}
 		if r.URL.Path != sdkauth.AntigravityModelsPath {

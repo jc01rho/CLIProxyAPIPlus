@@ -45,10 +45,7 @@ func TestAntigravityAICodeWireDenialClosesCredentialGeneration(t *testing.T) {
 		"access_token": "broad", "refresh_token": "grant", "project_id": "verified-project", "paid_tier": "g1-pro-tier",
 		"expired": now.Add(24 * time.Hour).Format(time.RFC3339),
 	}}
-	// This regression asserts the AICode wire-denial credential-generation guard,
-	// not the wire path, so opt into the upstream non-stream :generateContent route
-	// (the fork default streams non-stream requests through :streamGenerateContent).
-	e := newAntigravityExecutorUpstreamNonStream(&config.Config{Antigravity: config.AntigravityConfig{AICodeEndpointMode: config.AntigravityAICodeEndpointModeV1Alpha}})
+	e := NewAntigravityExecutor(&config.Config{Antigravity: config.AntigravityConfig{AICodeEndpointMode: config.AntigravityAICodeEndpointModeV1Alpha}})
 	request := cliproxyexecutor.Request{Model: "gemini-2.5-flash", Payload: []byte(`{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}`)}
 	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatGemini, ResponseFormat: sdktranslator.FormatGemini}
 	assertRejected := func(auth *cliproxyauth.Auth) {

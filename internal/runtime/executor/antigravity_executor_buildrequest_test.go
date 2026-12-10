@@ -15,21 +15,13 @@ import (
 
 	"github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/ojson"
-	internalantigravity "github.com/router-for-me/CLIProxyAPI/v8/internal/antigravity"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/misc"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	cliproxysession "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/session"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
-
-type antigravityBuildRequestRoundTripper func(*http.Request) (*http.Response, error)
-
-func (f antigravityBuildRequestRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	return f(req)
-}
 
 func TestResolveAntigravityRequestBaseURL(t *testing.T) {
 	t.Run("default uses daily endpoint", func(t *testing.T) {
@@ -189,47 +181,9 @@ func TestAntigravityBuildRequest_UsesRouteModelWhenPayloadContainsDifferentModel
 	}
 }
 
-func TestAntigravityBuildRequestMatchesAgy116BodyAndHeaders(t *testing.T) {
-	oldNow, oldUUID := antigravityNowMs, antigravityNewUUID
-	internalantigravity.DeleteAgySession("agy-1.1.6-golden")
-	antigravityNowMs = func() int64 { return 1720000000000 }
-	uuidValues := []string{"conversation", "trajectory"}
-	antigravityNewUUID = func() string {
-		value := uuidValues[0]
-		uuidValues = uuidValues[1:]
-		return value
-	}
-	t.Cleanup(func() {
-		antigravityNowMs, antigravityNewUUID = oldNow, oldUUID
-		internalantigravity.DeleteAgySession("agy-1.1.6-golden")
-	})
+func TestAntigravityBuildRequestUsesDerivedSessionIDAndPreservesExplicit(t *testing.T) {
+	t.Parallel()
 
-	executor := &AntigravityExecutor{}
-	auth := &cliproxyauth.Auth{Metadata: map[string]any{"project_id": "project-1"}}
-	req, err := executor.buildRequest(context.Background(), auth, "token", "gemini-3.6-flash-high", []byte(`{"request":{"generationConfig":{"temperature":0},"contents":[{"role":"user","parts":[{"text":"hello"}]}],"systemInstruction":{"parts":[{"text":"sys"}]}}}`), true, "", "https://daily-cloudcode-pa.googleapis.com", "agy-1.1.6-golden")
-	if err != nil {
-		t.Fatalf("buildRequest error: %v", err)
-	}
-	body, err := io.ReadAll(req.Body)
-	if err != nil {
-		t.Fatalf("read body error: %v", err)
-	}
-	wantBody := `{"project":"project-1","requestId":"agent/conversation/1720000000000/trajectory/2","request":{"contents":[{"role":"user","parts":[{"text":"hello"}]}],"systemInstruction":{"parts":[{"text":"sys"}]},"labels":{"last_step_index":"1","model_enum":"MODEL_PLACEHOLDER_M71","trajectory_id":"trajectory","trajectory_source":"CORTEX_TRAJECTORY_SOURCE_CLI","used_claude":"false","used_claude_conservative":"false","used_non_gemini_model":"false"},"generationConfig":{"temperature":0},"sessionId":"2656245455449127464"},"model":"gemini-3.6-flash-high","userAgent":"antigravity","requestType":"agent"}`
-	if string(body) != wantBody {
-		t.Fatalf("body mismatch\ngot:  %s\nwant: %s", body, wantBody)
-	}
-	if got := req.Header.Get("User-Agent"); got != misc.AntigravityRequestUserAgent("") {
-		t.Fatalf("User-Agent = %q", got)
-	}
-	if got := req.Header.Get("Content-Type"); got != "application/json" {
-		t.Fatalf("Content-Type = %q", got)
-	}
-	if got := req.Header.Get("Authorization"); got != "Bearer token" {
-		t.Fatalf("Authorization = %q", got)
-	}
-}
-
-func TestAntigravityBuildRequestUsesDerivedSessionID(t *testing.T) {
 	executor := &AntigravityExecutor{}
 	auth := &cliproxyauth.Auth{Metadata: map[string]any{"project_id": "project-1"}}
 	payload := []byte(`{"request":{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}}`)
@@ -242,8 +196,22 @@ func TestAntigravityBuildRequestUsesDerivedSessionID(t *testing.T) {
 	if !ok {
 		t.Fatalf("request missing or invalid: %v", body["request"])
 	}
-	if got := request["sessionId"]; got != internalantigravity.Fnv1a64Signed("project-1") {
-		t.Fatalf("request.sessionId = %v, want workspace hash", got)
+	if got := request["sessionId"]; got != "-123456789" {
+		t.Fatalf("request.sessionId = %v, want -123456789", got)
+	}
+
+	explicitPayload := []byte(`{"request":{"sessionId":"-987654321","contents":[{"role":"user","parts":[{"text":"hello"}]}]}}`)
+	explicitReq, errExplicit := executor.buildRequest(context.Background(), auth, "token", "gemini-3.1-pro", explicitPayload, false, "", "https://example.com", "-123456789")
+	if errExplicit != nil {
+		t.Fatalf("buildRequest explicit error: %v", errExplicit)
+	}
+	explicitBody := requestBody(t, explicitReq)
+	explicitRequest, ok := explicitBody["request"].(map[string]any)
+	if !ok {
+		t.Fatalf("explicit request missing or invalid: %v", explicitBody["request"])
+	}
+	if got := explicitRequest["sessionId"]; got != "-987654321" {
+		t.Fatalf("explicit request.sessionId = %v, want -987654321", got)
 	}
 }
 
@@ -322,12 +290,13 @@ func TestAntigravityPrepareRequestAuth_FetchesMissingProjectID(t *testing.T) {
 		"access_token": "token",
 		"expired":      time.Now().Add(1 * time.Hour).Format(time.RFC3339),
 	}}
-	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", antigravityBuildRequestRoundTripper(func(req *http.Request) (*http.Response, error) {
-		// Consumer credentials without base_url discover projects on the daily endpoint.
+	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 		if req.URL.String() != "https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist" {
 			t.Fatalf("unexpected project discovery request: %s", req.URL.String())
 		}
-		// X-Goog-Api-Client may be set by shared transport; allow any value
+		if got := req.Header.Get("X-Goog-Api-Client"); got != "" {
+			t.Fatalf("X-Goog-Api-Client = %q, want empty", got)
+		}
 		raw, errRead := io.ReadAll(req.Body)
 		if errRead != nil {
 			t.Fatalf("read discovery body: %v", errRead)
@@ -787,9 +756,6 @@ func assertSignedInt64RequestSessionID(t *testing.T, sessionID string) int64 {
 func TestAntigravityExecutorSynthesizedSessionIDScopedPerCredential(t *testing.T) {
 	t.Parallel()
 
-	// Fork contract: request.sessionId follows the agy CLI wire format, a signed
-	// int63 hash of the credential's project (workspace identity), so credentials
-	// rotate sessions through their own projects rather than a negative content hash.
 	executor := NewAntigravityExecutor(&config.Config{})
 
 	captureSessionID := func(t *testing.T, authID, kind, model, userText string, metadata map[string]any) string {
@@ -812,7 +778,7 @@ func TestAntigravityExecutorSynthesizedSessionIDScopedPerCredential(t *testing.T
 			Metadata: map[string]any{
 				"access_token": "token",
 				"expired":      time.Now().Add(2 * time.Hour).Format(time.RFC3339),
-				"project_id":   "project-" + authID,
+				"project_id":   "project-1",
 			},
 		}
 		req := cliproxyexecutor.Request{
@@ -915,9 +881,7 @@ func TestAntigravityExecutorIncomingSessionIDScopedPerCredentialAndSubagent(t *t
 			Metadata: map[string]any{
 				"access_token": "token",
 				"expired":      time.Now().Add(2 * time.Hour).Format(time.RFC3339),
-				// Fork agy wire (63f919012): agent requests carry the credential
-				// project's workspace session, so each credential gets its own project.
-				"project_id": "project-" + authID,
+				"project_id":   "project-1",
 			},
 		}
 		req := cliproxyexecutor.Request{
@@ -976,16 +940,15 @@ func TestAntigravityExecutorIncomingSessionIDScopedPerCredentialAndSubagent(t *t
 
 		workerOnB := captureSessionID(t, "auth-b", "execute", "gemini-3.6-flash-high", sdktranslator.FormatGemini, workerGeminiPayload, true, nil)
 		workerOnBStream := captureSessionID(t, "auth-b", "stream", "claude-sonnet-4-6", sdktranslator.FormatGemini, workerGeminiPayload, true, nil)
-		// Fork agy wire: a subagent shares its credential's workspace session.
-		if workerOnB == rawSessionID || workerOnB == authAGemini || workerOnB != authBFailover {
-			t.Fatalf("subagent on auth-b did not use auth-b's workspace session: worker=%q authA=%q authB=%q raw=%q", workerOnB, authAGemini, authBFailover, rawSessionID)
+		if workerOnB == rawSessionID || workerOnB == authAGemini || workerOnB == authBFailover {
+			t.Fatalf("subagent on auth-b leaked parent sessionId: worker=%q authA=%q authB=%q raw=%q", workerOnB, authAGemini, authBFailover, rawSessionID)
 		}
 		if workerOnB != workerOnBStream {
 			t.Fatalf("subagent on auth-b unstable across execute/stream: exec=%q stream=%q", workerOnB, workerOnBStream)
 		}
 
 		workerOnA := captureSessionID(t, "auth-a", "execute", "gemini-3.6-flash-high", sdktranslator.FormatGemini, workerGeminiPayload, true, nil)
-		if workerOnA == rawSessionID || workerOnA != authAGemini || workerOnA == workerOnB {
+		if workerOnA == rawSessionID || workerOnA == authAGemini || workerOnA == workerOnB {
 			t.Fatalf("subagent on auth-a collided with parent or auth-b worker: workerOnA=%q authA=%q workerOnB=%q", workerOnA, authAGemini, workerOnB)
 		}
 	})
@@ -997,9 +960,8 @@ func TestAntigravityExecutorIncomingSessionIDScopedPerCredentialAndSubagent(t *t
 		if authA == rawSessionID || authB == rawSessionID || workerB == rawSessionID {
 			t.Fatalf("native antigravity emitted raw incoming sessionId: authA=%q authB=%q workerB=%q", authA, authB, workerB)
 		}
-		// Fork agy wire: credentials stay isolated; a subagent shares its credential's workspace session.
-		if authA == authB || workerB == authA || workerB != authB {
-			t.Fatalf("native antigravity failed to isolate credentials: authA=%q authB=%q workerB=%q", authA, authB, workerB)
+		if authA == authB || workerB == authA || workerB == authB {
+			t.Fatalf("native antigravity failed to isolate credentials/subagent: authA=%q authB=%q workerB=%q", authA, authB, workerB)
 		}
 	})
 
@@ -1020,10 +982,8 @@ func TestAntigravityExecutorIncomingSessionIDScopedPerCredentialAndSubagent(t *t
 
 	t.Run("anonymous auth ID preserves explicit request.sessionId verbatim", func(t *testing.T) {
 		got := captureSessionID(t, "", "execute", "gemini-3.6-flash-high", sdktranslator.FormatGemini, parentGeminiPayload, true, nil)
-		// Fork agy wire replaces a client sessionId with the workspace session even
-		// without an auth ID; upstream keeps it verbatim.
-		if got == rawSessionID {
-			t.Fatalf("anonymous auth ID request.sessionId = %q, want the agy workspace session", got)
+		if got != rawSessionID {
+			t.Fatalf("anonymous auth ID request.sessionId = %q, want verbatim %q", got, rawSessionID)
 		}
 	})
 
@@ -2029,9 +1989,7 @@ func TestAntigravityAgentSessionIDMatchesFNV1aCascadeIDAndImageGenStepZero(t *te
 		Provider: "antigravity",
 		Metadata: map[string]any{"project_id": "proj-fnv-1"},
 	}
-	// sessionId == fnv1a64(cascade_id) is a Hub agent envelope contract, which the fork
-	// applies to custom_agent; plain "agent" uses the agy CLI workspace session hash.
-	payload := []byte(`{"requestType":"custom_agent","request":{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}}`)
+	payload := []byte(`{"request":{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}}`)
 
 	req, errReq := exec.buildRequest(context.Background(), auth, "tok", "gemini-4-carbon-high", payload, true, "", "https://example.com", "sess-fnv-1")
 	if errReq != nil {
@@ -2559,14 +2517,10 @@ func TestAntigravityBuildRequest_AnonymousAuthHashesNonInt64SessionID(t *testing
 		wantSID string
 	}{
 		{
-			// Fork contract (63f919012, agy CLI agent wire): plain agent requests carry the
-			// workspace session derived from project_id, not the caller's sessionId. The
-			// prompt is unique so the process-wide agy session store cannot hand this case
-			// a session created by another parallel test with the same first message.
 			name:    "agent_raw_session_id",
 			model:   "gemini-3-flash",
-			payload: []byte(`{"request":{"sessionId":"raw-session-abc","contents":[{"role":"user","parts":[{"text":"hi agent_raw_session_id"}]}]}}`),
-			wantSID: helps.HashAntigravitySessionID([]byte("project-1")),
+			payload: []byte(`{"request":{"sessionId":"raw-session-abc","contents":[{"role":"user","parts":[{"text":"hi"}]}]}}`),
+			wantSID: wantHashed,
 		},
 		{
 			name:    "non_agent_raw_session_id",

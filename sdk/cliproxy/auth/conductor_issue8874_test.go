@@ -294,7 +294,6 @@ func TestReconcileRegistryModelStates_PreservesCredentialLevelLockout_Issue8874(
 
 	t.Run("control: pruning last errored model without credential lockout resets to StatusActive", func(t *testing.T) {
 		manager := NewManager(nil, nil, nil)
-		disableAntigravityQuotaAccountBlock(manager)
 		authID := "issue8874-reconcile-control"
 		droppedModel := "issue8874-control-dropped"
 		keptModel := "issue8874-control-kept"

@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -89,7 +88,7 @@ func TestAntigravityThinkingGroupsReviewCooldownUsesTarget(t *testing.T) {
 				}
 				return &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{"Retry-After": []string{"45"}}, Body: io.NopCloser(strings.NewReader(antigravityRateLimitNoRetryInfoBody))}, nil
 			}))
-			e := newAntigravityExecutorUpstreamNonStream(&config.Config{})
+			e := NewAntigravityExecutor(&config.Config{})
 			opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAI}
 			call := func(model, body string) {
 				t.Helper()
@@ -120,30 +119,6 @@ func TestAntigravityThinkingGroupsReviewCooldownUsesTarget(t *testing.T) {
 	}
 }
 
-// reviewCooldownRecorder captures the cooldown records the manager persists so
-// the test can assert the credential-wide deadline through exported state.
-type reviewCooldownRecorder struct {
-	mu      sync.Mutex
-	records []cliproxyauth.CooldownStateRecord
-}
-
-func (r *reviewCooldownRecorder) Load(context.Context) ([]cliproxyauth.CooldownStateRecord, error) {
-	return nil, nil
-}
-
-func (r *reviewCooldownRecorder) Save(_ context.Context, records []cliproxyauth.CooldownStateRecord) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.records = append([]cliproxyauth.CooldownStateRecord(nil), records...)
-	return nil
-}
-
-func (r *reviewCooldownRecorder) snapshot() []cliproxyauth.CooldownStateRecord {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return append([]cliproxyauth.CooldownStateRecord(nil), r.records...)
-}
-
 func TestAntigravityThinkingGroupsReviewLocalManagerCooldown(t *testing.T) {
 	client := newFakeAntigravityKVClient()
 	useFakeAntigravityKVClient(t, client, true, nil)
@@ -151,9 +126,7 @@ func TestAntigravityThinkingGroupsReviewLocalManagerCooldown(t *testing.T) {
 	cfg := &config.Config{}
 	manager := cliproxyauth.NewManager(nil, nil, nil)
 	manager.SetConfig(cfg)
-	cooldowns := &reviewCooldownRecorder{}
-	manager.SetCooldownStateStore(cooldowns)
-	manager.RegisterExecutor(newAntigravityExecutorUpstreamNonStream(cfg))
+	manager.RegisterExecutor(NewAntigravityExecutor(cfg))
 	registered, errRegister := manager.Register(t.Context(), auth)
 	if errRegister != nil {
 		t.Fatal(errRegister)
@@ -181,64 +154,12 @@ func TestAntigravityThinkingGroupsReviewLocalManagerCooldown(t *testing.T) {
 	if _, errExecute := manager.Execute(ctx, []string{"antigravity"}, req, opts); errExecute == nil || calls != 1 {
 		t.Fatalf("routed request did not exercise target cooldown: calls=%d err=%v", calls, errExecute)
 	}
-
-	// The cooldown is still recorded against the resolved target model, not the
-	// requested source model: only the thinking-group target carries a
-	// model-scoped state.
-	now := time.Now()
-	cooled, ok := manager.GetByID(auth.ID)
-	if !ok || cooled == nil {
-		t.Fatal("credential missing from manager")
-	}
-	targetCooling := false
-	for model, state := range cooled.ModelStates {
-		if state == nil || !state.Unavailable || !state.NextRetryAfter.After(now) {
-			continue
-		}
-		if strings.EqualFold(model, reviewLow) {
-			targetCooling = true
-			continue
-		}
-		if strings.EqualFold(model, reviewHigh) {
-			t.Fatalf("source model %s inherited the target cooldown", model)
-		}
-	}
-	if !targetCooling {
-		t.Fatalf("target model %s has no model-scoped cooldown: %+v", reviewLow, cooled.ModelStates)
-	}
-
-	// Fork contract (#85): a 429 on any Antigravity model blocks the whole
-	// account for at least an hour, so the source model can no longer be served
-	// on this credential even though its own model-scoped state is clean.
-	var accountBlock time.Duration
-	for _, record := range cooldowns.snapshot() {
-		if record.Model == "" {
-			accountBlock = record.CredentialRetryAfter.Sub(now)
-		}
-	}
-	if accountBlock < 59*time.Minute || accountBlock > 61*time.Minute {
-		t.Fatalf("account-wide cooldown = %v, want ~1h (#85)", accountBlock)
-	}
-
 	req.Payload = []byte(`{"messages":[{"role":"user","content":"hi"}]}`)
-	_, errSource := manager.Execute(ctx, []string{"antigravity"}, req, opts)
-	var sourceErr *cliproxyauth.Error
-	if !errors.As(errSource, &sourceErr) || sourceErr.Code != "auth_unavailable" {
-		t.Fatalf("source model was not refused by the account-wide block: %v", errSource)
+	if _, errExecute := manager.Execute(ctx, []string{"antigravity"}, req, opts); errExecute != nil {
+		t.Fatalf("source model was blocked by the target cooldown: %v", errExecute)
 	}
-	if calls != 1 {
-		t.Fatalf("source model still reached upstream during the account block: %d upstream calls", calls)
-	}
-	if after, _ := manager.GetByID(auth.ID); after != nil {
-		for model, state := range after.ModelStates {
-			if strings.EqualFold(model, reviewHigh) && state != nil && state.Unavailable {
-				t.Fatalf("source model %s was cooled down instead of the account", model)
-			}
-		}
-	}
-
 	req.Model = reviewLow
-	if _, errExecute := manager.Execute(ctx, []string{"antigravity"}, req, opts); errExecute == nil || calls != 1 {
+	if _, errExecute := manager.Execute(ctx, []string{"antigravity"}, req, opts); errExecute == nil || calls != 2 {
 		t.Fatalf("direct target escaped cooldown: calls=%d err=%v", calls, errExecute)
 	}
 }
@@ -535,11 +456,10 @@ func TestAntigravityThinkingGroupsReviewClaudeCreditsFallback(t *testing.T) {
 				}}
 			}
 			cfg := &config.Config{QuotaExceeded: config.QuotaExceeded{AntigravityCredits: tc.credits}}
-			e := newAntigravityExecutorUpstreamNonStream(cfg)
+			e := NewAntigravityExecutor(cfg)
 			manager := cliproxyauth.NewManager(nil, nil, nil)
 			manager.SetConfig(cfg)
 			manager.SetRetryConfig(0, 0, 1)
-			manager.SetAntigravityClaudeCreditsFallback(true) // upstream credits contract under test
 			manager.RegisterExecutor(e)
 			reg := registry.GetGlobalRegistry()
 			reg.RegisterClient(auth.ID, "antigravity", []*registry.ModelInfo{{ID: high}, {ID: low}})
@@ -597,7 +517,7 @@ func TestAntigravityThinkingGroupsReviewClaudeCreditsFallback(t *testing.T) {
 				t.Fatalf("unexpected retry or lost first upstream error: err=%v calls=%d", errExecute, len(attempts))
 			}
 			current, _ := manager.GetByID(auth.ID)
-			creditsEnabled := newAntigravityExecutorUpstreamNonStream(&config.Config{QuotaExceeded: config.QuotaExceeded{AntigravityCredits: true}})
+			creditsEnabled := NewAntigravityExecutor(&config.Config{QuotaExceeded: config.QuotaExceeded{AntigravityCredits: true}})
 			if _, errBlocked := creditsEnabled.Execute(t.Context(), current, req, opts); errBlocked == nil || len(attempts) != 0 {
 				t.Fatalf("ordinary request passed target cooldown: err=%v calls=%d", errBlocked, len(attempts))
 			}
@@ -619,7 +539,7 @@ func TestAntigravityThinkingGroupsReviewLegacyShortCooldownUsage(t *testing.T) {
 			if mode == "claude" {
 				model = "claude-review-high"
 			}
-			e := newAntigravityExecutorUpstreamNonStream(&config.Config{})
+			e := NewAntigravityExecutor(&config.Config{})
 			if errMark := markAntigravityShortCooldownRequired(t.Context(), auth, model, time.Now(), time.Minute); errMark != nil {
 				t.Fatal(errMark)
 			}
@@ -676,7 +596,7 @@ func TestAntigravityThinkingGroupsReviewHomeCooldownAndUsage(t *testing.T) {
 	manager := cliproxyauth.NewManager(nil, nil, nil)
 	manager.SetConfig(cfg)
 	manager.SetRetryConfig(0, time.Second, 2)
-	manager.RegisterExecutor(newAntigravityExecutorUpstreamNonStream(cfg))
+	manager.RegisterExecutor(NewAntigravityExecutor(cfg))
 	dispatch := &antigravityThinkingGroupsDispatcher{t: t, auths: []*cliproxyauth.Auth{blocked, next}}
 	manager.PublishHomeDispatch(dispatch, executionregistry.New(), 1)
 	blockedCapture := &antigravityUsageCapture{authID: blocked.ID, records: make(chan usage.Record, 8)}
@@ -772,7 +692,7 @@ func TestAntigravityThinkingGroupsReviewRefreshReselectsChangedGrant(t *testing.
 		}
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 	}))
-	e := newAntigravityExecutorUpstreamNonStream(&config.Config{})
+	e := NewAntigravityExecutor(&config.Config{})
 	const payload = `{"thinking":{"type":"adaptive"},"output_config":{"effort":"low"},"messages":[{"role":"user","content":"hi"}],"tools":[{"name":"web_search","type":"web_search_20250305"}]}`
 	req := cliproxyexecutor.Request{Model: reviewHigh, Payload: []byte(payload)}
 	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatClaude, ResponseFormat: sdktranslator.FormatGemini}
@@ -791,7 +711,7 @@ func TestAntigravityThinkingGroupsReviewRefusalPrecedesTokenRefresh(t *testing.T
 		t.Errorf("unexpected network request: %s", r.URL.Path)
 		return nil, errors.New("unexpected network request")
 	}))
-	e := newAntigravityExecutorUpstreamNonStream(&config.Config{})
+	e := NewAntigravityExecutor(&config.Config{})
 	req := cliproxyexecutor.Request{Model: reviewHigh, Payload: []byte(`{"reasoning_effort":"low","messages":[{"role":"user","content":[{"type":"file","file":{"file_id":"unavailable"}}]}]}`)}
 	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAI}
 	_, errExecute := e.Execute(ctx, auth, req, opts)
@@ -916,12 +836,6 @@ func TestAntigravityThinkingGroupsReviewClaudeCreditsFallbackCachedFinal5m(t *te
 			manager := cliproxyauth.NewManager(nil, nil, nil)
 			manager.SetConfig(cfg)
 			manager.SetRetryConfig(0, 0, 1)
-			// Fork contract (#21, shouldAttemptAntigravityCreditsFallbackForRoute): a Claude/GPT
-			// route never enters the credits retry unless this flag opts it in. This review
-			// exercises the final-3m cached-cooldown credits recovery on a Claude group, so it
-			// opts in like TestAntigravityThinkingGroupsReviewClaudeCreditsFallback. The default
-			// Claude-route credits exclusion is asserted in antigravity_model_family_test.go.
-			manager.SetAntigravityClaudeCreditsFallback(true)
 			manager.RegisterExecutor(e)
 			reg := registry.GetGlobalRegistry()
 			reg.RegisterClient(auth.ID, "antigravity", []*registry.ModelInfo{{ID: high}, {ID: low}})
@@ -976,4 +890,223 @@ func TestAntigravityThinkingGroupsReviewClaudeCreditsFallbackCachedFinal5m(t *te
 			}
 		})
 	}
+}
+
+func TestAntigravityThinkingGroupsStaticGroupInheritsWebSearch(t *testing.T) {
+	client := newFakeAntigravityKVClient()
+	useFakeAntigravityKVClient(t, client, true, nil)
+	auth := newIssue7865TestAuth(t.Name())
+	scope := strings.Repeat("c", 64)
+	auth.Attributes = map[string]string{cliproxyauth.AntigravityModelEnumHomeScopeAttribute: scope}
+	key := "antigravity:model-enums:v1:" + kvstore.HashKeyPart(auth.ID) + ":" + scope
+	writeSnapshot := func(webSearch map[string]bool) {
+		t.Helper()
+		client.values[key] = mustAntigravityJSON(t, map[string]any{
+			"scope": scope,
+			"models": map[string]string{
+				"gemini-4-neon-low":    "MODEL_PLACEHOLDER_M534",
+				"gemini-4-neon-medium": "MODEL_PLACEHOLDER_M533",
+				"gemini-4-neon-high":   "MODEL_PLACEHOLDER_M532",
+				"gemini-4-neon-xhigh":  "MODEL_PLACEHOLDER_M535",
+				"claude-opus-5-5-low":  "MODEL_CLAUDE_LOW",
+				"claude-opus-5-5-high": "MODEL_CLAUDE_HIGH",
+			},
+			"thinkingGroups": map[string]map[string]int{
+				"gemini-4-neon":   {"low": 262144, "medium": 262144, "high": 262144, "xhigh": 262144},
+				"claude-opus-5-5": {"low": 64000, "high": 64000},
+			},
+			"thinkingWebSearch": webSearch,
+		})
+	}
+	cfg := &config.Config{Home: config.HomeConfig{Enabled: true}}
+
+	// Upstream catalogs commonly list only gemini-3.5-flash-lite in webSearchModelIds,
+	// leaving thinkingWebSearch absent for gemini-4-neon variants.
+	writeSnapshot(nil)
+	for _, level := range []string{"low", "medium", "high"} {
+		t.Run("claude_"+level, func(t *testing.T) {
+			payload := `{"output_config":{"effort":"` + level + `"},"tool_choice":{"type":"auto"},"messages":[{"role":"user","content":"Perform a web search"}],"tools":[{"type":"web_search_20250305","name":"web_search","max_uses":8}]}`
+			got := captureAntigravityThinkingGroupRequest(t, cfg, auth, "gemini-4-neon-xhigh", sdktranslator.FormatClaude, payload, antigravityGeneratePath)
+			wantModel := "gemini-4-neon-" + level
+			if got.Get("model").Str != wantModel || got.Get("requestType").Str != "web_search" || !got.Get("request.tools.0.googleSearch").Exists() {
+				t.Fatalf("claude search on %s: got model=%q requestType=%q hasGoogleSearch=%v body=%s", wantModel, got.Get("model").Str, got.Get("requestType").Str, got.Get("request.tools.0.googleSearch").Exists(), got.Raw)
+			}
+		})
+	}
+
+	t.Run("claude_low_stream", func(t *testing.T) {
+		payload := `{"output_config":{"effort":"low"},"tool_choice":{"type":"auto"},"messages":[{"role":"user","content":"Perform a web search"}],"tools":[{"type":"web_search_20250305","name":"web_search","max_uses":8}]}`
+		got := captureAntigravityThinkingGroupRequest(t, cfg, auth, "gemini-4-neon-xhigh", sdktranslator.FormatClaude, payload, antigravityStreamPath)
+		if got.Get("model").Str != "gemini-4-neon-low" || got.Get("requestType").Str != "web_search" || !got.Get("request.tools.0.googleSearch").Exists() {
+			t.Fatalf("claude stream search on gemini-4-neon-low: got model=%q requestType=%q hasGoogleSearch=%v body=%s", got.Get("model").Str, got.Get("requestType").Str, got.Get("request.tools.0.googleSearch").Exists(), got.Raw)
+		}
+	})
+
+	t.Run("openai_chat_high", func(t *testing.T) {
+		payload := `{"model":"gemini-4-neon-xhigh","reasoning_effort":"high","messages":[{"role":"user","content":"search query"}],"tools":[{"google_search":{}}]}`
+		got := captureAntigravityThinkingGroupRequest(t, cfg, auth, "gemini-4-neon-xhigh", sdktranslator.FormatOpenAI, payload, antigravityGeneratePath)
+		if got.Get("model").Str != "gemini-4-neon-high" || got.Get("requestType").Str != "web_search" || !got.Get("request.tools.0.googleSearch").Exists() {
+			t.Fatalf("openai chat search on gemini-4-neon-high: got model=%q requestType=%q hasGoogleSearch=%v body=%s", got.Get("model").Str, got.Get("requestType").Str, got.Get("request.tools.0.googleSearch").Exists(), got.Raw)
+		}
+	})
+
+	t.Run("openai_responses_high", func(t *testing.T) {
+		payload := `{"model":"gemini-4-neon-xhigh","reasoning":{"effort":"high"},"input":"search query","tools":[{"type":"web_search"}]}`
+		got := captureAntigravityThinkingGroupRequest(t, cfg, auth, "gemini-4-neon-xhigh", sdktranslator.FormatOpenAIResponse, payload, antigravityGeneratePath)
+		if got.Get("model").Str != "gemini-4-neon-high" || got.Get("requestType").Str != "web_search" || !got.Get("request.tools.0.googleSearch").Exists() {
+			t.Fatalf("openai responses search on gemini-4-neon-high: got model=%q requestType=%q hasGoogleSearch=%v body=%s", got.Get("model").Str, got.Get("requestType").Str, got.Get("request.tools.0.googleSearch").Exists(), got.Raw)
+		}
+	})
+
+	t.Run("non_search_static_group_stays_disabled", func(t *testing.T) {
+		payload := `{"output_config":{"effort":"low"},"tool_choice":{"type":"auto"},"messages":[{"role":"user","content":"Perform a web search"}],"tools":[{"type":"web_search_20250305","name":"web_search","max_uses":8}]}`
+		got := captureAntigravityThinkingGroupRequest(t, cfg, auth, "claude-opus-5-5-high", sdktranslator.FormatClaude, payload, antigravityStreamPath)
+		if got.Get("model").Str != "claude-opus-5-5-low" || got.Get("requestType").Str == "web_search" || got.Get("request.tools.0.googleSearch").Exists() {
+			t.Fatalf("claude-opus-5-5-low should not inherit web search: %s", got.Raw)
+		}
+	})
+
+	t.Run("explicit_false_override_is_respected", func(t *testing.T) {
+		reg := registry.GetGlobalRegistry()
+		enabled := true
+		reg.RegisterClient(auth.ID+"-direct-ws", "antigravity", []*registry.ModelInfo{{
+			ID:                 "gemini-4-neon-high",
+			SupportsWebSearch:  true,
+			NativeCapabilities: &registry.NativeCapabilities{WebSearch: &enabled},
+		}})
+		t.Cleanup(func() { reg.UnregisterClient(auth.ID + "-direct-ws") })
+
+		writeSnapshot(map[string]bool{"gemini-4-neon-high": false})
+		for _, tc := range []struct {
+			name    string
+			model   string
+			format  sdktranslator.Format
+			payload string
+		}{
+			{
+				name:    "switched_claude_high",
+				model:   "gemini-4-neon-xhigh",
+				format:  sdktranslator.FormatClaude,
+				payload: `{"output_config":{"effort":"high"},"tool_choice":{"type":"auto"},"messages":[{"role":"user","content":"Perform a web search"}],"tools":[{"type":"web_search_20250305","name":"web_search","max_uses":8}]}`,
+			},
+			{
+				name:    "direct_claude_same_effort",
+				model:   "gemini-4-neon-high",
+				format:  sdktranslator.FormatClaude,
+				payload: `{"output_config":{"effort":"high"},"tool_choice":{"type":"auto"},"messages":[{"role":"user","content":"Perform a web search"}],"tools":[{"type":"web_search_20250305","name":"web_search","max_uses":8}]}`,
+			},
+			{
+				name:    "direct_claude_no_effort",
+				model:   "gemini-4-neon-high",
+				format:  sdktranslator.FormatClaude,
+				payload: `{"tool_choice":{"type":"auto"},"messages":[{"role":"user","content":"Perform a web search"}],"tools":[{"type":"web_search_20250305","name":"web_search","max_uses":8}]}`,
+			},
+			{
+				name:    "direct_openai_same_effort",
+				model:   "gemini-4-neon-high",
+				format:  sdktranslator.FormatOpenAI,
+				payload: `{"model":"gemini-4-neon-high","reasoning_effort":"high","messages":[{"role":"user","content":"search query"}],"tools":[{"google_search":{}}]}`,
+			},
+			{
+				name:    "direct_openai_no_effort",
+				model:   "gemini-4-neon-high",
+				format:  sdktranslator.FormatOpenAI,
+				payload: `{"model":"gemini-4-neon-high","messages":[{"role":"user","content":"search query"}],"tools":[{"google_search":{}}]}`,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				got := captureAntigravityThinkingGroupRequest(t, cfg, auth, tc.model, tc.format, tc.payload, antigravityGeneratePath)
+				if got.Get("model").Str != "gemini-4-neon-high" || got.Get("requestType").Str == "web_search" || got.Get("request.tools.0.googleSearch").Exists() {
+					t.Fatalf("explicit false thinkingWebSearch override should be honored for %s: %s", tc.name, got.Raw)
+				}
+			})
+		}
+	})
+
+	t.Run("home_explicit_false_vetoes_claude_direct_when_snapshot_absent", func(t *testing.T) {
+		reg := registry.GetGlobalRegistry()
+		enabled := true
+		disabled := false
+		reg.RegisterClient(auth.ID+"-home-veto-ws", "antigravity", []*registry.ModelInfo{{
+			ID:                 "gemini-4-neon-high",
+			SupportsWebSearch:  true,
+			NativeCapabilities: &registry.NativeCapabilities{WebSearch: &enabled},
+		}})
+		t.Cleanup(func() { reg.UnregisterClient(auth.ID + "-home-veto-ws") })
+
+		writeSnapshot(nil)
+		homeVetoInfo := &registry.ModelInfo{
+			ID:                 "gemini-4-neon-high",
+			SupportsWebSearch:  false,
+			NativeCapabilities: &registry.NativeCapabilities{WebSearch: &disabled},
+		}
+		for _, tc := range []struct {
+			name    string
+			payload string
+		}{
+			{
+				name:    "same_effort",
+				payload: `{"output_config":{"effort":"high"},"tool_choice":{"type":"auto"},"messages":[{"role":"user","content":"Perform a web search"}],"tools":[{"type":"web_search_20250305","name":"web_search","max_uses":8}]}`,
+			},
+			{
+				name:    "no_effort",
+				payload: `{"tool_choice":{"type":"auto"},"messages":[{"role":"user","content":"Perform a web search"}],"tools":[{"type":"web_search_20250305","name":"web_search","max_uses":8}]}`,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var body []byte
+				ctx := context.WithValue(t.Context(), "cliproxy.roundtripper", roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+					var errRead error
+					body, errRead = io.ReadAll(r.Body)
+					if errRead != nil {
+						return nil, errRead
+					}
+					const response = `{"response":{"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":1,"candidatesTokenCount":1,"totalTokenCount":2}}}`
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(response)), Header: http.Header{"Content-Type": []string{"application/json"}}}, nil
+				}))
+				exec := NewAntigravityExecutor(cfg)
+				req := cliproxyexecutor.Request{
+					Model:    "gemini-4-neon-high",
+					Payload:  []byte(tc.payload),
+					Metadata: map[string]any{"cliproxy.resolved_home_model_info": homeVetoInfo},
+				}
+				opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatClaude, ResponseFormat: sdktranslator.FormatGemini, OriginalRequest: req.Payload}
+				if _, errExecute := exec.Execute(ctx, auth, req, opts); errExecute != nil {
+					t.Fatal(errExecute)
+				}
+				got := ojson.ParseBytes(body)
+				if got.Get("model").Str != "gemini-4-neon-high" || got.Get("requestType").Str == "web_search" || got.Get("request.tools.0.googleSearch").Exists() {
+					t.Fatalf("Home explicit false veto should block Claude direct search when snapshot absent (%s): %s", tc.name, got.Raw)
+				}
+			})
+		}
+	})
+
+	t.Run("persisted_thinking_web_search_true_applies_to_direct_claude_request_without_registry_entry", func(t *testing.T) {
+		t.Setenv("USE_AICODE", "")
+		useFakeAntigravityKVClient(t, nil, false, nil)
+		persistAuth := newIssue7865TestAuth(t.Name())
+		const customModel = "gemini-4-neon-ultra-turbo"
+		persistAuth.Metadata[sdkauth.AntigravityPersistedHintsMetaKey] = sdkauth.BuildPersistedAntigravityCapabilityHints(
+			"project-1",
+			sdkauth.AntigravityModelBaseURLDaily,
+			sdkauth.AntigravityModelCapabilityHints{
+				ModelIDs:          map[string]struct{}{customModel: {}},
+				ThinkingWebSearch: map[string]bool{customModel: true},
+				GrantFingerprint:  cliproxyauth.AntigravityAuthGrantFingerprint(persistAuth),
+				RouteFingerprint:  sdkauth.AntigravityCapabilityRouteFingerprint("", sdkauth.AntigravityUserAgent()),
+				ExpiresAt:         time.Now().Add(time.Hour),
+			},
+		)
+		localCfg := &config.Config{}
+		sel := cliproxyauth.SelectAntigravityModel(t.Context(), persistAuth, customModel, "", localCfg)
+		if sel.ID != customModel || !sel.WebSearch || !sel.WebSearchExplicit {
+			t.Fatalf("SelectAntigravityModel(persisted direct true) = %+v, want WebSearch=true WebSearchExplicit=true", sel)
+		}
+		payload := `{"tool_choice":{"type":"auto"},"messages":[{"role":"user","content":"Perform a web search"}],"tools":[{"type":"web_search_20250305","name":"web_search","max_uses":8}]}`
+		got := captureAntigravityThinkingGroupRequest(t, localCfg, persistAuth, customModel, sdktranslator.FormatClaude, payload, antigravityGeneratePath)
+		if got.Get("model").Str != customModel || got.Get("requestType").Str != "web_search" || !got.Get("request.tools.0.googleSearch").Exists() {
+			t.Fatalf("persisted thinking_web_search=true direct Claude request lost web search: %s", got.Raw)
+		}
+	})
 }
