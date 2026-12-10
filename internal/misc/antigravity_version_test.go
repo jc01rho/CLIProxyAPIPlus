@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -47,25 +46,6 @@ func TestAntigravityFallbackVersionMeetsBackendFloor(t *testing.T) {
 	}
 }
 
-// wantAntigravityCLIUserAgent spells the cortexkit/antigravity-auth fingerprint.ts
-// buildAntigravityHarnessUserAgent output out in the test, so it does not reuse
-// the constants it checks.
-func wantAntigravityCLIUserAgent() string {
-	return fmt.Sprintf("antigravity/cli/1.5.23 (aidev_client; os_type=%s; arch=%s; cl=1035033525; auth_method=consumer)", runtime.GOOS, runtime.GOARCH)
-}
-
-func TestAntigravityUserAgentIsAgyCLIIdentity(t *testing.T) {
-	for _, version := range []string{"", "2.23.0", "2.34.0", "2.35.0"} {
-		t.Run("hub manifest "+version, func(t *testing.T) {
-			restore := overrideAntigravityVersionCacheForTest(t, version, time.Now().Add(time.Hour))
-			defer restore()
-			if got, want := AntigravityUserAgent(), wantAntigravityCLIUserAgent(); got != want {
-				t.Fatalf("AntigravityUserAgent() = %q, want %q", got, want)
-			}
-		})
-	}
-}
-
 func TestAntigravityUserAgentUsesHubFamily(t *testing.T) {
 	const hub2370UA = "antigravity/hub/2.37.0 (aidev_client; os_type=darwin; arch=arm64; cl=1033035865)"
 	for _, tc := range []struct {
@@ -90,14 +70,14 @@ func TestAntigravityUserAgentUsesHubFamily(t *testing.T) {
 		t.Run(tc.version, func(t *testing.T) {
 			restore := overrideAntigravityVersionCacheForTest(t, tc.version, time.Now().Add(time.Hour))
 			defer restore()
-			if got := AntigravityHubUserAgent(); got != tc.want {
-				t.Fatalf("AntigravityHubUserAgent() = %q, want %q", got, tc.want)
+			if got := AntigravityUserAgent(); got != tc.want {
+				t.Fatalf("AntigravityUserAgent() = %q, want %q", got, tc.want)
 			}
 		})
 	}
 }
 
-func TestAntigravityHubUserAgentPinsUnmappedVersionUsingNumericSemverOrder(t *testing.T) {
+func TestAntigravityUserAgentPinsUnmappedVersionUsingNumericSemverOrder(t *testing.T) {
 	antigravityHubChangelists["2.100.0"] = "1099999999"
 	defer delete(antigravityHubChangelists, "2.100.0")
 
@@ -105,8 +85,8 @@ func TestAntigravityHubUserAgentPinsUnmappedVersionUsingNumericSemverOrder(t *te
 	defer restore()
 
 	want := "antigravity/hub/2.100.0 (aidev_client; os_type=darwin; arch=arm64; cl=1099999999)"
-	if got := AntigravityHubUserAgent(); got != want {
-		t.Fatalf("AntigravityHubUserAgent() = %q, want %q", got, want)
+	if got := AntigravityUserAgent(); got != want {
+		t.Fatalf("AntigravityUserAgent() = %q, want %q", got, want)
 	}
 }
 
@@ -148,45 +128,30 @@ func TestAntigravityVersionFromUserAgentFallbackMatchesPinnedHubVersion(t *testi
 	}
 }
 
-func TestAntigravityBootstrapUserAgentsUseAgyCLIIdentity(t *testing.T) {
-	want := wantAntigravityCLIUserAgent()
-	for name, got := range map[string]string{
-		"loadCodeAssist": AntigravityLoadCodeAssistUserAgent(""),
-		"onboardUser":    AntigravityOnboardUserUserAgent(""),
-	} {
-		if got != want {
-			t.Fatalf("%s User-Agent = %q, want %q", name, got, want)
-		}
+func TestAntigravityLoadCodeAssistUserAgentUsesShortUA(t *testing.T) {
+	restore := overrideAntigravityVersionCacheForTest(t, "2.35.2", time.Now().Add(time.Hour))
+	defer restore()
+
+	want := "antigravity/hub/2.37.0 (aidev_client; os_type=darwin; arch=arm64; cl=1033035865)"
+	if got := AntigravityLoadCodeAssistUserAgent(""); got != want {
+		t.Fatalf("AntigravityLoadCodeAssistUserAgent() = %q, want %q", got, want)
 	}
-	const configured = "antigravity/hub/2.24.0 (aidev_client; os_type=darwin; arch=arm64)"
-	if got := AntigravityLoadCodeAssistUserAgent(configured); got != configured {
-		t.Fatalf("a per-auth User-Agent must be honored, got %q", got)
+	if got := AntigravityLoadCodeAssistUserAgent(want); got != want {
+		t.Fatalf("AntigravityLoadCodeAssistUserAgent(configured) = %q, want %q", got, want)
 	}
 }
 
-func TestAntigravityLoadCodeAssistUserAgentHonorsConfiguredUA(t *testing.T) {
-	restore := overrideAntigravityVersionCacheForTest(t, "2.36.0", time.Now().Add(time.Hour))
+func TestAntigravityOnboardUserUserAgentUsesPureGoHubUA(t *testing.T) {
+	restore := overrideAntigravityVersionCacheForTest(t, "2.37.0", time.Now().Add(time.Hour))
 	defer restore()
 
-	if got, want := AntigravityLoadCodeAssistUserAgent(""), wantAntigravityCLIUserAgent(); got != want {
-		t.Fatalf("AntigravityLoadCodeAssistUserAgent() = %q, want agy CLI identity %q", got, want)
+	want := "antigravity/hub/2.37.0 (aidev_client; os_type=darwin; arch=arm64; cl=1033035865)"
+	if got := AntigravityOnboardUserUserAgent(""); got != want {
+		t.Fatalf("AntigravityOnboardUserUserAgent() = %q, want %q", got, want)
 	}
-	const configured = "antigravity/hub/2.36.0 (aidev_client; os_type=darwin; arch=arm64; cl=1031268331)"
-	if got := AntigravityLoadCodeAssistUserAgent(configured); got != configured {
-		t.Fatalf("AntigravityLoadCodeAssistUserAgent(configured) = %q, want %q", got, configured)
-	}
-}
-
-func TestAntigravityOnboardUserUserAgentStripsLegacySuffixFromConfiguredUA(t *testing.T) {
-	restore := overrideAntigravityVersionCacheForTest(t, "2.36.0", time.Now().Add(time.Hour))
-	defer restore()
-
-	if got, want := AntigravityOnboardUserUserAgent(""), wantAntigravityCLIUserAgent(); got != want {
-		t.Fatalf("AntigravityOnboardUserUserAgent() = %q, want agy CLI identity %q", got, want)
-	}
-	const configured = "antigravity/hub/2.36.0 (aidev_client; os_type=darwin; arch=arm64; cl=1031268331)"
-	if got := AntigravityOnboardUserUserAgent(configured + " google-api-nodejs-client/10.3.0"); got != configured {
-		t.Fatalf("AntigravityOnboardUserUserAgent(legacy) = %q, want %q", got, configured)
+	legacy := want + " google-api-nodejs-client/10.3.0"
+	if got := AntigravityOnboardUserUserAgent(legacy); got != want {
+		t.Fatalf("AntigravityOnboardUserUserAgent(legacy) = %q, want %q", got, want)
 	}
 }
 
@@ -232,15 +197,6 @@ func TestFetchAntigravityLatestVersionReturnsHubManifestError(t *testing.T) {
 	_, errFetch := fetchAntigravityLatestVersion(context.Background())
 	if errFetch == nil {
 		t.Fatal("fetchAntigravityLatestVersion() error = nil, want error")
-	}
-}
-
-func TestAntigravityQuotaUserAgentUsesAgyCLIIdentity(t *testing.T) {
-	restore := overrideAntigravityVersionCacheForTest(t, "2.22.9", time.Now().Add(time.Hour))
-	defer restore()
-
-	if got, want := AntigravityQuotaUserAgent(), wantAntigravityCLIUserAgent(); got != want {
-		t.Fatalf("AntigravityQuotaUserAgent() = %q, want %q regardless of the cached Hub version", got, want)
 	}
 }
 
@@ -525,32 +481,6 @@ func TestAntigravityVersionMinimumFloor2370(t *testing.T) {
 
 		manifest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/yaml")
-			_, _ = w.Write([]byte("version: 2.35.2\npath: Antigravity-arm64-mac.zip\n"))
-		}))
-		defer manifest.Close()
-
-		restoreURL := overrideAntigravityVersionURLsForTest(t, manifest.URL)
-		defer restoreURL()
-
-		refreshAntigravityVersion(context.Background())
-
-		if got := AntigravityLatestVersion(); got != "2.37.0" {
-			t.Fatalf("AntigravityLatestVersion() = %q, want %q", got, "2.37.0")
-		}
-		wantUA := "antigravity/hub/2.37.0 (aidev_client; os_type=darwin; arch=arm64; cl=1033035865)"
-		if gotUA := AntigravityHubUserAgent(); gotUA != wantUA {
-			t.Fatalf("AntigravityHubUserAgent() = %q, want %q", gotUA, wantUA)
-		}
-	})
-
-	t.Run("manifest below the 2.37.0 floor keeps the floor", func(t *testing.T) {
-		restoreCache := overrideAntigravityVersionCacheForTest(t, "", time.Time{})
-		defer restoreCache()
-		restoreProxy := setAntigravityVersionProxyURLForTest("")
-		defer restoreProxy()
-
-		manifest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "application/yaml")
 			_, _ = w.Write([]byte("version: 2.36.0\npath: Antigravity-arm64-mac.zip\n"))
 		}))
 		defer manifest.Close()
@@ -564,8 +494,8 @@ func TestAntigravityVersionMinimumFloor2370(t *testing.T) {
 			t.Fatalf("AntigravityLatestVersion() = %q, want %q", got, "2.37.0")
 		}
 		wantUA := "antigravity/hub/2.37.0 (aidev_client; os_type=darwin; arch=arm64; cl=1033035865)"
-		if gotUA := AntigravityHubUserAgent(); gotUA != wantUA {
-			t.Fatalf("AntigravityHubUserAgent() = %q, want %q", gotUA, wantUA)
+		if gotUA := AntigravityUserAgent(); gotUA != wantUA {
+			t.Fatalf("AntigravityUserAgent() = %q, want %q", gotUA, wantUA)
 		}
 	})
 
@@ -604,21 +534,5 @@ func setAntigravityVersionProxyURLForTest(proxyURL string) func() {
 		antigravityVersionProxyURL = old
 		antigravityVersionProxyProvider = oldProvider
 		antigravityVersionMu.Unlock()
-	}
-}
-
-func TestAntigravityUserAgentForPlatform(t *testing.T) {
-	host := "os_type=" + runtime.GOOS + "; arch=" + runtime.GOARCH
-	for _, tc := range []struct{ platform, want string }{
-		{"host", host},
-		{"linux/amd64", "os_type=linux; arch=amd64"},
-		{"/", antigravityHubPlatform},
-		{"linux/", antigravityHubPlatform},
-		{"/amd64", antigravityHubPlatform},
-		{"linux/amd64/extra", antigravityHubPlatform},
-	} {
-		if got := AntigravityUserAgentForPlatform(tc.platform); !strings.Contains(got, tc.want) {
-			t.Errorf("platform=%q UA=%q want to contain %q", tc.platform, got, tc.want)
-		}
 	}
 }

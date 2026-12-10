@@ -49,7 +49,6 @@ func TestManagerExecute_AntigravityCreditsRefreshesAndRetriesUnauthorized(t *tes
 		QuotaExceeded: internalconfig.QuotaExceeded{AntigravityCredits: true},
 	})
 	manager.SetRetryConfig(0, 0, 1)
-	manager.SetAntigravityClaudeCreditsFallback(true) // upstream credits contract under test
 	manager.RegisterExecutor(exec)
 
 	reg := registry.GetGlobalRegistry()
@@ -110,7 +109,6 @@ func TestManagerExecute_AntigravityCreditsPropagatesCancellationDuringRefresh(t 
 		QuotaExceeded: internalconfig.QuotaExceeded{AntigravityCredits: true},
 	})
 	manager.SetRetryConfig(0, 0, 1)
-	manager.SetAntigravityClaudeCreditsFallback(true) // upstream credits contract under test
 	manager.RegisterExecutor(exec)
 
 	reg := registry.GetGlobalRegistry()

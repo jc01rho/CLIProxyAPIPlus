@@ -3307,10 +3307,7 @@ func TestAntigravityUnaryExecuteContinuation(t *testing.T) {
 
 		auth := newIssue7882Auth("new01-unary-openai-cont", srv.URL)
 		t.Cleanup(func() { closeAntigravityAuthIdleTransports(auth) })
-		// This subcase asserts multi-leg continuation aggregation on the :generateContent
-		// route, not the fork's default :streamGenerateContent SSE-folding path, so opt
-		// into the upstream non-stream path.
-		exec := newAntigravityExecutorUpstreamNonStream(&config.Config{})
+		exec := NewAntigravityExecutor(&config.Config{})
 
 		resp, errExec := exec.Execute(context.Background(), auth, cliproxyexecutor.Request{
 			Model:   model,

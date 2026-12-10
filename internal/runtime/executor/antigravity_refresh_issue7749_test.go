@@ -171,7 +171,7 @@ func TestIssue7749AntigravityExpiringTokenPersistsOnceAcrossConsecutiveRequests(
 
 	store := newIssue7749MemoryStore()
 	hook := &issue7749ResultHook{}
-	exec := newAntigravityExecutorUpstreamNonStream(&config.Config{})
+	exec := NewAntigravityExecutor(&config.Config{})
 	manager := cliproxyauth.NewManager(store, nil, hook)
 	manager.SetRoundTripperProvider(issue7749StaticRTProvider{rt: transport})
 	manager.RegisterExecutor(exec)
@@ -339,7 +339,7 @@ func TestIssue7749AntigravityFailedRequestRecordsRefreshedAccessTokenInMarkResul
 	})
 
 	hook := &issue7749ResultHook{}
-	exec := newAntigravityExecutorUpstreamNonStream(&config.Config{})
+	exec := NewAntigravityExecutor(&config.Config{})
 	manager := cliproxyauth.NewManager(newIssue7749MemoryStore(), nil, hook)
 	manager.SetRoundTripperProvider(issue7749StaticRTProvider{rt: transport})
 	manager.RegisterExecutor(exec)
@@ -507,7 +507,7 @@ func TestIssue7749EnsureAccessTokenPreservesContextValuesAndExcludesRequestProxy
 			}
 		})
 
-		exec := newAntigravityExecutorUpstreamNonStream(&config.Config{})
+		exec := NewAntigravityExecutor(&config.Config{})
 		token, updated, errToken := exec.ensureAccessToken(ctx, auth)
 		if errToken != nil || token != "tok-ctx-7749" || updated == nil {
 			t.Fatalf("ensureAccessToken() = (%q, %v, %v), want refreshed token", token, updated, errToken)
@@ -544,7 +544,7 @@ func TestIssue7749EnsureAccessTokenPreservesContextValuesAndExcludesRequestProxy
 		defer globalProxy.Close()
 
 		ctx := cliproxyexecutor.WithRequestProxyURL(context.Background(), requestProxy.URL)
-		exec := newAntigravityExecutorUpstreamNonStream(&config.Config{
+		exec := NewAntigravityExecutor(&config.Config{
 			SDKConfig: sdkconfig.SDKConfig{ProxyURL: globalProxy.URL},
 		})
 		auth := &cliproxyauth.Auth{
@@ -614,7 +614,7 @@ func TestIssue7749CreditsRefreshPreservesContextValuesAndExcludesRequestProxy(t 
 		})
 
 		auth := newAuth("ag-credits-local-7749")
-		exec := newAntigravityExecutorUpstreamNonStream(&config.Config{
+		exec := NewAntigravityExecutor(&config.Config{
 			QuotaExceeded: config.QuotaExceeded{AntigravityCredits: true},
 		})
 		exec.maybeRefreshAntigravityCreditsHint(ctx, auth, "warm-token-7749")
@@ -669,7 +669,7 @@ func TestIssue7749CreditsRefreshPreservesContextValuesAndExcludesRequestProxy(t 
 		})
 
 		auth := newAuth("ag-credits-home-7749")
-		exec := newAntigravityExecutorUpstreamNonStream(&config.Config{
+		exec := NewAntigravityExecutor(&config.Config{
 			QuotaExceeded: config.QuotaExceeded{AntigravityCredits: true},
 		})
 		exec.maybeRefreshAntigravityCreditsHint(ctx, auth, "warm-token-7749")
@@ -717,7 +717,7 @@ func TestIssue7749CreditsRefreshPreservesContextValuesAndExcludesRequestProxy(t 
 		})
 
 		auth := newAuth("ag-credits-postrefresh-7749")
-		exec := newAntigravityExecutorUpstreamNonStream(&config.Config{
+		exec := NewAntigravityExecutor(&config.Config{
 			QuotaExceeded: config.QuotaExceeded{AntigravityCredits: true},
 		})
 		exec.queueAntigravityCreditsRefresh(ctx, auth, "warm-token-7749", 0)
@@ -811,7 +811,7 @@ func TestIssue7749ClientCancelDuringRefreshStillPersistsRotatedToken(t *testing.
 			store := newIssue7749MemoryStore()
 			manager := cliproxyauth.NewManager(store, nil, nil)
 			manager.SetRoundTripperProvider(issue7749StaticRTProvider{rt: transport})
-			exec := newAntigravityExecutorUpstreamNonStream(&config.Config{})
+			exec := NewAntigravityExecutor(&config.Config{})
 			manager.RegisterExecutor(exec)
 
 			meta := map[string]any{
@@ -1006,7 +1006,7 @@ func TestIssue7749ProjectDiscoveryFailureStillPersistsRotatedToken(t *testing.T)
 			store := newIssue7749MemoryStore()
 			manager := cliproxyauth.NewManager(store, nil, nil)
 			manager.SetRoundTripperProvider(issue7749StaticRTProvider{rt: transport})
-			exec := newAntigravityExecutorUpstreamNonStream(&config.Config{})
+			exec := NewAntigravityExecutor(&config.Config{})
 			manager.RegisterExecutor(exec)
 
 			auth := &cliproxyauth.Auth{
@@ -1155,7 +1155,7 @@ func TestIssue7749TokenCrossingSafetyWindowAfterPrepareStillPersistsAndUpdatesMa
 	hook := &issue7749ResultHook{}
 	manager := cliproxyauth.NewManager(store, nil, hook)
 	manager.SetRoundTripperProvider(issue7749StaticRTProvider{rt: transport})
-	exec := newAntigravityExecutorUpstreamNonStream(&config.Config{})
+	exec := NewAntigravityExecutor(&config.Config{})
 	manager.RegisterExecutor(exec)
 
 	// Token starts 10s OUTSIDE the 5m safety window during PrepareRequestAuth.
@@ -1265,7 +1265,7 @@ func TestIssue7749UnsupportedAttachmentWithExpiringTokenFailsLocallyWithoutOAuth
 	store := newIssue7749MemoryStore()
 	manager := cliproxyauth.NewManager(store, nil, nil)
 	manager.SetRoundTripperProvider(issue7749StaticRTProvider{rt: transport})
-	exec := newAntigravityExecutorUpstreamNonStream(&config.Config{})
+	exec := NewAntigravityExecutor(&config.Config{})
 	manager.RegisterExecutor(exec)
 
 	auth := &cliproxyauth.Auth{
@@ -1415,7 +1415,7 @@ func TestIssue7749ConcurrentRequestsRefreshOnceAndSharePersistedToken(t *testing
 	store := newIssue7749MemoryStore()
 	manager := cliproxyauth.NewManager(store, nil, nil)
 	manager.SetRoundTripperProvider(issue7749StaticRTProvider{rt: transport})
-	exec := newAntigravityExecutorUpstreamNonStream(&config.Config{})
+	exec := NewAntigravityExecutor(&config.Config{})
 	manager.RegisterExecutor(exec)
 
 	auth := &cliproxyauth.Auth{
@@ -1542,7 +1542,7 @@ func TestIssue7749PrepareHttpRequestPersistsRefreshedToken(t *testing.T) {
 
 	store := newIssue7749MemoryStore()
 	manager := cliproxyauth.NewManager(store, nil, nil)
-	exec := newAntigravityExecutorUpstreamNonStream(&config.Config{})
+	exec := NewAntigravityExecutor(&config.Config{})
 	manager.RegisterExecutor(exec)
 
 	auth := &cliproxyauth.Auth{
@@ -1655,7 +1655,7 @@ func TestIssue7749PrepareRequestAuthProjectDiscoveryExcludesRequestProxy(t *test
 			}
 		})
 
-		exec := newAntigravityExecutorUpstreamNonStream(&config.Config{})
+		exec := NewAntigravityExecutor(&config.Config{})
 		prepared, errPrep := exec.PrepareRequestAuth(ctx, auth)
 		if errPrep != nil {
 			t.Fatalf("PrepareRequestAuth() error = %v", errPrep)
@@ -1698,7 +1698,7 @@ func TestIssue7749PrepareRequestAuthProjectDiscoveryExcludesRequestProxy(t *test
 		}))
 		defer globalProxy.Close()
 
-		exec := newAntigravityExecutorUpstreamNonStream(&config.Config{
+		exec := NewAntigravityExecutor(&config.Config{
 			SDKConfig: sdkconfig.SDKConfig{ProxyURL: globalProxy.URL},
 		})
 		authID := "ag-proj-proxy-7749-" + uuid.NewString()

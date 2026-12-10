@@ -20,7 +20,6 @@ import (
 
 	"github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/ojson"
-	internalantigravity "github.com/router-for-me/CLIProxyAPI/v8/internal/antigravity"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/antigravity"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/home"
@@ -895,15 +894,6 @@ func (e *AntigravityExecutor) PrepareRequestAuth(ctx context.Context, auth *clip
 		e.maybeRefreshAntigravityCreditsHint(ctx, updated, token)
 		return updated, nil
 	}
-	refresh := metaStringValue(updated.Metadata, "refresh_token")
-	parts := internalantigravity.ParseRefreshParts(refresh)
-	if parts.ManagedProjectID != "" {
-		if updated.Metadata == nil {
-			updated.Metadata = make(map[string]any)
-		}
-		updated.Metadata["project_id"] = parts.ManagedProjectID
-		return updated, nil
-	}
 
 	projectID, paidTierID, errProject := e.fetchAntigravityProjectIDWithTier(ctx, updated, token)
 	if errProject != nil {
@@ -1602,16 +1592,9 @@ func newAntigravityOAuthHTTPClient(ctx context.Context, cfg *config.Config, auth
 	defer func() { clientOut = httptransport.Decorate(ctx, clientOut) }()
 
 	client := helps.NewProxyAwareHTTPClient(httptransport.WithoutDecorator(ctx), cfg, auth, timeout)
-	if helps.IsDefaultBoundedTransport(client.Transport) {
-		// Upstream leaves Transport nil when no proxy applies; the fork's bounded
-		// default would otherwise hide antigravityBaseTransport from the refresh client.
-		client.Transport = nil
-	}
 	var base *http.Transport
 	if client.Transport != nil {
-		// The fork wraps proxy-aware transports in a streaming idle-timeout guard;
-		// look through it so the refresh client still owns a cloned *http.Transport.
-		transport, ok := helps.UnwrapStreamingIdleTimeout(client.Transport).(*http.Transport)
+		transport, ok := client.Transport.(*http.Transport)
 		if !ok {
 			// A custom non-*http.Transport RoundTripper owns its own protocol behavior.
 			return client, cleanup

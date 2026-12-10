@@ -278,7 +278,7 @@ func TestAntigravityThinkingGroupsHomeRetry(t *testing.T) {
 	manager := cliproxyauth.NewManager(nil, nil, nil)
 	manager.SetConfig(cfg)
 	manager.SetRetryConfig(0, time.Second, 2)
-	manager.RegisterExecutor(newAntigravityExecutorUpstreamNonStream(cfg))
+	manager.RegisterExecutor(NewAntigravityExecutor(cfg))
 	dispatch := &antigravityThinkingGroupsDispatcher{t: t, auths: []*cliproxyauth.Auth{first, second}}
 	manager.PublishHomeDispatch(dispatch, executionregistry.New(), 1)
 
@@ -358,7 +358,7 @@ func captureAntigravityThinkingGroupRequest(t *testing.T, cfg *config.Config, au
 		}
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(out)), Header: http.Header{"Content-Type": []string{contentType}}}, nil
 	}))
-	exec := newAntigravityExecutorUpstreamNonStream(cfg)
+	exec := NewAntigravityExecutor(cfg)
 	req := cliproxyexecutor.Request{Model: model, Payload: []byte(payload)}
 	opts := cliproxyexecutor.Options{SourceFormat: format, ResponseFormat: sdktranslator.FormatGemini, OriginalRequest: req.Payload}
 	if len(requested) > 0 {

@@ -260,7 +260,7 @@ func (s *PostgresStore) Save(ctx context.Context, auth *cliproxyauth.Auth) (stri
 	// Runtime updates must not recreate a disabled credential whose source file
 	// was deliberately removed. Login and migration callers explicitly mark the
 	// save when creating a missing disabled credential is intentional.
-	if auth.Disabled && !cliproxyauth.HasAuthCreationIntent(ctx) && !shouldPersistDisabledAuth(auth) {
+	if auth.Disabled && !cliproxyauth.HasAuthCreationIntent(ctx) {
 		if _, statErr := os.Stat(path); errors.Is(statErr, fs.ErrNotExist) {
 			return "", nil
 		}
@@ -273,9 +273,6 @@ func (s *PostgresStore) Save(ctx context.Context, auth *cliproxyauth.Auth) (stri
 		return "", fmt.Errorf("postgres store: create auth directory: %w", err)
 	}
 
-	// Fork: keep persisted primary_info aligned with the runtime Antigravity
-	// primary/handoff state for every backend write path.
-	syncPrimaryInfoMetadata(auth)
 	if handled, errCodex := cliproxyauth.PersistCodexAuthFile(ctx, path, auth); handled {
 		if errCodex != nil {
 			return "", errCodex
@@ -285,7 +282,6 @@ func (s *PostgresStore) Save(ctx context.Context, auth *cliproxyauth.Auth) (stri
 		case auth.Storage != nil:
 			if auth.Metadata == nil {
 				auth.Metadata = make(map[string]any)
-				syncPrimaryInfoMetadata(auth)
 			}
 			auth.Metadata["disabled"] = auth.Disabled
 			if setter, ok := auth.Storage.(interface{ SetMetadata(map[string]any) }); ok {

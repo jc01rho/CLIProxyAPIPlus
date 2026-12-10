@@ -3,7 +3,6 @@ package executor
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -140,27 +139,22 @@ func assertTask6FailedStream(t *testing.T, chunks <-chan cliproxyexecutor.Stream
 func assertTask6ZeroOutputStream(t *testing.T, chunks <-chan cliproxyexecutor.StreamChunk) {
 	t.Helper()
 	var output []byte
-	errCount := 0
+	errors := 0
 	for chunk := range chunks {
 		output = append(output, chunk.Payload...)
 		if chunk.Err != nil {
-			errCount++
+			errors++
 			status, okStatus := chunk.Err.(interface {
 				StatusCode() int
 				ErrorCode() string
 			})
-			// The fork's Antigravity empty-stream guard surfaces its own transient 502
-			// (antigravityEmptyStreamError) rather than the shared Gemini zero-output
-			// message, so assert the guard's typed error plus the machine-consumed retry
-			// contract (502 + transient-transport code) instead of either error's prose.
-			var emptyErr antigravityEmptyStreamError
-			if !okStatus || status.StatusCode() != http.StatusBadGateway || status.ErrorCode() != cliproxyauth.ErrorCodeTransientTransport || !errors.As(chunk.Err, &emptyErr) {
-				t.Fatalf("expected antigravity transient zero-output 502, got %T %v", chunk.Err, chunk.Err)
+			if !okStatus || status.StatusCode() != http.StatusBadGateway || status.ErrorCode() != cliproxyauth.ErrorCodeTransientTransport || chunk.Err.Error() != "upstream stream closed with zero output" {
+				t.Fatalf("expected transient zero-output 502, got %T %v", chunk.Err, chunk.Err)
 			}
 		}
 	}
-	if errCount != 1 || len(output) != 0 {
-		t.Fatalf("zero-output stream contract: errors=%d output=%q", errCount, output)
+	if errors != 1 || len(output) != 0 {
+		t.Fatalf("zero-output stream contract: errors=%d output=%q", errors, output)
 	}
 }
 

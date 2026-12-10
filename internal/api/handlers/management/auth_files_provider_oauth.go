@@ -277,8 +277,8 @@ func newMimocodeKeyName() string {
 }
 
 type antigravityOAuthService interface {
-	BuildAuthURL(state, redirectURI string, pkceCodes *antigravity.PKCECodes) string
-	ExchangeCodeForTokens(ctx context.Context, code, redirectURI, state string, pkceCodes *antigravity.PKCECodes) (*antigravity.TokenResponse, error)
+	BuildAuthURL(state, redirectURI string) string
+	ExchangeCodeForTokens(ctx context.Context, code, redirectURI string) (*antigravity.TokenResponse, error)
 	FetchUserInfo(ctx context.Context, accessToken string) (string, error)
 	FetchProjectID(ctx context.Context, accessToken string) (string, error)
 }
@@ -999,34 +999,37 @@ func (h *Handler) requestAntigravityToken(c *gin.Context, v8Login bool) {
 	cfg := h.oauthConfigWithProxy(sessionProxyURL)
 	authSvc := newAntigravityOAuthService(cfg)
 
-	pkceCodes, errPKCE := antigravity.GeneratePKCECodes()
-	if errPKCE != nil {
-		log.Errorf("Failed to generate PKCE codes: %v", errPKCE)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to generate PKCE codes"})
-		return
-	}
-	state, errState := antigravity.EncodeAntigravityState(pkceCodes.CodeVerifier, "")
+	state, errState := misc.GenerateRandomState()
 	if errState != nil {
 		log.Errorf("Failed to generate state parameter: %v", errState)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to generate state parameter"})
 		return
 	}
 
-	// Fork services carry PKCE through BuildAuthURL/ExchangeCodeForTokens. A V8
-	// login with a service that only exposes PKCE through the upstream optional
-	// interface uses that interface instead; the native AntigravityAuth keeps the
-	// fork wire format.
-	var pkceSvc antigravityPKCEOAuthService
-	if _, native := authSvc.(*antigravity.AntigravityAuth); v8Login && !native {
-		pkceSvc, _ = authSvc.(antigravityPKCEOAuthService)
+	var (
+		pkceSvc      antigravityPKCEOAuthService
+		supportsPKCE bool
+		pkceCodes    *antigravity.PKCECodes
+	)
+	if v8Login {
+		pkceSvc, supportsPKCE = authSvc.(antigravityPKCEOAuthService)
+		if supportsPKCE {
+			var errPKCE error
+			pkceCodes, errPKCE = antigravity.GeneratePKCECodes()
+			if errPKCE != nil {
+				log.Errorf("Failed to generate PKCE codes: %v", errPKCE)
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to generate PKCE codes"})
+				return
+			}
+		}
 	}
 
-	redirectURI := antigravity.RedirectURI
+	redirectURI := fmt.Sprintf("http://localhost:%d/oauth-callback", antigravity.CallbackPort)
 	var authURL string
-	if pkceSvc != nil {
+	if supportsPKCE {
 		authURL = pkceSvc.BuildAuthURLWithPKCE(state, redirectURI, pkceCodes.CodeChallenge)
 	} else {
-		authURL = authSvc.BuildAuthURL(state, redirectURI, pkceCodes)
+		authURL = authSvc.BuildAuthURL(state, redirectURI)
 	}
 
 	RegisterOAuthSessionWithProxy(state, "antigravity", sessionProxyURL)
@@ -1113,14 +1116,12 @@ func (h *Handler) requestAntigravityToken(c *gin.Context, v8Login bool) {
 			credentialCtx, cancel = context.WithTimeout(ctx, antigravity.OAuthLoginTimeout)
 			defer cancel()
 		}
-		var (
-			tokenResp *antigravity.TokenResponse
-			errToken  error
-		)
-		if pkceSvc != nil {
+		var tokenResp *antigravity.TokenResponse
+		var errToken error
+		if supportsPKCE {
 			tokenResp, errToken = pkceSvc.ExchangeCodeForTokensWithPKCE(credentialCtx, authCode, redirectURI, pkceCodes.CodeVerifier)
 		} else {
-			tokenResp, errToken = authSvc.ExchangeCodeForTokens(credentialCtx, authCode, redirectURI, state, pkceCodes)
+			tokenResp, errToken = authSvc.ExchangeCodeForTokens(credentialCtx, authCode, redirectURI)
 		}
 		if errToken != nil {
 			if !v8Login {

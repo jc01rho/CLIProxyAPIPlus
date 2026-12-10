@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -89,7 +88,7 @@ func TestAntigravityThinkingGroupsReviewCooldownUsesTarget(t *testing.T) {
 				}
 				return &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{"Retry-After": []string{"45"}}, Body: io.NopCloser(strings.NewReader(antigravityRateLimitNoRetryInfoBody))}, nil
 			}))
-			e := newAntigravityExecutorUpstreamNonStream(&config.Config{})
+			e := NewAntigravityExecutor(&config.Config{})
 			opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAI}
 			call := func(model, body string) {
 				t.Helper()
@@ -120,30 +119,6 @@ func TestAntigravityThinkingGroupsReviewCooldownUsesTarget(t *testing.T) {
 	}
 }
 
-// reviewCooldownRecorder captures the cooldown records the manager persists so
-// the test can assert the credential-wide deadline through exported state.
-type reviewCooldownRecorder struct {
-	mu      sync.Mutex
-	records []cliproxyauth.CooldownStateRecord
-}
-
-func (r *reviewCooldownRecorder) Load(context.Context) ([]cliproxyauth.CooldownStateRecord, error) {
-	return nil, nil
-}
-
-func (r *reviewCooldownRecorder) Save(_ context.Context, records []cliproxyauth.CooldownStateRecord) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.records = append([]cliproxyauth.CooldownStateRecord(nil), records...)
-	return nil
-}
-
-func (r *reviewCooldownRecorder) snapshot() []cliproxyauth.CooldownStateRecord {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return append([]cliproxyauth.CooldownStateRecord(nil), r.records...)
-}
-
 func TestAntigravityThinkingGroupsReviewLocalManagerCooldown(t *testing.T) {
 	client := newFakeAntigravityKVClient()
 	useFakeAntigravityKVClient(t, client, true, nil)
@@ -151,9 +126,7 @@ func TestAntigravityThinkingGroupsReviewLocalManagerCooldown(t *testing.T) {
 	cfg := &config.Config{}
 	manager := cliproxyauth.NewManager(nil, nil, nil)
 	manager.SetConfig(cfg)
-	cooldowns := &reviewCooldownRecorder{}
-	manager.SetCooldownStateStore(cooldowns)
-	manager.RegisterExecutor(newAntigravityExecutorUpstreamNonStream(cfg))
+	manager.RegisterExecutor(NewAntigravityExecutor(cfg))
 	registered, errRegister := manager.Register(t.Context(), auth)
 	if errRegister != nil {
 		t.Fatal(errRegister)
@@ -181,64 +154,12 @@ func TestAntigravityThinkingGroupsReviewLocalManagerCooldown(t *testing.T) {
 	if _, errExecute := manager.Execute(ctx, []string{"antigravity"}, req, opts); errExecute == nil || calls != 1 {
 		t.Fatalf("routed request did not exercise target cooldown: calls=%d err=%v", calls, errExecute)
 	}
-
-	// The cooldown is still recorded against the resolved target model, not the
-	// requested source model: only the thinking-group target carries a
-	// model-scoped state.
-	now := time.Now()
-	cooled, ok := manager.GetByID(auth.ID)
-	if !ok || cooled == nil {
-		t.Fatal("credential missing from manager")
-	}
-	targetCooling := false
-	for model, state := range cooled.ModelStates {
-		if state == nil || !state.Unavailable || !state.NextRetryAfter.After(now) {
-			continue
-		}
-		if strings.EqualFold(model, reviewLow) {
-			targetCooling = true
-			continue
-		}
-		if strings.EqualFold(model, reviewHigh) {
-			t.Fatalf("source model %s inherited the target cooldown", model)
-		}
-	}
-	if !targetCooling {
-		t.Fatalf("target model %s has no model-scoped cooldown: %+v", reviewLow, cooled.ModelStates)
-	}
-
-	// Fork contract (#85): a 429 on any Antigravity model blocks the whole
-	// account for at least an hour, so the source model can no longer be served
-	// on this credential even though its own model-scoped state is clean.
-	var accountBlock time.Duration
-	for _, record := range cooldowns.snapshot() {
-		if record.Model == "" {
-			accountBlock = record.CredentialRetryAfter.Sub(now)
-		}
-	}
-	if accountBlock < 59*time.Minute || accountBlock > 61*time.Minute {
-		t.Fatalf("account-wide cooldown = %v, want ~1h (#85)", accountBlock)
-	}
-
 	req.Payload = []byte(`{"messages":[{"role":"user","content":"hi"}]}`)
-	_, errSource := manager.Execute(ctx, []string{"antigravity"}, req, opts)
-	var sourceErr *cliproxyauth.Error
-	if !errors.As(errSource, &sourceErr) || sourceErr.Code != "auth_unavailable" {
-		t.Fatalf("source model was not refused by the account-wide block: %v", errSource)
+	if _, errExecute := manager.Execute(ctx, []string{"antigravity"}, req, opts); errExecute != nil {
+		t.Fatalf("source model was blocked by the target cooldown: %v", errExecute)
 	}
-	if calls != 1 {
-		t.Fatalf("source model still reached upstream during the account block: %d upstream calls", calls)
-	}
-	if after, _ := manager.GetByID(auth.ID); after != nil {
-		for model, state := range after.ModelStates {
-			if strings.EqualFold(model, reviewHigh) && state != nil && state.Unavailable {
-				t.Fatalf("source model %s was cooled down instead of the account", model)
-			}
-		}
-	}
-
 	req.Model = reviewLow
-	if _, errExecute := manager.Execute(ctx, []string{"antigravity"}, req, opts); errExecute == nil || calls != 1 {
+	if _, errExecute := manager.Execute(ctx, []string{"antigravity"}, req, opts); errExecute == nil || calls != 2 {
 		t.Fatalf("direct target escaped cooldown: calls=%d err=%v", calls, errExecute)
 	}
 }
@@ -535,11 +456,10 @@ func TestAntigravityThinkingGroupsReviewClaudeCreditsFallback(t *testing.T) {
 				}}
 			}
 			cfg := &config.Config{QuotaExceeded: config.QuotaExceeded{AntigravityCredits: tc.credits}}
-			e := newAntigravityExecutorUpstreamNonStream(cfg)
+			e := NewAntigravityExecutor(cfg)
 			manager := cliproxyauth.NewManager(nil, nil, nil)
 			manager.SetConfig(cfg)
 			manager.SetRetryConfig(0, 0, 1)
-			manager.SetAntigravityClaudeCreditsFallback(true) // upstream credits contract under test
 			manager.RegisterExecutor(e)
 			reg := registry.GetGlobalRegistry()
 			reg.RegisterClient(auth.ID, "antigravity", []*registry.ModelInfo{{ID: high}, {ID: low}})
@@ -597,7 +517,7 @@ func TestAntigravityThinkingGroupsReviewClaudeCreditsFallback(t *testing.T) {
 				t.Fatalf("unexpected retry or lost first upstream error: err=%v calls=%d", errExecute, len(attempts))
 			}
 			current, _ := manager.GetByID(auth.ID)
-			creditsEnabled := newAntigravityExecutorUpstreamNonStream(&config.Config{QuotaExceeded: config.QuotaExceeded{AntigravityCredits: true}})
+			creditsEnabled := NewAntigravityExecutor(&config.Config{QuotaExceeded: config.QuotaExceeded{AntigravityCredits: true}})
 			if _, errBlocked := creditsEnabled.Execute(t.Context(), current, req, opts); errBlocked == nil || len(attempts) != 0 {
 				t.Fatalf("ordinary request passed target cooldown: err=%v calls=%d", errBlocked, len(attempts))
 			}
@@ -619,7 +539,7 @@ func TestAntigravityThinkingGroupsReviewLegacyShortCooldownUsage(t *testing.T) {
 			if mode == "claude" {
 				model = "claude-review-high"
 			}
-			e := newAntigravityExecutorUpstreamNonStream(&config.Config{})
+			e := NewAntigravityExecutor(&config.Config{})
 			if errMark := markAntigravityShortCooldownRequired(t.Context(), auth, model, time.Now(), time.Minute); errMark != nil {
 				t.Fatal(errMark)
 			}
@@ -676,7 +596,7 @@ func TestAntigravityThinkingGroupsReviewHomeCooldownAndUsage(t *testing.T) {
 	manager := cliproxyauth.NewManager(nil, nil, nil)
 	manager.SetConfig(cfg)
 	manager.SetRetryConfig(0, time.Second, 2)
-	manager.RegisterExecutor(newAntigravityExecutorUpstreamNonStream(cfg))
+	manager.RegisterExecutor(NewAntigravityExecutor(cfg))
 	dispatch := &antigravityThinkingGroupsDispatcher{t: t, auths: []*cliproxyauth.Auth{blocked, next}}
 	manager.PublishHomeDispatch(dispatch, executionregistry.New(), 1)
 	blockedCapture := &antigravityUsageCapture{authID: blocked.ID, records: make(chan usage.Record, 8)}
@@ -772,7 +692,7 @@ func TestAntigravityThinkingGroupsReviewRefreshReselectsChangedGrant(t *testing.
 		}
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 	}))
-	e := newAntigravityExecutorUpstreamNonStream(&config.Config{})
+	e := NewAntigravityExecutor(&config.Config{})
 	const payload = `{"thinking":{"type":"adaptive"},"output_config":{"effort":"low"},"messages":[{"role":"user","content":"hi"}],"tools":[{"name":"web_search","type":"web_search_20250305"}]}`
 	req := cliproxyexecutor.Request{Model: reviewHigh, Payload: []byte(payload)}
 	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatClaude, ResponseFormat: sdktranslator.FormatGemini}
@@ -791,7 +711,7 @@ func TestAntigravityThinkingGroupsReviewRefusalPrecedesTokenRefresh(t *testing.T
 		t.Errorf("unexpected network request: %s", r.URL.Path)
 		return nil, errors.New("unexpected network request")
 	}))
-	e := newAntigravityExecutorUpstreamNonStream(&config.Config{})
+	e := NewAntigravityExecutor(&config.Config{})
 	req := cliproxyexecutor.Request{Model: reviewHigh, Payload: []byte(`{"reasoning_effort":"low","messages":[{"role":"user","content":[{"type":"file","file":{"file_id":"unavailable"}}]}]}`)}
 	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAI}
 	_, errExecute := e.Execute(ctx, auth, req, opts)
@@ -916,12 +836,6 @@ func TestAntigravityThinkingGroupsReviewClaudeCreditsFallbackCachedFinal5m(t *te
 			manager := cliproxyauth.NewManager(nil, nil, nil)
 			manager.SetConfig(cfg)
 			manager.SetRetryConfig(0, 0, 1)
-			// Fork contract (#21, shouldAttemptAntigravityCreditsFallbackForRoute): a Claude/GPT
-			// route never enters the credits retry unless this flag opts it in. This review
-			// exercises the final-3m cached-cooldown credits recovery on a Claude group, so it
-			// opts in like TestAntigravityThinkingGroupsReviewClaudeCreditsFallback. The default
-			// Claude-route credits exclusion is asserted in antigravity_model_family_test.go.
-			manager.SetAntigravityClaudeCreditsFallback(true)
 			manager.RegisterExecutor(e)
 			reg := registry.GetGlobalRegistry()
 			reg.RegisterClient(auth.ID, "antigravity", []*registry.ModelInfo{{ID: high}, {ID: low}})

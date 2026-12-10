@@ -4,14 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/MoeForge/moego/json"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/antigravity"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/browser"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
@@ -20,14 +18,6 @@ import (
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	log "github.com/sirupsen/logrus"
 )
-
-// AntigravityProjectInfo contains project ID and subscription tier info
-type AntigravityProjectInfo struct {
-	ProjectID string
-	TierID    string // "ultra", "pro", "standard", "free", or "unknown"
-	TierName  string // Display name from API (e.g., "Gemini Code Assist Pro")
-	IsPaid    bool   // true if tier is "pro" or "ultra"
-}
 
 // AntigravityAuthenticator implements OAuth login for the antigravity provider.
 type AntigravityAuthenticator struct{}
@@ -55,19 +45,21 @@ func (AntigravityAuthenticator) Login(ctx context.Context, cfg *config.Config, o
 		opts = &LoginOptions{}
 	}
 
-	callbackPort, redirectURI := resolveAntigravityOAuthCallback(opts.CallbackPort)
+	callbackPort := antigravity.CallbackPort
+	if opts.CallbackPort > 0 {
+		callbackPort = opts.CallbackPort
+	}
 
-	httpClient := util.SetProxy(&cfg.SDKConfig, &http.Client{})
-	authSvc := antigravity.NewAntigravityAuth(cfg, httpClient)
+	authSvc := antigravity.NewAntigravityAuth(cfg, nil)
+
+	state, err := misc.GenerateRandomState()
+	if err != nil {
+		return nil, fmt.Errorf("antigravity: failed to generate state: %w", err)
+	}
 
 	pkceCodes, errPKCE := antigravity.GeneratePKCECodes()
 	if errPKCE != nil {
 		return nil, fmt.Errorf("antigravity: failed to generate PKCE codes: %w", errPKCE)
-	}
-
-	state, errState := antigravity.EncodeAntigravityState(pkceCodes.CodeVerifier, "")
-	if errState != nil {
-		return nil, fmt.Errorf("antigravity: failed to generate state: %w", errState)
 	}
 
 	srv, port, cbChan, errServer := startAntigravityCallbackServer(callbackPort, state)
@@ -76,7 +68,8 @@ func (AntigravityAuthenticator) Login(ctx context.Context, cfg *config.Config, o
 	}
 	defer closeAntigravityCallbackServer(srv)
 
-	authURL := authSvc.BuildAuthURL(state, redirectURI, pkceCodes)
+	redirectURI := fmt.Sprintf("http://localhost:%d/oauth-callback", port)
+	authURL := authSvc.BuildAuthURLWithPKCE(state, redirectURI, pkceCodes.CodeChallenge)
 
 	if !opts.NoBrowser {
 		fmt.Println("Opening browser for antigravity authentication")
@@ -168,68 +161,7 @@ waitForCallback:
 	}
 
 	closeAntigravityCallbackServer(srv)
-	tokenResp, errToken := authSvc.ExchangeCodeForTokens(ctx, cbRes.Code, redirectURI, state, pkceCodes)
-	if errToken != nil {
-		return nil, fmt.Errorf("antigravity: token exchange failed: %w", errToken)
-	}
-
-	email := ""
-	if tokenResp.AccessToken != "" {
-		if fetched, errInfo := authSvc.FetchUserInfo(ctx, tokenResp.AccessToken); errInfo == nil && strings.TrimSpace(fetched) != "" {
-			email = strings.TrimSpace(fetched)
-		}
-	}
-
-	// Fetch project ID via loadCodeAssist.
-	projectID := ""
-	tierID := "unknown"
-	tierName := "Unknown"
-	tierIsPaid := false
-	if tokenResp.AccessToken != "" {
-		projectInfo, errProject := FetchAntigravityProjectInfo(ctx, tokenResp.AccessToken, httpClient)
-		if errProject != nil {
-			log.Warnf("antigravity: failed to fetch project info: %v", errProject)
-		} else {
-			projectID = projectInfo.ProjectID
-			tierID = projectInfo.TierID
-			tierName = projectInfo.TierName
-			tierIsPaid = projectInfo.IsPaid
-			log.Infof("antigravity: obtained project ID %s, tier %s", projectID, tierID)
-		}
-	}
-	if strings.TrimSpace(projectID) == "" {
-		return nil, fmt.Errorf("antigravity: project ID discovery returned empty project")
-	}
-
-	fmt.Println("Antigravity authentication successful")
-	if projectID != "" {
-		fmt.Printf("Using GCP project: %s\n", util.HideAPIKey(projectID))
-	}
-	auth := BuildAntigravityAuth(&AntigravityTokenResponse{
-		AccessToken:  tokenResp.AccessToken,
-		RefreshToken: tokenResp.RefreshToken,
-		ExpiresIn:    tokenResp.ExpiresIn,
-		TokenType:    tokenResp.TokenType,
-	}, email, projectID)
-	if auth == nil {
-		return nil, fmt.Errorf("antigravity: account email unavailable; cannot name credential")
-	}
-	auth.Metadata["tier_id"] = tierID
-	auth.Metadata["tier_name"] = tierName
-	auth.Metadata["tier_is_paid"] = tierIsPaid
-	auth.FileName = sanitizeAntigravityFileName(email)
-	auth.ID = auth.FileName
-	return auth, nil
-}
-
-// resolveAntigravityOAuthCallback always returns the Google-registered
-// localhost:51121 callback. Antigravity rejects any other redirect_uri, so
-// --oauth-callback-port is ignored when it differs from CallbackPort.
-func resolveAntigravityOAuthCallback(requestedPort int) (int, string) {
-	if requestedPort > 0 && requestedPort != antigravity.CallbackPort {
-		log.Warnf("antigravity: ignoring --oauth-callback-port %d; Google requires %s", requestedPort, antigravity.RedirectURI)
-	}
-	return antigravity.CallbackPort, antigravity.RedirectURI
+	return completeAntigravityLogin(ctx, authSvc, cbRes.Code, redirectURI, pkceCodes.CodeVerifier)
 }
 
 func closeAntigravityCallbackServer(srv *http.Server) {
@@ -292,61 +224,6 @@ func startAntigravityCallbackServer(port int, expectedState string) (*http.Serve
 	return srv, port, resultCh, nil
 }
 
-func sanitizeAntigravityFileName(email string) string {
-	if strings.TrimSpace(email) == "" {
-		return "antigravity.json"
-	}
-	replacer := strings.NewReplacer("@", "_", ".", "_")
-	return fmt.Sprintf("antigravity-%s.json", replacer.Replace(email))
-}
-
-func extractTierInfo(resp map[string]any) (tierID, tierName string, isPaid bool) {
-	var effectiveTier map[string]any
-	if pt, ok := resp["paidTier"].(map[string]any); ok && pt != nil {
-		effectiveTier = pt
-	} else if ct, ok := resp["currentTier"].(map[string]any); ok {
-		effectiveTier = ct
-	}
-
-	if effectiveTier == nil {
-		return "unknown", "Unknown", false
-	}
-
-	id, _ := effectiveTier["id"].(string)
-	name, _ := effectiveTier["name"].(string)
-
-	idLower := strings.ToLower(id)
-	nameLower := strings.ToLower(name)
-
-	// Check tier by ID first, then by name patterns
-	switch {
-	case strings.Contains(idLower, "ultra"):
-		return "ultra", name, true
-	case strings.Contains(idLower, "pro"):
-		return "pro", name, true
-	case strings.Contains(idLower, "standard"), strings.Contains(idLower, "free"):
-		return "free", name, false
-	// Check by tier name patterns when ID doesn't match
-	case strings.Contains(nameLower, "google one ai pro"):
-		// "Gemini Code Assist in Google One AI Pro" -> Pro tier
-		return "pro", name, true
-	case strings.Contains(nameLower, "for individuals"):
-		// "Gemini Code Assist for individuals" -> Free tier
-		return "free", name, false
-	default:
-		return id, name, false
-	}
-}
-
-// Antigravity API constants for project discovery
-const (
-	antigravityAPIEndpoint    = "https://cloudcode-pa.googleapis.com"
-	antigravityAPIVersion     = "v1internal"
-	antigravityAPIUserAgent   = "google-api-nodejs-client/9.15.1"
-	antigravityAPIClient      = "google-cloud-sdk vscode_cloudshelleditor/0.1"
-	antigravityClientMetadata = `{"ideType":"IDE_UNSPECIFIED","platform":"PLATFORM_UNSPECIFIED","pluginType":"GEMINI"}`
-)
-
 // FetchAntigravityProjectID exposes project discovery for external callers.
 func FetchAntigravityProjectID(ctx context.Context, accessToken string, httpClient *http.Client) (string, error) {
 	projectID, _, errFetch := FetchAntigravityProjectIDWithTier(ctx, accessToken, httpClient)
@@ -355,217 +232,9 @@ func FetchAntigravityProjectID(ctx context.Context, accessToken string, httpClie
 
 // FetchAntigravityProjectIDWithTier exposes project and paidTier discovery for external callers.
 func FetchAntigravityProjectIDWithTier(ctx context.Context, accessToken string, httpClient *http.Client) (string, string, error) {
-	// Request-time discovery uses the upstream loadCodeAssist/onboardUser path, which
-	// types HTTP failures (HTTPStatusError, ErrProjectIDNotFound) for cooldown and
-	// retry decisions (upstream issue 7751). FetchAntigravityProjectInfo stays the
-	// login-time path that also reports the subscription tier.
-	// The fork keeps discovery on the production endpoint (antigravityAPIEndpoint).
-	authSvc := antigravity.NewAntigravityAuth(&config.Config{}, httpClient).WithAPIEndpoint(antigravityAPIEndpoint)
+	cfg := &config.Config{}
+	authSvc := antigravity.NewAntigravityAuth(cfg, httpClient)
 	return authSvc.FetchProjectIDWithTier(ctx, accessToken)
-}
-
-// FetchAntigravityProjectInfo fetches project ID and tier info from the Antigravity API.
-func FetchAntigravityProjectInfo(ctx context.Context, accessToken string, httpClient *http.Client) (*AntigravityProjectInfo, error) {
-	loadReqBody := map[string]any{
-		"metadata": map[string]string{
-			"ideType":    "ANTIGRAVITY",
-			"platform":   "PLATFORM_UNSPECIFIED",
-			"pluginType": "GEMINI",
-		},
-	}
-
-	rawBody, errMarshal := json.Marshal(loadReqBody)
-	if errMarshal != nil {
-		return nil, fmt.Errorf("marshal request body: %w", errMarshal)
-	}
-
-	endpointURL := fmt.Sprintf("%s/%s:loadCodeAssist", antigravityAPIEndpoint, antigravityAPIVersion)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpointURL, strings.NewReader(string(rawBody)))
-	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
-	}
-	req.Header.Set("Authorization", "Bearer "+accessToken)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", antigravityAPIUserAgent)
-	req.Header.Set("X-Goog-Api-Client", antigravityAPIClient)
-	req.Header.Set("Client-Metadata", antigravityClientMetadata)
-
-	resp, errDo := httpClient.Do(req)
-	if errDo != nil {
-		return nil, fmt.Errorf("execute request: %w", errDo)
-	}
-	defer func() {
-		if errClose := resp.Body.Close(); errClose != nil {
-			log.Errorf("antigravity loadCodeAssist: close body error: %v", errClose)
-		}
-	}()
-
-	bodyBytes, errRead := io.ReadAll(resp.Body)
-	if errRead != nil {
-		return nil, fmt.Errorf("read response: %w", errRead)
-	}
-
-	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return nil, &antigravity.HTTPStatusError{
-			StatusCodeValue: resp.StatusCode,
-			Message:         fmt.Sprintf("request failed with status %d: %s", resp.StatusCode, strings.TrimSpace(string(bodyBytes))),
-		}
-	}
-
-	var loadResp map[string]any
-	if errDecode := json.Unmarshal(bodyBytes, &loadResp); errDecode != nil {
-		return nil, fmt.Errorf("decode response: %w", errDecode)
-	}
-
-	tierID, tierName, isPaid := extractTierInfo(loadResp)
-
-	projectID := ""
-	if id, ok := loadResp["cloudaicompanionProject"].(string); ok {
-		projectID = strings.TrimSpace(id)
-	}
-	if projectID == "" {
-		if projectMap, ok := loadResp["cloudaicompanionProject"].(map[string]any); ok {
-			if id, okID := projectMap["id"].(string); okID {
-				projectID = strings.TrimSpace(id)
-			}
-		}
-	}
-
-	if projectID == "" {
-		onboardTierID := "legacy-tier"
-		if tiers, okTiers := loadResp["allowedTiers"].([]any); okTiers {
-			for _, rawTier := range tiers {
-				tier, okTier := rawTier.(map[string]any)
-				if !okTier {
-					continue
-				}
-				if isDefault, okDefault := tier["isDefault"].(bool); okDefault && isDefault {
-					if id, okID := tier["id"].(string); okID && strings.TrimSpace(id) != "" {
-						onboardTierID = strings.TrimSpace(id)
-						break
-					}
-				}
-			}
-		}
-
-		projectID, err = antigravityOnboardUser(ctx, accessToken, onboardTierID, httpClient)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	return &AntigravityProjectInfo{
-		ProjectID: projectID,
-		TierID:    tierID,
-		TierName:  tierName,
-		IsPaid:    isPaid,
-	}, nil
-}
-
-// antigravityOnboardUser attempts to fetch the project ID via onboardUser by polling for completion.
-// It returns an empty string when the operation times out or completes without a project ID.
-func antigravityOnboardUser(ctx context.Context, accessToken, tierID string, httpClient *http.Client) (string, error) {
-	if httpClient == nil {
-		httpClient = http.DefaultClient
-	}
-	fmt.Println("Antigravity: onboarding user...", tierID)
-	requestBody := map[string]any{
-		"tierId": tierID,
-		"metadata": map[string]string{
-			"ideType":    "ANTIGRAVITY",
-			"platform":   "PLATFORM_UNSPECIFIED",
-			"pluginType": "GEMINI",
-		},
-	}
-
-	rawBody, errMarshal := json.Marshal(requestBody)
-	if errMarshal != nil {
-		return "", fmt.Errorf("marshal request body: %w", errMarshal)
-	}
-
-	maxAttempts := 5
-	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		log.Debugf("Polling attempt %d/%d", attempt, maxAttempts)
-
-		reqCtx := ctx
-		var cancel context.CancelFunc
-		if reqCtx == nil {
-			reqCtx = context.Background()
-		}
-		reqCtx, cancel = context.WithTimeout(reqCtx, 30*time.Second)
-
-		endpointURL := fmt.Sprintf("%s/%s:onboardUser", antigravityAPIEndpoint, antigravityAPIVersion)
-		req, errRequest := http.NewRequestWithContext(reqCtx, http.MethodPost, endpointURL, strings.NewReader(string(rawBody)))
-		if errRequest != nil {
-			cancel()
-			return "", fmt.Errorf("create request: %w", errRequest)
-		}
-		req.Header.Set("Authorization", "Bearer "+accessToken)
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("User-Agent", antigravityAPIUserAgent)
-		req.Header.Set("X-Goog-Api-Client", antigravityAPIClient)
-		req.Header.Set("Client-Metadata", antigravityClientMetadata)
-
-		resp, errDo := httpClient.Do(req)
-		if errDo != nil {
-			cancel()
-			return "", fmt.Errorf("execute request: %w", errDo)
-		}
-
-		bodyBytes, errRead := io.ReadAll(resp.Body)
-		if errClose := resp.Body.Close(); errClose != nil {
-			log.Errorf("close body error: %v", errClose)
-		}
-		cancel()
-
-		if errRead != nil {
-			return "", fmt.Errorf("read response: %w", errRead)
-		}
-
-		if resp.StatusCode == http.StatusOK {
-			var data map[string]any
-			if errDecode := json.Unmarshal(bodyBytes, &data); errDecode != nil {
-				return "", fmt.Errorf("decode response: %w", errDecode)
-			}
-
-			if done, okDone := data["done"].(bool); okDone && done {
-				projectID := ""
-				if responseData, okResp := data["response"].(map[string]any); okResp {
-					switch projectValue := responseData["cloudaicompanionProject"].(type) {
-					case map[string]any:
-						if id, okID := projectValue["id"].(string); okID {
-							projectID = strings.TrimSpace(id)
-						}
-					case string:
-						projectID = strings.TrimSpace(projectValue)
-					}
-				}
-
-				if projectID != "" {
-					log.Infof("Successfully fetched project_id: %s", projectID)
-					return projectID, nil
-				}
-
-				return "", fmt.Errorf("no project_id in response")
-			}
-
-			time.Sleep(2 * time.Second)
-			continue
-		}
-
-		responsePreview := strings.TrimSpace(string(bodyBytes))
-		if len(responsePreview) > 500 {
-			responsePreview = responsePreview[:500]
-		}
-
-		responseErr := responsePreview
-		if len(responseErr) > 200 {
-			responseErr = responseErr[:200]
-		}
-		return "", fmt.Errorf("http %d: %s", resp.StatusCode, responseErr)
-	}
-
-	return "", nil
 }
 
 // AntigravityDefaultCallbackPort is the default local port used for Antigravity OAuth loopback callbacks.
@@ -585,9 +254,9 @@ func AntigravityDefaultCallbackURI() string {
 	return fmt.Sprintf("http://localhost:%d/oauth-callback", AntigravityDefaultCallbackPort)
 }
 
-// AntigravityUserAgent returns the canonical User-Agent string Antigravity requests send: the agy CLI identity.
+// AntigravityUserAgent returns the canonical User-Agent string used by the Antigravity Hub family.
 func AntigravityUserAgent() string {
-	return misc.AntigravityCLIUserAgent()
+	return misc.AntigravityUserAgent()
 }
 
 // StartAntigravityVersionUpdater starts background refresh for the Antigravity Hub version
@@ -651,8 +320,7 @@ func ExchangeAntigravityCodeWithPKCE(ctx context.Context, code, redirectURI, cod
 		redirectURI = AntigravityDefaultCallbackURI()
 	}
 	authSvc := antigravity.NewAntigravityAuth(nil, httpClient)
-	// The fork keeps the cortexkit token-exchange wire format; an empty verifier is omitted.
-	tokenResp, errExchange := authSvc.ExchangeCodeForTokens(ctx, code, redirectURI, "", &antigravity.PKCECodes{CodeVerifier: codeVerifier})
+	tokenResp, errExchange := authSvc.ExchangeCodeForTokensWithPKCE(ctx, code, redirectURI, codeVerifier)
 	if errExchange != nil {
 		return nil, errExchange
 	}
@@ -670,17 +338,8 @@ func ExchangeAntigravityCodeWithPKCE(ctx context.Context, code, redirectURI, cod
 
 // FetchAntigravityUserInfo retrieves the user email address using the given access token.
 func FetchAntigravityUserInfo(ctx context.Context, accessToken string, httpClient *http.Client) (string, error) {
-	authSvc := antigravity.NewAntigravityAuth(antigravityHeadlessConfig(), httpClient)
+	authSvc := antigravity.NewAntigravityAuth(nil, httpClient)
 	return authSvc.FetchUserInfo(ctx, accessToken)
-}
-
-// antigravityHeadlessConfig points the headless API at upstream's v2 userinfo
-// endpoint; interactive login retains the native client's v1 endpoint and
-// operator-configured overrides.
-func antigravityHeadlessConfig() *config.Config {
-	return &config.Config{OAuthEndpointOverrides: map[string]config.OAuthEndpointConfig{
-		"antigravity": {UserinfoURL: "https://www.googleapis.com/oauth2/v2/userinfo"},
-	}}
 }
 
 // BuildAntigravityAuth constructs an in-memory *coreauth.Auth object from token credentials and metadata.
@@ -747,7 +406,7 @@ func CompleteAntigravityOAuthWithPKCE(ctx context.Context, code, redirectURI, co
 	if strings.TrimSpace(redirectURI) == "" {
 		redirectURI = AntigravityDefaultCallbackURI()
 	}
-	return completeAntigravityLogin(ctx, antigravity.NewAntigravityAuth(antigravityHeadlessConfig(), httpClient), code, redirectURI, codeVerifier)
+	return completeAntigravityLogin(ctx, antigravity.NewAntigravityAuth(nil, httpClient), code, redirectURI, codeVerifier)
 }
 
 func completeAntigravityLogin(ctx context.Context, authSvc *antigravity.AntigravityAuth, code, redirectURI, codeVerifier string) (*coreauth.Auth, error) {
@@ -757,7 +416,7 @@ func completeAntigravityLogin(ctx context.Context, authSvc *antigravity.Antigrav
 	ctx, cancel := context.WithTimeout(ctx, antigravity.OAuthLoginTimeout)
 	defer cancel()
 
-	token, errExchange := authSvc.ExchangeCodeForTokens(ctx, code, redirectURI, "", &antigravity.PKCECodes{CodeVerifier: codeVerifier})
+	token, errExchange := authSvc.ExchangeCodeForTokensWithPKCE(ctx, code, redirectURI, codeVerifier)
 	if errExchange != nil {
 		return nil, fmt.Errorf("antigravity: token exchange failed: %w", errExchange)
 	}

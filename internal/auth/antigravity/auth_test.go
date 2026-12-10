@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -25,67 +24,8 @@ func (f roundTripperFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 	return f(req)
 }
 
-func TestBuildAuthURLMatchesReferenceQueryOrder(t *testing.T) {
-	auth := NewAntigravityAuth(nil, nil)
-	got := auth.BuildAuthURL("state value", "http://localhost:51121/oauth-callback", &PKCECodes{CodeChallenge: "challenge/value"})
-	want := AuthEndpoint + "?" + "client_id=" + ClientID + "&response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A51121%2Foauth-callback&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcloud-platform+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fuserinfo.email+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fuserinfo.profile+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Faicode+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcclog+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fexperimentsandconfigs&code_challenge=challenge%2Fvalue&code_challenge_method=S256&state=state+value&access_type=offline&prompt=consent"
-	if got != want {
-		t.Fatalf("auth URL = %q, want %q", got, want)
-	}
-}
-
-func TestExchangeCodeForTokensMatchesReferenceBodyAndHeaders(t *testing.T) {
-	var gotBody string
-	auth := NewAntigravityAuth(nil, &http.Client{Transport: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
-		body, err := io.ReadAll(req.Body)
-		if err != nil {
-			t.Fatalf("read body: %v", err)
-		}
-		gotBody = string(body)
-		if got := req.Header.Get("Content-Type"); got != "application/x-www-form-urlencoded;charset=UTF-8" {
-			t.Fatalf("Content-Type = %q", got)
-		}
-		if got := req.Header.Get("Accept"); got != "*/*" {
-			t.Fatalf("Accept = %q", got)
-		}
-		if got := req.Header.Get("Accept-Encoding"); got != "gzip, deflate, br" {
-			t.Fatalf("Accept-Encoding = %q", got)
-		}
-		if got := req.Header.Get("User-Agent"); got != GeminicliUserAgent {
-			t.Fatalf("User-Agent = %q", got)
-		}
-		return jsonResponse(`{"access_token":"access","refresh_token":"refresh","expires_in":3600,"token_type":"Bearer"}`), nil
-	})})
-
-	if _, err := auth.ExchangeCodeForTokens(context.Background(), "code value", "http://localhost:51121/oauth-callback", "", &PKCECodes{CodeVerifier: "verifier/value"}); err != nil {
-		t.Fatalf("ExchangeCodeForTokens error: %v", err)
-	}
-	want := "client_id=" + ClientID + "&client_secret=" + ClientSecret + "&code=code+value&grant_type=authorization_code&redirect_uri=http%3A%2F%2Flocalhost%3A51121%2Foauth-callback&code_verifier=verifier%2Fvalue"
-	if gotBody != want {
-		t.Fatalf("body = %q, want %q", gotBody, want)
-	}
-}
-
-func TestExchangeCodeForTokensMasksSensitiveErrorBody(t *testing.T) {
-	auth := NewAntigravityAuth(nil, &http.Client{Transport: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: http.StatusBadRequest, Body: io.NopCloser(strings.NewReader(`client_secret=secret-client&code_verifier=secret-verifier&error=invalid_grant`)), Header: make(http.Header), Request: req}, nil
-	})})
-
-	_, err := auth.ExchangeCodeForTokens(context.Background(), "code", "http://localhost:51121/oauth-callback", "", &PKCECodes{CodeVerifier: "verifier"})
-	if err == nil {
-		t.Fatal("expected exchange error")
-	}
-	errText := err.Error()
-	if strings.Contains(errText, "secret-client") || strings.Contains(errText, "secret-verifier") {
-		t.Fatalf("error leaked sensitive value: %s", errText)
-	}
-	if !strings.Contains(errText, "secr...ient") || !strings.Contains(errText, "secr...fier") {
-		t.Fatalf("error did not preserve masked diagnostics: %s", errText)
-	}
-}
-
 func TestBuildAuthURLIncludesAICodeScope(t *testing.T) {
-	parsedURL, err := url.Parse(NewAntigravityAuth(nil, nil).BuildAuthURL("state", "http://localhost/callback", &PKCECodes{CodeChallenge: "challenge"}))
+	parsedURL, err := url.Parse(NewAntigravityAuth(nil, nil).BuildAuthURL("state", "http://localhost/callback"))
 	if err != nil {
 		t.Fatalf("parse auth URL: %v", err)
 	}
@@ -194,7 +134,13 @@ func assertLoadCodeAssistHeaders(t *testing.T, req *http.Request) {
 	if got := req.Header.Get("X-Goog-Api-Client"); got != "" {
 		t.Fatalf("X-Goog-Api-Client = %q, want empty", got)
 	}
-	assertAgyCLIUserAgent(t, req)
+	userAgent := req.Header.Get("User-Agent")
+	if !strings.HasPrefix(userAgent, "antigravity/hub/") {
+		t.Fatalf("User-Agent = %q", userAgent)
+	}
+	if strings.Contains(userAgent, "google-api-nodejs-client/") {
+		t.Fatalf("User-Agent = %q", userAgent)
+	}
 }
 
 func assertOnboardUserHeaders(t *testing.T, req *http.Request) {
@@ -208,17 +154,12 @@ func assertOnboardUserHeaders(t *testing.T, req *http.Request) {
 	if got := req.Header.Get("X-Goog-Api-Client"); got != "" {
 		t.Fatalf("X-Goog-Api-Client = %q, want empty", got)
 	}
-	assertAgyCLIUserAgent(t, req)
-}
-
-func assertAgyCLIUserAgent(t *testing.T, req *http.Request) {
-	t.Helper()
 	userAgent := req.Header.Get("User-Agent")
-	if !strings.HasPrefix(userAgent, "antigravity/cli/1.5.23 (aidev_client; os_type=") || !strings.HasSuffix(userAgent, "; cl=1035033525; auth_method=consumer)") {
+	if !strings.HasPrefix(userAgent, "antigravity/hub/") {
 		t.Fatalf("User-Agent = %q", userAgent)
 	}
 	if strings.Contains(userAgent, "google-api-nodejs-client/") {
-		t.Fatalf("User-Agent = %q, want agy CLI UA without nodejs suffix", userAgent)
+		t.Fatalf("User-Agent = %q, want pure-Go Hub UA without nodejs suffix", userAgent)
 	}
 }
 
@@ -395,24 +336,6 @@ func jsonResponse(body string) *http.Response {
 		StatusCode: http.StatusOK,
 		Header:     make(http.Header),
 		Body:       io.NopCloser(strings.NewReader(body)),
-	}
-}
-
-func TestRedirectURIMatchesRegisteredCallbackPort(t *testing.T) {
-	want := fmt.Sprintf("http://localhost:%d/oauth-callback", CallbackPort)
-	if RedirectURI != want {
-		t.Fatalf("RedirectURI = %q, want %q", RedirectURI, want)
-	}
-	if CallbackPort != 51121 {
-		t.Fatalf("CallbackPort = %d, want 51121", CallbackPort)
-	}
-}
-
-func TestBuildAuthURLDefaultsToRegisteredRedirectURI(t *testing.T) {
-	auth := NewAntigravityAuth(nil, nil)
-	got := auth.BuildAuthURL("state", "", &PKCECodes{CodeChallenge: "challenge"})
-	if !strings.Contains(got, "redirect_uri=http%3A%2F%2Flocalhost%3A51121%2Foauth-callback") {
-		t.Fatalf("auth URL missing registered redirect: %s", got)
 	}
 }
 
@@ -1494,8 +1417,8 @@ func TestClaimAICodeBankedQuotaReset(t *testing.T) {
 			if got := req.Header.Get("Content-Type"); got != "application/json" {
 				t.Fatalf("Content-Type = %q", got)
 			}
-			if got := req.Header.Get("User-Agent"); !strings.HasPrefix(got, "antigravity/cli/") {
-				t.Fatalf("User-Agent = %q, want agy CLI UA", got)
+			if got := req.Header.Get("User-Agent"); !strings.HasPrefix(got, "antigravity/hub/") {
+				t.Fatalf("User-Agent = %q", got)
 			}
 			if got := req.Header.Get("X-Goog-Api-Client"); !strings.HasPrefix(got, "gl-go/") {
 				t.Fatalf("X-Goog-Api-Client = %q, want gl-go/ prefix", got)
@@ -1906,8 +1829,8 @@ func TestOnboardUserSinglePostAndLROGetPolling(t *testing.T) {
 				if got := req.Header.Get("X-Goog-Api-Client"); got != "" {
 					t.Fatalf("GET X-Goog-Api-Client = %q, want omitted", got)
 				}
-				if got := req.Header.Get("User-Agent"); !strings.HasPrefix(got, "antigravity/cli/") || strings.Contains(got, "google-api-nodejs-client/") {
-					t.Fatalf("GET User-Agent = %q, want agy CLI UA", got)
+				if got := req.Header.Get("User-Agent"); !strings.HasPrefix(got, "antigravity/hub/") || strings.Contains(got, "google-api-nodejs-client/") {
+					t.Fatalf("GET User-Agent = %q, want pure-Go Hub UA", got)
 				}
 				if n < 2 {
 					return jsonResponse(`{"done":false,"name":"operations/onboard-op-42"}`), nil

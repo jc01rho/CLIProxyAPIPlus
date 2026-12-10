@@ -671,7 +671,7 @@ func TestClaimAICodeBankedQuotaResetProbe(t *testing.T) {
 		if seenAuth != "Bearer aicode-claim-tok" || seenProj != "qp-claim-1" || seenCT != "application/json" {
 			t.Fatalf("headers: auth=%q proj=%q ct=%q", seenAuth, seenProj, seenCT)
 		}
-		if !strings.HasPrefix(seenUA, "antigravity/cli/") || !strings.HasPrefix(seenAPIClient, "gl-go/") {
+		if !strings.HasPrefix(seenUA, "antigravity/hub/") || !strings.HasPrefix(seenAPIClient, "gl-go/") {
 			t.Fatalf("client headers: ua=%q apiClient=%q", seenUA, seenAPIClient)
 		}
 		if !strings.Contains(seenBody, `"resetId":"rst-1"`) || !strings.Contains(seenBody, `"requestId":"req-claim-1"`) {

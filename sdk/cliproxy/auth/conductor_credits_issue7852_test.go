@@ -86,9 +86,6 @@ func newIssue7852CreditsManager(t *testing.T, authID, model string) (*Manager, *
 
 	exec := &issue7852CreditsExecutor{}
 	m := NewManager(nil, nil, nil)
-	// Fork rule: Claude/GPT routes skip the Antigravity credits retry by default
-	// (antigravityClaudeOrGPTRoute). This fixture tests the upstream contract.
-	m.SetAntigravityClaudeCreditsFallback(true) // upstream credits contract under test
 	m.SetConfig(&internalconfig.Config{
 		QuotaExceeded: internalconfig.QuotaExceeded{AntigravityCredits: true},
 	})

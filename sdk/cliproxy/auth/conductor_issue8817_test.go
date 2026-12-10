@@ -385,7 +385,6 @@ func TestIssue8817_IsAuthBlockedByQuotaOrAuthHonorsAuthLevelBlocksWithOtherModel
 
 	t.Run("single_model_429_aggregate_does_not_block_unrelated_sibling_model", func(t *testing.T) {
 		manager := NewManager(nil, &RoundRobinSelector{}, nil)
-		disableAntigravityQuotaAccountBlock(manager)
 		cred := &Auth{
 			ID:       "auth-8817-single-model-429",
 			Provider: "antigravity",
@@ -436,7 +435,6 @@ func TestIssue8817_IsAuthBlockedByQuotaOrAuthHonorsAuthLevelBlocksWithOtherModel
 
 	t.Run("credential_transient_503_then_model_429_preserves_healthy_model_binding", func(t *testing.T) {
 		manager := NewManager(nil, &RoundRobinSelector{}, nil)
-		disableAntigravityQuotaAccountBlock(manager)
 		cred := &Auth{
 			ID:       "auth-8817-cred-503-model-429",
 			Provider: "antigravity",
@@ -497,7 +495,6 @@ func TestIssue8817_IsAuthBlockedByQuotaOrAuthHonorsAuthLevelBlocksWithOtherModel
 
 	t.Run("credential_forced_503_then_model_429_preserves_healthy_model_binding", func(t *testing.T) {
 		manager := NewManager(nil, &RoundRobinSelector{}, nil)
-		disableAntigravityQuotaAccountBlock(manager)
 		cred := &Auth{
 			ID:       "auth-8817-forced-503-model-429",
 			Provider: "antigravity",

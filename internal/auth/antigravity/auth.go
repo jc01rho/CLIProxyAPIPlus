@@ -4,6 +4,8 @@ package antigravity
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -24,7 +26,6 @@ import (
 	"github.com/MoeForge/moego/base64"
 	"github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/ojson"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/oauthform"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/misc"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
@@ -45,13 +46,6 @@ type userInfo struct {
 	Email         string `json:"email"`
 	ID            string `json:"id"`
 	VerifiedEmail *bool  `json:"verified_email"`
-}
-
-// antigravityState is the reconstructed PKCE state returned from the OAuth
-// provider's redirect. The reference cortexkit client uses the same shape.
-type antigravityState struct {
-	Index     string `json:"index"` // PKCE verifier – kept as "index" for compatibility with the reference client's decode path
-	ProjectId string `json:"projectId"`
 }
 
 const (
@@ -158,30 +152,14 @@ func (e *HTTPStatusError) ResponseBody() []byte {
 
 // AntigravityAuth handles Antigravity OAuth authentication
 type AntigravityAuth struct {
+	platform               string
 	httpClient             *http.Client
-	cfg                    *config.Config
-	apiEndpoint            string
 	endpointMu             sync.RWMutex
 	endpointURL            string
 	authMode               string
 	onboardPollIntervalSet bool
 	onboardPollInterval    time.Duration
 	onboardMaxPollAttempts int
-}
-
-// WithAPIEndpoint routes project discovery (loadCodeAssist/onboardUser) to
-// endpoint instead of DailyAPIEndpoint. The fork discovers projects on the
-// production Cloud Code endpoint.
-func (o *AntigravityAuth) WithAPIEndpoint(endpoint string) *AntigravityAuth {
-	o.apiEndpoint = strings.TrimRight(strings.TrimSpace(endpoint), "/")
-	return o
-}
-
-func (o *AntigravityAuth) apiBaseURL() string {
-	if o != nil && o.apiEndpoint != "" {
-		return o.apiEndpoint
-	}
-	return DailyAPIEndpoint
 }
 
 // SetAuthMode records the effective Antigravity auth_mode (for example
@@ -370,11 +348,11 @@ func (o *AntigravityAuth) onboardPollingConfig() (time.Duration, int) {
 	return interval, maxAttempts
 }
 
-func onboardingBaseURLsForEndpoint(endpoint, fallback string) []string {
-	if normalized, ok := ValidateAntigravityDynamicEndpointURL(endpoint); ok && normalized != fallback {
-		return []string{normalized, fallback}
+func onboardingBaseURLsForEndpoint(endpoint string) []string {
+	if normalized, ok := ValidateAntigravityDynamicEndpointURL(endpoint); ok && normalized != DailyAPIEndpoint {
+		return []string{normalized, DailyAPIEndpoint}
 	}
-	return []string{fallback}
+	return []string{DailyAPIEndpoint}
 }
 
 // noRedirectHTTPClient returns a shallow copy of client with automatic HTTP
@@ -1010,38 +988,11 @@ func NewAntigravityAuth(cfg *config.Config, httpClient *http.Client) *Antigravit
 		cfg = &config.Config{}
 	}
 	if httpClient != nil {
-		return &AntigravityAuth{httpClient: httpClient, cfg: cfg}
+		return &AntigravityAuth{httpClient: httpClient, platform: cfg.Antigravity.UserAgentPlatform}
 	}
 	return &AntigravityAuth{
-		httpClient: newAntigravityAuthHTTPClient(cfg), cfg: cfg,
+		httpClient: newAntigravityAuthHTTPClient(cfg), platform: cfg.Antigravity.UserAgentPlatform,
 	}
-}
-
-func (o *AntigravityAuth) tokenEndpoint() string {
-	if o.cfg != nil {
-		if ep := o.cfg.GetOAuthEndpointOverride("antigravity").TokenURL; ep != "" {
-			return ep
-		}
-	}
-	return TokenEndpoint
-}
-
-func (o *AntigravityAuth) authEndpoint() string {
-	if o.cfg != nil {
-		if ep := o.cfg.GetOAuthEndpointOverride("antigravity").AuthorizeURL; ep != "" {
-			return ep
-		}
-	}
-	return AuthEndpoint
-}
-
-func (o *AntigravityAuth) userinfoEndpoint() string {
-	if o.cfg != nil {
-		if ep := o.cfg.GetOAuthEndpointOverride("antigravity").UserinfoURL; ep != "" {
-			return ep
-		}
-	}
-	return UserInfoEndpoint
 }
 
 // newAntigravityAuthHTTPClient returns an isolated HTTP/1.1 no-ALPN client for
@@ -1087,11 +1038,11 @@ func newAntigravityAuthHTTPClient(cfg *config.Config) *http.Client {
 }
 
 func (o *AntigravityAuth) shortUserAgent() string {
-	return misc.AntigravityRequestUserAgent("")
+	return misc.AntigravityUserAgentForPlatform(o.platform)
 }
 
 func (o *AntigravityAuth) onboardUserAgent() string {
-	return misc.AntigravityOnboardUserUserAgent("")
+	return misc.AntigravityOnboardUserUserAgent(o.shortUserAgent())
 }
 
 func extractCloudaicompanionProject(data map[string]any) string {
@@ -1142,125 +1093,57 @@ func defaultAntigravityTierID(loadResp map[string]any) string {
 	return "free-tier"
 }
 
-// BuildAuthURL generates the OAuth authorization URL.
-//
-// state is opaque from the caller's perspective — for PKCE flows it is expected
-// to be the base64url(JSON) state produced by EncodeAntigravityState which
-// embeds the PKCE verifier and optional projectId, matching the cortexkit
-// reference client.
-//
-// redirectURI is the local OAuth callback URI to embed in the request.
-//
-// pkceCodes is required for Google OAuth on public clients; pass nil only when
-// running against a custom authorization server that does not require PKCE.
-func (o *AntigravityAuth) BuildAuthURL(state, redirectURI string, pkceCodes *PKCECodes) string {
-	return o.BuildAuthURLWithPKCE(state, redirectURI, pkceCodeChallenge(pkceCodes))
+// PKCECodes holds a PKCE code verifier and its S256 challenge.
+type PKCECodes struct {
+	CodeVerifier  string
+	CodeChallenge string
 }
 
-// BuildAuthURLWithPKCE generates the OAuth authorization URL in the cortexkit
-// reference query order. When codeChallenge is non-empty, it attaches PKCE S256
-// parameters (code_challenge and code_challenge_method=S256).
+// GeneratePKCECodes generates a cryptographically random RFC 7636 PKCE verifier
+// and its base64url-encoded SHA-256 challenge.
+func GeneratePKCECodes() (*PKCECodes, error) {
+	raw := make([]byte, 96)
+	if _, errRand := rand.Read(raw); errRand != nil {
+		return nil, fmt.Errorf("antigravity pkce: generate random bytes: %w", errRand)
+	}
+	verifier := base64.RawURLEncoding.EncodeToString(raw)
+	digest := sha256.Sum256([]byte(verifier))
+	challenge := base64.RawURLEncoding.EncodeToString(digest[:])
+	return &PKCECodes{
+		CodeVerifier:  verifier,
+		CodeChallenge: challenge,
+	}, nil
+}
+
+// BuildAuthURL generates the OAuth authorization URL without PKCE parameters.
+func (o *AntigravityAuth) BuildAuthURL(state, redirectURI string) string {
+	return o.BuildAuthURLWithPKCE(state, redirectURI, "")
+}
+
+// BuildAuthURLWithPKCE generates the OAuth authorization URL. When codeChallenge
+// is non-empty, it attaches PKCE S256 parameters (code_challenge and code_challenge_method=S256).
 func (o *AntigravityAuth) BuildAuthURLWithPKCE(state, redirectURI, codeChallenge string) string {
 	if strings.TrimSpace(redirectURI) == "" {
-		redirectURI = RedirectURI
+		redirectURI = fmt.Sprintf("http://localhost:%d/oauth-callback", CallbackPort)
 	}
-	pairs := []oauthform.Pair{
-		{Key: "client_id", Value: ClientID},
-		{Key: "response_type", Value: "code"},
-		{Key: "redirect_uri", Value: redirectURI},
-		{Key: "scope", Value: strings.Join(Scopes, " ")},
-	}
+	params := url.Values{}
+	params.Set("access_type", "offline")
+	params.Set("client_id", ClientID)
+	params.Set("prompt", "consent")
+	params.Set("redirect_uri", redirectURI)
+	params.Set("response_type", "code")
+	params.Set("scope", strings.Join(Scopes, " "))
+	params.Set("state", state)
 	if trimmedChallenge := strings.TrimSpace(codeChallenge); trimmedChallenge != "" {
-		pairs = append(pairs,
-			oauthform.Pair{Key: "code_challenge", Value: trimmedChallenge},
-			oauthform.Pair{Key: "code_challenge_method", Value: "S256"},
-		)
+		params.Set("code_challenge", trimmedChallenge)
+		params.Set("code_challenge_method", "S256")
 	}
-	pairs = append(pairs,
-		oauthform.Pair{Key: "state", Value: state},
-		oauthform.Pair{Key: "access_type", Value: "offline"},
-		oauthform.Pair{Key: "prompt", Value: "consent"},
-	)
-	return o.authEndpoint() + "?" + oauthform.Encode(pairs...)
+	return AuthEndpoint + "?" + params.Encode()
 }
 
-func pkceCodeChallenge(pkceCodes *PKCECodes) string {
-	if pkceCodes == nil {
-		return ""
-	}
-	return pkceCodes.CodeChallenge
-}
-
-// ExchangeCodeForTokens exchanges authorization code for access and refresh tokens.
-//
-// state must be the value originally passed to BuildAuthURL. For PKCE flows
-// the state encodes the verifier; this function decodes the state and sends
-// the code_verifier in the token POST body, matching the cortexkit
-// reference client.
-//
-// When state does not carry a PKCE verifier (legacy flows), pkceCodes can be
-// passed explicitly to provide the code_verifier directly. When neither carries
-// a verifier, code_verifier is omitted.
-func (o *AntigravityAuth) ExchangeCodeForTokens(ctx context.Context, code, redirectURI, state string, pkceCodes *PKCECodes) (*TokenResponse, error) {
-	verifier := ""
-	if decoded, ok := DecodeAntigravityState(state); ok {
-		verifier = decoded.Index
-	}
-	if verifier == "" && pkceCodes != nil {
-		verifier = pkceCodes.CodeVerifier
-	}
-
-	// Field order mirrors cortexkit/antigravity-auth exchangeAntigravity():
-	// client_id, client_secret, code, grant_type, redirect_uri, code_verifier.
-	pairs := []oauthform.Pair{
-		{Key: "client_id", Value: ClientID},
-		{Key: "client_secret", Value: ClientSecret},
-		{Key: "code", Value: code},
-		{Key: "grant_type", Value: "authorization_code"},
-		{Key: "redirect_uri", Value: redirectURI},
-	}
-	if verifier != "" {
-		pairs = append(pairs, oauthform.Pair{Key: "code_verifier", Value: verifier})
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, o.tokenEndpoint(), strings.NewReader(oauthform.Encode(pairs...)))
-	if err != nil {
-		return nil, fmt.Errorf("antigravity token exchange: create request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded;charset=UTF-8")
-	req.Header.Set("Accept", "*/*")
-	req.Header.Set("Accept-Encoding", "gzip, deflate, br")
-	req.Header.Set("User-Agent", GeminicliUserAgent)
-
-	resp, errDo := noRedirectHTTPClient(o.httpClient).Do(req)
-	if errDo != nil {
-		return nil, fmt.Errorf("antigravity token exchange: execute request: %w", errDo)
-	}
-	defer func() {
-		if errClose := resp.Body.Close(); errClose != nil {
-			log.Errorf("antigravity token exchange: close body error: %v", errClose)
-		}
-	}()
-
-	bodyBytes, errRead := readAntigravityOAuthResponseBody(resp)
-	if errRead != nil {
-		return nil, fmt.Errorf("antigravity token exchange: read response: %w", errRead)
-	}
-	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		body := strings.TrimSpace(string(bodyBytes))
-		msg := fmt.Sprintf("antigravity token exchange: request failed: status %d", resp.StatusCode)
-		if body != "" {
-			masked := truncateUTF8Bytes(body, maxAntigravityAuthErrorMessageBytes)
-			msg = fmt.Sprintf("antigravity token exchange: request failed: status %d: %s", resp.StatusCode, oauthform.MaskSensitive(masked))
-		}
-		return nil, &HTTPStatusError{StatusCodeValue: resp.StatusCode, Message: msg, RetryAfterValue: retryAfterFromHeaders(resp.Header)}
-	}
-
-	var token TokenResponse
-	if errDecode := json.Unmarshal(bodyBytes, &token); errDecode != nil {
-		return nil, fmt.Errorf("antigravity token exchange: decode response: %w", errDecode)
-	}
-	return &token, nil
+// ExchangeCodeForTokens exchanges an authorization code for access and refresh tokens.
+func (o *AntigravityAuth) ExchangeCodeForTokens(ctx context.Context, code, redirectURI string) (*TokenResponse, error) {
+	return o.ExchangeCodeForTokensWithPKCE(ctx, code, redirectURI, "")
 }
 
 // ExchangeCodeForTokensWithPKCE exchanges an authorization code for access and refresh tokens,
@@ -1276,7 +1159,7 @@ func (o *AntigravityAuth) ExchangeCodeForTokensWithPKCE(ctx context.Context, cod
 		data.Set("code_verifier", trimmedVerifier)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, o.tokenEndpoint(), strings.NewReader(data.Encode()))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, TokenEndpoint, strings.NewReader(data.Encode()))
 	if err != nil {
 		return nil, fmt.Errorf("antigravity token exchange: create request: %w", err)
 	}
@@ -1344,12 +1227,12 @@ func (o *AntigravityAuth) fetchUserInfo(ctx context.Context, accessToken string,
 	if accessToken == "" {
 		return userInfo{}, fmt.Errorf("antigravity userinfo: missing access token")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, o.userinfoEndpoint(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, UserInfoEndpoint, nil)
 	if err != nil {
 		return userInfo{}, fmt.Errorf("antigravity userinfo: create request: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+accessToken)
-	req.Header.Set("User-Agent", GeminicliUserAgent)
+	req.Header.Set("User-Agent", o.shortUserAgent())
 
 	resp, errDo := noRedirectHTTPClient(o.httpClient).Do(req)
 	if errDo != nil {
@@ -1585,9 +1468,8 @@ func (o *AntigravityAuth) doLoadCodeAssist(ctx context.Context, accessToken, clo
 		_ = doc.Set("cloudaicompanionProject", trimmedProject)
 	}
 
-	// Always discover against the fixed (or fork-configured) endpoint so a broken
-	// dynamic endpoint cannot wedge future discovery.
-	endpointURL := fmt.Sprintf("%s/%s:loadCodeAssist", o.apiBaseURL(), APIVersion)
+	// Always discover against the fixed endpoint so a broken dynamic endpoint cannot wedge future discovery.
+	endpointURL := fmt.Sprintf("%s/%s:loadCodeAssist", DailyAPIEndpoint, APIVersion)
 	req, errReq := http.NewRequestWithContext(ctx, http.MethodPost, endpointURL, strings.NewReader(doc.String()))
 	if errReq != nil {
 		return nil, fmt.Errorf("create request: %w", errReq)
@@ -1837,7 +1719,7 @@ func (o *AntigravityAuth) onboardUserWithEndpoint(ctx context.Context, accessTok
 	opCtx, cancelOp := context.WithTimeout(ctx, onboardUserOperationTimeout)
 	defer cancelOp()
 
-	baseURLs := onboardingBaseURLsForEndpoint(dynamicEndpoint, o.apiBaseURL())
+	baseURLs := onboardingBaseURLsForEndpoint(dynamicEndpoint)
 	var lastErr error
 	for i, baseURL := range baseURLs {
 		projectID, fallbackEligible, errOnboard := o.onboardUserAtBaseURL(opCtx, accessToken, baseURL, userAgent, rawBody)
@@ -1969,40 +1851,6 @@ func (o *AntigravityAuth) doOnboardOperationRequest(ctx context.Context, method,
 		return nil, nil, false, fmt.Errorf("decode response: %w", errDecode)
 	}
 	return data, bodyBytes, false, nil
-}
-
-// EncodeAntigravityState produces a base64url-encoded JSON blob containing the
-// PKCE verifier and the optional project id, matching the cortexkit reference
-// client's state encoding. Exposed as a public function for callers that need
-// to mint a state token before invoking BuildAuthURL.
-func EncodeAntigravityState(verifier, projectID string) (string, error) {
-	payload := antigravityState{Index: verifier, ProjectId: projectID}
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return "", fmt.Errorf("antigravity encode state: %w", err)
-	}
-	return base64.RawURLEncoding.EncodeToString(raw), nil
-}
-
-// DecodeAntigravityState parses a state value produced by EncodeAntigravityState
-// and returns the embedded PKCE verifier and project id. The boolean result is
-// false if the state is empty, malformed, or uses an unexpected shape.
-func DecodeAntigravityState(state string) (antigravityState, bool) {
-	state = strings.TrimSpace(state)
-	if state == "" {
-		return antigravityState{}, false
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(state)
-	if err != nil {
-		// The state may be a plain random token from a non-PKCE flow; treat it
-		// as "no embedded verifier" rather than failing the parse.
-		return antigravityState{}, false
-	}
-	var decoded antigravityState
-	if errDecode := json.Unmarshal(raw, &decoded); errDecode != nil {
-		return antigravityState{}, false
-	}
-	return decoded, true
 }
 
 func parseCompletedOnboardOperation(data map[string]any) (string, bool, error) {

@@ -2,22 +2,20 @@ package antigravity
 
 import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/misc"
 	"net/http"
+	"runtime"
+	"strings"
 	"testing"
 )
 
-// The fork sends the agy CLI identity (host os/arch) on every request, so the
-// configured user-agent platform must not change the default request UA.
 func TestConfiguredHubPlatform(t *testing.T) {
-	for _, platform := range []string{"", "windows/amd64", "host"} {
+	for _, tc := range []struct{ platform, os, arch string }{{"", "darwin", "arm64"}, {"windows/amd64", "windows", "amd64"}, {"host", runtime.GOOS, runtime.GOARCH}} {
 		cfg := &config.Config{}
-		cfg.Antigravity.UserAgentPlatform = platform
+		cfg.Antigravity.UserAgentPlatform = tc.platform
 		svc := NewAntigravityAuth(cfg, &http.Client{})
-		want := misc.AntigravityCLIUserAgent()
 		for _, ua := range []string{svc.shortUserAgent(), svc.onboardUserAgent()} {
-			if ua != want {
-				t.Errorf("platform=%q UA=%q want=%q", platform, ua, want)
+			if !strings.Contains(ua, "os_type="+tc.os+"; arch="+tc.arch) {
+				t.Errorf("platform=%q UA=%q", tc.platform, ua)
 			}
 		}
 	}

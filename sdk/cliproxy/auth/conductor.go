@@ -226,20 +226,13 @@ type Manager struct {
 	pendingCooldownStateStore CooldownStateStore
 	executors                 map[string]ProviderExecutor
 	executorRevisions         map[string]uint64
-	// antigravityClaudeCreditsFallback re-enables the upstream Antigravity credits
-	// retry for Claude/GPT routes. Fork default (false): those routes never borrow
-	// another account's credits; see antigravityClaudeOrGPTRoute.
-	antigravityClaudeCreditsFallback atomic.Bool
-	selector                         Selector
-	hook                             *hookChain
-	resultPolicy                     atomic.Pointer[resultPolicyHolder]
-	mu                               sync.RWMutex
-	selectorMu                       sync.Mutex
-	configCooldownMu                 sync.Mutex
-	syncSchedulerMu                  sync.Mutex
-	// antigravityHandoffStrikes counts consecutive handoff-class failures of a
-	// primary antigravity credential, keyed by auth ID. Guarded by mu.
-	antigravityHandoffStrikes map[string]int
+	selector                  Selector
+	hook                      *hookChain
+	resultPolicy              atomic.Pointer[resultPolicyHolder]
+	mu                        sync.RWMutex
+	selectorMu                sync.Mutex
+	configCooldownMu          sync.Mutex
+	syncSchedulerMu           sync.Mutex
 	// executionSeq stamps upstream dispatches with a monotonic sequence used
 	// to reject cooldown clears from executions dispatched before the cooldown.
 	executionSeq                atomic.Uint64

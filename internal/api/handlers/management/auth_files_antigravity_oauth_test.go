@@ -27,11 +27,11 @@ type stubAntigravityProjectOAuthService struct {
 	identityFn func(context.Context, string) (string, string, error)
 }
 
-func (s *stubAntigravityProjectOAuthService) BuildAuthURL(state, _ string, _ *antigravity.PKCECodes) string {
+func (s *stubAntigravityProjectOAuthService) BuildAuthURL(state, _ string) string {
 	return "https://accounts.google.com/o/oauth2/v2/auth?state=" + state
 }
 
-func (s *stubAntigravityProjectOAuthService) ExchangeCodeForTokens(_ context.Context, code, _, _ string, _ *antigravity.PKCECodes) (*antigravity.TokenResponse, error) {
+func (s *stubAntigravityProjectOAuthService) ExchangeCodeForTokens(_ context.Context, code, _ string) (*antigravity.TokenResponse, error) {
 	return &antigravity.TokenResponse{
 		AccessToken:  "ag-access-" + code,
 		RefreshToken: "ag-refresh-" + code,

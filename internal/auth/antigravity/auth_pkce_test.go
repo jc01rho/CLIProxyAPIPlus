@@ -110,7 +110,7 @@ func TestAntigravityAuthURLAndExchangePKCES256(t *testing.T) {
 	}
 
 	// Backward-compatible wrapper must omit PKCE parameters.
-	legacyURL, errLegacy := url.Parse(authSvc.BuildAuthURL(state, "", nil))
+	legacyURL, errLegacy := url.Parse(authSvc.BuildAuthURL(state, ""))
 	if errLegacy != nil {
 		t.Fatalf("url.Parse(BuildAuthURL) error: %v", errLegacy)
 	}
@@ -178,7 +178,7 @@ func TestAntigravityAuthURLAndExchangePKCES256(t *testing.T) {
 
 	// Backward-compatible ExchangeCodeForTokens omits code_verifier.
 	capturedForm = nil
-	if _, errLegacyEx := exchangeSvc.ExchangeCodeForTokens(context.Background(), "auth-code-legacy", redirectURI, "", nil); errLegacyEx != nil {
+	if _, errLegacyEx := exchangeSvc.ExchangeCodeForTokens(context.Background(), "auth-code-legacy", redirectURI); errLegacyEx != nil {
 		t.Fatalf("ExchangeCodeForTokens() error: %v", errLegacyEx)
 	}
 	if _, hasVerifier := capturedForm["code_verifier"]; hasVerifier {

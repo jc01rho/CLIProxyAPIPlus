@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
@@ -71,87 +70,41 @@ func antigravityGroundingUserAgent(auth *cliproxyauth.Auth, cfgs ...*config.Conf
 	return misc.AntigravityRequestUserAgent(configured)
 }
 
-// antigravityGroundingTransportKey identifies the HTTP/1.1 clone built from a
-// source transport. Long-lived sources (credential pools, context RoundTripper)
-// are keyed by identity. Sources NewProxyAwareHTTPClient rebuilds on every call
-// are keyed by what determines them instead, so their clones are reused: the
-// process-default bounded transport by its tuned header timeout, and an unpooled
-// proxy (including "direct") by a digest of its proxy URL, which keeps the
-// credentials a proxy URL may carry out of the key.
-type antigravityGroundingTransportKey struct {
-	source                *http.Transport
-	proxyScope            string
-	responseHeaderTimeout time.Duration
-}
-
-var antigravityGroundingTransports = NewTransportCache[antigravityGroundingTransportKey](DefaultTransportCacheCapacity)
-
-func newAntigravityGroundingHTTP11Client(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth) *http.Client {
+func newAntigravityGroundingHTTP11Client(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth) (*http.Client, func()) {
 	client := NewProxyAwareHTTPClient(httptransport.WithoutDecorator(ctx), cfg, auth, 0)
 	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
-	// NewProxyAwareHTTPClient wraps most transports in a streaming-idle-timeout
-	// decorator, which hides the concrete *http.Transport from a raw assertion.
-	// Unwrap it first, otherwise a context-provided transport keeps advertising
-	// h2 over ALPN and breaks the Antigravity HTTP/1.1 fingerprint.
-	processDefault := IsDefaultBoundedTransport(client.Transport)
-	transport := UnwrapStreamingIdleTimeout(client.Transport)
-	contextTransport, _ := ctx.Value("cliproxy.roundtripper").(http.RoundTripper)
-	proxyURL := effectiveProxyURL(ctx, cfg, auth)
-	_, credentialPool := resolveProxyPoolSettings(auth)
-	unpooledProxy := proxyURL != "" && !credentialPool && transport != contextTransport
-	if transport == nil {
+	if client.Transport == nil {
 		if defaultTr, ok := http.DefaultTransport.(*http.Transport); ok && defaultTr != nil {
-			transport = defaultTr
+			client.Transport = defaultTr.Clone()
 		} else {
-			transport = &http.Transport{}
+			client.Transport = &http.Transport{}
 		}
 	}
-	if tr, ok := transport.(*http.Transport); ok && tr != nil {
-		key := antigravityGroundingTransportKey{source: tr, responseHeaderTimeout: tr.ResponseHeaderTimeout}
-		switch {
-		case processDefault:
-			key.source = nil
-		case unpooledProxy:
-			key.source = nil
-			key.proxyScope = proxyPoolSecretScope("proxy:", proxyURL)
-		}
-		cloned, errGet := antigravityGroundingTransports.Get(key, func() (*http.Transport, error) {
-			return antigravityGroundingHTTP11Transport(tr), nil
-		})
-		if errGet == nil {
-			// The rewriteUri body is read with io.ReadAll, so the idle-timeout guard
-			// is installed even when the source transport carried none (direct or
-			// credential pools), keeping a stalled body from blocking forever.
-			client.Transport = withStreamingIdleTimeout(cloned)
+	cleanup := func() {}
+	if tr, ok := client.Transport.(*http.Transport); ok && tr != nil {
+		cloned := tr.Clone()
+		cloned.Protocols = nil
+		cloned.ForceAttemptHTTP2 = false
+		cloned.TLSNextProto = make(map[string]func(authority string, c *tls.Conn) http.RoundTripper)
+		if cloned.TLSClientConfig == nil {
+			cloned.TLSClientConfig = &tls.Config{}
 		} else {
-			log.WithError(errGet).Debug("antigravity grounding url: cache HTTP/1.1 transport failed")
+			cloned.TLSClientConfig = cloned.TLSClientConfig.Clone()
 		}
+		cloned.TLSClientConfig.NextProtos = nil
+		if cloned.MaxIdleConnsPerHost >= 0 && cloned.MaxIdleConnsPerHost < antigravityGroundingMaxConcurrency {
+			cloned.MaxIdleConnsPerHost = antigravityGroundingMaxConcurrency
+		}
+		if cloned.MaxConnsPerHost <= 0 || cloned.MaxConnsPerHost > antigravityGroundingMaxConcurrency {
+			cloned.MaxConnsPerHost = antigravityGroundingMaxConcurrency
+		}
+		client.Transport = cloned
+		cleanup = cloned.CloseIdleConnections
 	}
-	return httptransport.Decorate(ctx, client)
-}
-
-// antigravityGroundingHTTP11Transport clones source with HTTP/2 and ALPN
-// disabled so rewriteUri keeps the Antigravity HTTP/1.1 wire fingerprint.
-func antigravityGroundingHTTP11Transport(source *http.Transport) *http.Transport {
-	cloned := source.Clone()
-	cloned.Protocols = nil
-	cloned.ForceAttemptHTTP2 = false
-	cloned.TLSNextProto = make(map[string]func(authority string, c *tls.Conn) http.RoundTripper)
-	if cloned.TLSClientConfig == nil {
-		cloned.TLSClientConfig = &tls.Config{}
-	} else {
-		cloned.TLSClientConfig = cloned.TLSClientConfig.Clone()
-	}
-	cloned.TLSClientConfig.NextProtos = nil
-	if cloned.MaxIdleConnsPerHost >= 0 && cloned.MaxIdleConnsPerHost < antigravityGroundingMaxConcurrency {
-		cloned.MaxIdleConnsPerHost = antigravityGroundingMaxConcurrency
-	}
-	if cloned.MaxConnsPerHost <= 0 || cloned.MaxConnsPerHost > antigravityGroundingMaxConcurrency {
-		cloned.MaxConnsPerHost = antigravityGroundingMaxConcurrency
-	}
-	return cloned
+	client = httptransport.Decorate(ctx, client)
+	return client, cleanup
 }
 
 func resolveAntigravityGroundingURLViaRewriteURI(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth, baseURL, accessToken, rawURL string) string {
@@ -167,7 +120,8 @@ func resolveAntigravityGroundingURLViaRewriteURI(ctx context.Context, cfg *confi
 	if cached, ok := antigravityGroundingURLCache.Get(cacheKey); ok && cached != "" {
 		return cached
 	}
-	client := newAntigravityGroundingHTTP11Client(ctx, cfg, auth)
+	client, cleanup := newAntigravityGroundingHTTP11Client(ctx, cfg, auth)
+	defer cleanup()
 	resolved := resolveAntigravityGroundingURLViaRewriteURIWithClient(ctx, client, trimmedBase, trimmedToken, antigravityGroundingUserAgent(auth, cfg), rawURL)
 	if resolved != "" && resolved != rawURL {
 		antigravityGroundingURLCache.Set(cacheKey, resolved)
@@ -372,16 +326,21 @@ func ResolveAntigravityGroundingURLsWithTokenDoc(ctx context.Context, cfg *confi
 	}
 
 	if len(uncached) > 0 {
-		var client *http.Client
+		var (
+			client  *http.Client
+			cleanup func()
+		)
 		userAgent := antigravityGroundingUserAgent(auth, cfg)
 		if useRewriteURI {
-			client = newAntigravityGroundingHTTP11Client(ctx, cfg, auth)
+			client, cleanup = newAntigravityGroundingHTTP11Client(ctx, cfg, auth)
 		} else {
 			client = NewProxyAwareHTTPClient(ctx, cfg, auth, 0)
 			client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
 				return http.ErrUseLastResponse
 			}
+			cleanup = func() {}
 		}
+		defer cleanup()
 
 		resolveOne := func(rawURI string) string {
 			if useRewriteURI {

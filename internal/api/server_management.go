@@ -244,6 +244,7 @@ func (s *Server) registerManagementRoutes() {
 		mgmt.GET("/kimi-ai-auth-url", s.mgmt.RequestKimiAIToken)
 		mgmt.GET("/xai-auth-url", s.mgmt.RequestXAIToken)
 		mgmt.GET("/meta-auth-url", s.mgmt.RequestMetaToken)
+		mgmt.GET("/google-ultra-auth-url", s.mgmt.RequestGoogleUltraToken)
 		mgmt.GET("/cline-auth-url", s.mgmt.RequestClineToken)
 		mgmt.GET("/cursor-auth-url", s.mgmt.RequestCursorToken)
 		mgmt.GET("/kilo-auth-url", s.mgmt.RequestKiloToken)

@@ -321,7 +321,6 @@ func (m *Manager) registerLocked(ctx context.Context, auth *Auth, releaseMutatio
 	auth.ClearFileSnapshot()
 	authClone := auth.Clone()
 	m.auths[auth.ID] = authClone
-	antigravityReconcileChanged := m.reconcileSoleAntigravityPrimaryLocked("")
 	m.notifyAuthChangeLocked(auth.ID)
 	// Snapshot before unlocking: MarkResult mutates the published auth in place.
 	var schedulerSnapshot *Auth
@@ -335,19 +334,9 @@ func (m *Manager) registerLocked(ctx context.Context, auth *Auth, releaseMutatio
 	}
 	if m.scheduler != nil {
 		m.scheduler.upsertAuth(schedulerSnapshot)
-		for _, changed := range antigravityReconcileChanged {
-			if changed.ID != auth.ID {
-				m.scheduler.upsertAuth(changed.Clone())
-			}
-		}
 	}
 	m.structuralEpoch.Add(1)
 	m.queueRefreshReschedule(auth.ID)
-	for _, changed := range antigravityReconcileChanged {
-		if changed.ID != auth.ID {
-			_ = m.persist(ctx, changed)
-		}
-	}
 	m.hook.OnAuthRegistered(ctx, auth.Clone())
 	if cooldownStateChanged {
 		m.persistCooldownStates(context.Background())
@@ -473,21 +462,9 @@ func (m *Manager) finishAuthUpdate(ctx context.Context, committed *Auth, effects
 	}
 	if m.scheduler != nil {
 		m.scheduler.upsertAuth(effects.schedulerSnapshot)
-		for _, changed := range effects.reconciled {
-			if changed.ID != committed.ID {
-				m.scheduler.upsertAuth(changed.Clone())
-			}
-		}
 	}
 	m.structuralEpoch.Add(1)
 	m.queueRefreshReschedule(committed.ID)
-	if effects.persistReconciled {
-		for _, changed := range effects.reconciled {
-			if changed.ID != committed.ID {
-				_ = m.persist(ctx, changed)
-			}
-		}
-	}
 	if effects.forgetWeighted {
 		m.forgetWeightedAuthUpTo(committed.ID, effects.forgetEpoch, effects.forgetGen)
 	}
@@ -498,11 +475,9 @@ func (m *Manager) finishAuthUpdate(ctx context.Context, committed *Auth, effects
 }
 
 // authUpdateEffects carries snapshots from the locked commit to the unlocked
-// side-effect phase, including fork-only Antigravity primary/standby changes.
+// side-effect phase.
 type authUpdateEffects struct {
 	schedulerSnapshot *Auth
-	reconciled        []*Auth
-	persistReconciled bool
 	persistCooldown   bool
 	forgetWeighted    bool
 	forgetEpoch       uint64
@@ -956,20 +931,11 @@ func (m *Manager) updateInternalLockedWithOptions(ctx context.Context, base, aut
 	auth.ClearFileSnapshot()
 	authClone := auth.Clone()
 	m.auths[auth.ID] = authClone
-	preferredID := ""
-	if existing != nil && existing.Disabled && !auth.Disabled && strings.EqualFold(strings.TrimSpace(auth.Provider), "antigravity") {
-		preferredID = auth.ID
-	}
-	antigravityReconcileChanged := m.reconcileSoleAntigravityPrimaryLocked(preferredID)
 	m.notifyAuthChangeLocked(auth.ID)
 	// Snapshot before unlocking: MarkResult mutates the published auth in place.
 	if m.scheduler != nil {
 		effects.schedulerSnapshot = authClone.Clone()
 	}
-	for _, changed := range antigravityReconcileChanged {
-		effects.reconciled = append(effects.reconciled, changed.Clone())
-	}
-	effects.persistReconciled = !persistMetaMint
 	effects.persistCooldown = cooldownStateChanged
 	effects.forgetWeighted = authClone.Disabled ||
 		authClone.Status == StatusDisabled ||

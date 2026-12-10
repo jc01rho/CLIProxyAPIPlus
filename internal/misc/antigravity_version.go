@@ -24,11 +24,6 @@ const (
 	// newer models for clients below 2.23.0, so this floor must stay at or above
 	// that version.
 	antigravityFallbackVersion = "2.37.0"
-	// AntigravityCLIVersion and AntigravityCLIChangeList are the agy CLI build the
-	// reference client (cortexkit/antigravity-auth fingerprint.ts AGY_CLI_VERSION,
-	// AGY_CLI_CHANGE_LIST) reports in every User-Agent.
-	AntigravityCLIVersion      = "1.5.23"
-	AntigravityCLIChangeList   = "1035033525"
 	antigravityHubPlatform     = "os_type=darwin; arch=arm64"
 	antigravityVersionCacheTTL = 6 * time.Hour
 	antigravityFetchTimeout    = 10 * time.Second
@@ -249,50 +244,16 @@ func antigravityEffectiveVersion() string {
 	return version
 }
 
-// antigravityCLIPlatform and antigravityCLIArch spell the host the way
-// fingerprint.ts normalizeHarnessPlatform/normalizeHarnessArch do: win32 becomes
-// windows, x64 amd64 and ia32 386, and Go's GOOS/GOARCH already use those names.
-func antigravityCLIPlatform() string {
-	if runtime.GOOS == "" {
-		return "unknown"
-	}
-	return runtime.GOOS
-}
+// AntigravityUserAgent returns the User-Agent string used by the Antigravity Hub family.
+func AntigravityUserAgent() string { return AntigravityUserAgentForPlatform("") }
 
-func antigravityCLIArch() string {
-	if runtime.GOARCH == "" {
-		return "unknown"
-	}
-	return runtime.GOARCH
-}
-
-// AntigravityCLIUserAgent returns the agy CLI User-Agent the reference client
-// sends on every request, including the host OS and architecture.
-func AntigravityCLIUserAgent() string {
-	return "antigravity/cli/" + AntigravityCLIVersion + " (aidev_client; os_type=" + antigravityCLIPlatform() +
-		"; arch=" + antigravityCLIArch() + "; cl=" + AntigravityCLIChangeList + "; auth_method=consumer)"
-}
-
-// AntigravityUserAgent returns the User-Agent string Antigravity requests default to.
-func AntigravityUserAgent() string {
-	return AntigravityCLIUserAgent()
-}
-
-// AntigravityHubUserAgent returns the Antigravity Hub identity. No request path
-// sends it by default any more: every Antigravity request, model discovery and
-// quota RPCs included, carries the agy CLI identity cortexkit/antigravity-auth
-// sends. It stays for operators who pin a Hub identity per auth.
-func AntigravityHubUserAgent() string { return AntigravityUserAgentForPlatform("") }
-
-// AntigravityUserAgentForPlatform returns the Antigravity Hub User-Agent for a platform.
-// "host" resolves to the runtime host; an empty platform keeps the default label.
 func AntigravityUserAgentForPlatform(platform string) string {
 	version, changelist := resolveAntigravityHubVersionAndChangelist(AntigravityLatestVersion())
 	platformLabel := antigravityHubPlatform
 	if platform == "host" {
 		platform = runtime.GOOS + "/" + runtime.GOARCH
 	}
-	if osName, arch, ok := strings.Cut(platform, "/"); ok && osName != "" && arch != "" && !strings.Contains(arch, "/") {
+	if osName, arch, ok := strings.Cut(platform, "/"); ok {
 		platformLabel = "os_type=" + osName + "; arch=" + arch
 	}
 	metadata := "aidev_client; " + platformLabel
@@ -306,10 +267,6 @@ func isAntigravityFamilyUserAgent(lower string) bool {
 	return strings.HasPrefix(lower, "antigravity/hub/") || strings.HasPrefix(lower, "antigravity/")
 }
 
-// antigravityBaseUserAgent resolves the User-Agent a request sends: an
-// operator-configured per-auth value is honored (minus a trailing
-// google-api-nodejs-client suffix on the Antigravity family), and an empty one
-// defaults to the agy CLI identity.
 func antigravityBaseUserAgent(userAgent string) string {
 	userAgent = strings.TrimSpace(userAgent)
 	if userAgent == "" {
@@ -318,21 +275,13 @@ func antigravityBaseUserAgent(userAgent string) string {
 	lower := strings.ToLower(userAgent)
 	if isAntigravityFamilyUserAgent(lower) {
 		if idx := strings.Index(lower, " google-api-nodejs-client/"); idx >= 0 {
-			if trimmed := strings.TrimSpace(userAgent[:idx]); trimmed != "" {
+			trimmed := strings.TrimSpace(userAgent[:idx])
+			if trimmed != "" {
 				return trimmed
 			}
 		}
 	}
 	return userAgent
-}
-
-// AntigravityQuotaUserAgent returns the User-Agent for quota and model-discovery
-// RPCs. cortexkit/antigravity-auth sends the agy CLI identity there too
-// (quota-manager.ts uses buildAntigravityHarnessUserAgent for fetchAvailableModels
-// and retrieveUserQuotaSummary), so the CLI identity is used and no Hub version
-// floor applies.
-func AntigravityQuotaUserAgent() string {
-	return AntigravityCLIUserAgent()
 }
 
 // AntigravityRequestUserAgent returns the Antigravity runtime UA used by
@@ -347,9 +296,8 @@ func AntigravityLoadCodeAssistUserAgent(userAgent string) string {
 	return AntigravityRequestUserAgent(userAgent)
 }
 
-// AntigravityOnboardUserUserAgent returns the User-Agent for onboardUser requests,
-// which carry the same bootstrap identity as loadCodeAssist, stripping any legacy
-// google-api-nodejs-client suffix.
+// AntigravityOnboardUserUserAgent returns the pure-Go Antigravity Hub UA used
+// by onboardUser requests, stripping any legacy google-api-nodejs-client suffix.
 func AntigravityOnboardUserUserAgent(userAgent string) string {
 	return AntigravityRequestUserAgent(userAgent)
 }
@@ -357,9 +305,6 @@ func AntigravityOnboardUserUserAgent(userAgent string) string {
 // AntigravityVersionFromUserAgent extracts the Antigravity version prefix from
 // either the short or long Antigravity UA forms.
 func AntigravityVersionFromUserAgent(userAgent string) string {
-	if strings.TrimSpace(userAgent) == "" {
-		return antigravityEffectiveVersion()
-	}
 	base := antigravityBaseUserAgent(userAgent)
 	lower := strings.ToLower(base)
 	if strings.HasPrefix(lower, "antigravity/hub/") {

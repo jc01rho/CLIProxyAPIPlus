@@ -713,7 +713,7 @@ const (
 
 var (
 	antigravityNowFunc             = time.Now
-	antigravityModelUserAgent      = misc.AntigravityCLIUserAgent
+	antigravityModelUserAgent      = misc.AntigravityUserAgent
 	antigravityModelDefaultBaseURL = antigravityModelBaseURLDaily
 	antigravityCapabilityMu        sync.RWMutex
 	antigravityCapabilityCache     = make(map[string]antigravityCapabilityCacheEntry)

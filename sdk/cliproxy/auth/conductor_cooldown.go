@@ -2179,7 +2179,6 @@ func (m *Manager) markResult(ctx context.Context, result Result) bool {
 	modelKey := canonicalModelKey(result.Model)
 
 	var authSnapshot *Auth
-	var handoffSnapshots []*Auth
 	cooldownStateChanged := false
 	scheduleUnauthorizedRefresh := false
 	terminalAntigravityGrant := false
@@ -2254,7 +2253,6 @@ func (m *Manager) markResult(ctx context.Context, result Result) bool {
 			}
 			if result.Success {
 				auth.Success++
-				delete(m.antigravityHandoffStrikes, auth.ID)
 			} else {
 				auth.Failed++
 			}
@@ -2864,33 +2862,6 @@ func (m *Manager) markResult(ctx context.Context, result Result) bool {
 						auth.Status = StatusError
 					}
 					updateAggregatedAvailability(auth, now)
-
-					if m.isAntigravityHandoffError(auth, statusCode, result) &&
-						strings.EqualFold(strings.TrimSpace(auth.Provider), "antigravity") &&
-						auth.PrimaryInfo != nil && auth.PrimaryInfo.IsPrimary {
-						cfg, _ := m.runtimeConfig.Load().(*internalconfig.Config)
-						if cfg != nil && cfg.AntigravityPrimaryHandoff {
-							if m.antigravityHandoffStrikes == nil {
-								m.antigravityHandoffStrikes = make(map[string]int)
-							}
-							m.antigravityHandoffStrikes[auth.ID]++
-							if m.antigravityHandoffStrikes[auth.ID] >= antigravityHandoffStrikeThreshold {
-								var failureRetryAfter time.Time
-								if state != nil && state.NextRetryAfter.After(failureRetryAfter) {
-									failureRetryAfter = state.NextRetryAfter
-								}
-								if auth.NextRetryAfter.After(failureRetryAfter) {
-									failureRetryAfter = auth.NextRetryAfter
-								}
-								if result.RetryAfter != nil && *result.RetryAfter > 0 {
-									if candidate := now.Add(*result.RetryAfter); candidate.After(failureRetryAfter) {
-										failureRetryAfter = candidate
-									}
-								}
-								handoffSnapshots = m.promoteNextAntigravityPrimary(ctx, auth.ID, failureRetryAfter)
-							}
-						}
-					}
 				}
 			} else {
 				disableCooling := m.cooldownDisabledForAuth(auth)
@@ -3020,13 +2991,6 @@ func (m *Manager) markResult(ctx context.Context, result Result) bool {
 			m.notifyAuthChangeLocked(auth.ID)
 		}
 
-		if block := m.antigravityQuota429AccountBlock(result); block > 0 && !wasTerminalUnauthorized && !auth.Disabled && auth.Status != StatusDisabled && !m.cooldownDisabledForAuth(auth) {
-			until := now.Add(block)
-			if until.After(auth.credentialRetryAfter) {
-				auth.credentialRetryAfter = until
-			}
-			auth.cooldownRecordedSeq = m.currentExecutionSeq()
-		}
 		if rejectsToken {
 			tokenToReject := result.AccessToken
 			if tokenToReject == "" {
@@ -3084,14 +3048,6 @@ func (m *Manager) markResult(ctx context.Context, result Result) bool {
 	}
 	if authSnapshot != nil && cooldownStateChanged {
 		m.persistCooldownStates(context.Background())
-	}
-	if m.scheduler != nil {
-		for _, snapshot := range handoffSnapshots {
-			if snapshot == nil {
-				continue
-			}
-			m.scheduler.upsertAuth(snapshot)
-		}
 	}
 	// A newly exhausted Devin credential must join the refresh schedule so
 	// quota revalidation can detect early restoration (issue #6690).
@@ -4932,189 +4888,6 @@ func statusCodeFromResult(err *Error) int {
 	return err.StatusCode()
 }
 
-// antigravityHandoffStrikeThreshold is how many consecutive handoff-class
-// failures a primary antigravity credential may take before it is demoted. A
-// success in between resets the count.
-const antigravityHandoffStrikeThreshold = 3
-
-// isAntigravityHandoffError returns true if the error should trigger a primary
-// credential handoff for the Antigravity provider. Quota (429) never hands off,
-// a model capacity shortage (503 MODEL_CAPACITY_EXHAUSTED) never hands off because
-// it is a property of the model, not the credential, and Claude/GPT routes never
-// hand off on any status, whether the requested model names the family directly
-// or reaches it through an OAuth model alias.
-func (m *Manager) isAntigravityHandoffError(auth *Auth, statusCode int, result Result) bool {
-	if m.antigravityClaudeOrGPTRoute(auth, result.Model, result.RouteModel) {
-		return false
-	}
-	if isAntigravityCapacityExhausted(result.Error) {
-		return false
-	}
-	switch statusCode {
-	case 401, 403, 502, 503, 504:
-		return true
-	default:
-		return false
-	}
-}
-
-// antigravityQuota429AccountCooldown is how long an Antigravity credential stays
-// out of rotation after any of its models is rate limited.
-const antigravityQuota429AccountCooldown = time.Hour
-
-// antigravityQuota429AccountBlock returns how long the whole account must stay
-// out of rotation after result, or zero when the result does not warrant it. A 429
-// on any Antigravity model blocks the account for every model for at least
-// antigravityQuota429AccountCooldown, so the pool rotates to another account
-// instead of retrying sibling models on the same exhausted quota. A longer
-// provider retry hint wins; request-scoped failures never take an account down.
-// A non-Gemini route keeps its model-scoped state while the credits fallback is
-// enabled, because that fallback retries the quota 429 on the same account.
-func antigravityGeminiModelName(model string) bool {
-	return strings.Contains(strings.ToLower(model), "gemini")
-}
-
-func (m *Manager) antigravityQuota429AccountBlock(result Result) time.Duration {
-	if result.Success || result.Error == nil || !isAntigravityProvider(result.Provider) {
-		return 0
-	}
-	if statusCodeFromResult(result.Error) != http.StatusTooManyRequests || shouldSkipCredentialCooldown(result.Error) {
-		return 0
-	}
-	cfg, _ := m.runtimeConfig.Load().(*internalconfig.Config)
-	if cfg != nil && cfg.Antigravity.QuotaAccountBlock != nil && !*cfg.Antigravity.QuotaAccountBlock {
-		return 0
-	}
-	if cfg != nil && cfg.QuotaExceeded.AntigravityCredits &&
-		!antigravityGeminiModelName(result.Model) && !antigravityGeminiModelName(result.RouteModel) {
-		return 0
-	}
-	cooldown := antigravityQuota429AccountCooldown
-	if result.RetryAfter != nil && *result.RetryAfter > cooldown {
-		cooldown = *result.RetryAfter
-	}
-	return cooldown
-}
-
-// isAntigravityCapacityExhausted reports whether err is the upstream's
-// model-level capacity shortage (503 UNAVAILABLE / MODEL_CAPACITY_EXHAUSTED).
-func isAntigravityCapacityExhausted(err *Error) bool {
-	if err == nil {
-		return false
-	}
-	return strings.Contains(err.Message, "MODEL_CAPACITY_EXHAUSTED") ||
-		strings.Contains(err.Message, "No capacity available for model")
-}
-
-// antigravityHandoffDefaultBlock is how long a demoted credential stays out of the
-// handoff rotation when its failure carries no longer retry deadline.
-const antigravityHandoffDefaultBlock = 5 * time.Minute
-
-// promoteNextAntigravityPrimary disables the current primary Antigravity credential
-// and promotes the next usable standby: ascending Order after the current one, then
-// wrapping around to the lowest Order. A standby that was itself demoted by a handoff
-// failure and is still inside its block window is skipped. When no standby is usable
-// the current primary is left enabled instead of being disabled with no replacement.
-// Must be called with m.mu held.
-func (m *Manager) promoteNextAntigravityPrimary(ctx context.Context, currentAuthID string, failureRetryAfter time.Time) []*Auth {
-	var allAntigravity []*Auth
-	for _, auth := range m.auths {
-		if auth != nil && strings.EqualFold(strings.TrimSpace(auth.Provider), "antigravity") && auth.PrimaryInfo != nil {
-			allAntigravity = append(allAntigravity, auth)
-		}
-	}
-	if len(allAntigravity) == 0 {
-		return nil
-	}
-
-	// Order is the handoff sequence, but equal orders are possible on legacy state.
-	// Break ties by ID so the chain advances deterministically instead of following
-	// Go's randomized map iteration order.
-	sort.Slice(allAntigravity, func(i, j int) bool {
-		oi, oj := allAntigravity[i].PrimaryInfo.Order, allAntigravity[j].PrimaryInfo.Order
-		if oi != oj {
-			return oi < oj
-		}
-		return allAntigravity[i].ID < allAntigravity[j].ID
-	})
-
-	currentIdx := -1
-	for i, auth := range allAntigravity {
-		if auth.ID == currentAuthID {
-			currentIdx = i
-			break
-		}
-	}
-	if currentIdx < 0 {
-		return nil
-	}
-
-	now := time.Now()
-	nextIdx := -1
-	for step := 1; step < len(allAntigravity); step++ {
-		i := (currentIdx + step) % len(allAntigravity)
-		candidate := allAntigravity[i]
-		if candidate == nil || candidate.PrimaryInfo == nil {
-			continue
-		}
-		if candidate.handoffBlockedUntil.After(now) {
-			continue
-		}
-		nextIdx = i
-		break
-	}
-	if nextIdx < 0 {
-		return nil
-	}
-
-	current := allAntigravity[currentIdx]
-	delete(m.antigravityHandoffStrikes, current.ID)
-	// Demotion wipes quota/cooldown state, so record how long this credential should
-	// stay out of rotation. Prefer the longer of the failure/auth retry deadline and
-	// the default block window.
-	blockUntil := now.Add(antigravityHandoffDefaultBlock)
-	if current.NextRetryAfter.After(blockUntil) {
-		blockUntil = current.NextRetryAfter
-	}
-	if failureRetryAfter.After(blockUntil) {
-		blockUntil = failureRetryAfter
-	}
-	current.handoffBlockedUntil = blockUntil
-	current.Disabled = true
-	current.Status = StatusDisabled
-	current.PrimaryInfo.IsPrimary = false
-	current.UpdatedAt = now
-	SyncPrimaryInfoMetadata(current)
-	_ = m.persistLocked(ctx, current)
-
-	next := allAntigravity[nextIdx]
-	delete(m.antigravityHandoffStrikes, next.ID)
-	next.handoffBlockedUntil = time.Time{}
-	next.Disabled = false
-	next.Status = StatusActive
-	next.StatusMessage = ""
-	next.Unavailable = false
-	next.LastError = nil
-	next.NextRetryAfter = time.Time{}
-	next.Quota = QuotaState{}
-	next.PrimaryInfo.IsPrimary = true
-	next.UpdatedAt = now
-	SyncPrimaryInfoMetadata(next)
-	_ = m.persistLocked(ctx, next)
-
-	log.WithFields(log.Fields{
-		"old_primary": current.ID,
-		"new_primary": next.ID,
-		"old_order":   current.PrimaryInfo.Order,
-		"new_order":   next.PrimaryInfo.Order,
-	}).Info("antigravity primary handoff: promoted next credential")
-
-	if current.ID == next.ID {
-		return []*Auth{current.Clone()}
-	}
-	return []*Auth{current.Clone(), next.Clone()}
-}
-
 func isModelSupportErrorMessage(message string) bool {
 	lower := strings.ToLower(strings.TrimSpace(message))
 	if lower == "" {
@@ -5910,6 +5683,27 @@ func isMissingModelPhrase(value string) bool {
 // (cyber_policy, context_length_exceeded, conflict, message_too_big, ...)
 // still stops rotation without penalizing the pool.
 func isRequestInvalidError(err error) bool {
+	return requestInvalidError(err, true)
+}
+
+// isAntigravityCreditsRequestInvalidError keeps upstream's request-fault stop for
+// the Antigravity credits retry: a plain 400/422 ends the credits candidate loop
+// instead of rotating the same bad request across every account's paid credits.
+func isAntigravityCreditsRequestInvalidError(err error) bool {
+	return requestInvalidError(err, false)
+}
+
+// isRequestInvalidErrorForAttempt applies upstream's request-fault stop to an
+// explicit Antigravity credits request, so a plain 400 is not replayed on every
+// account's paid credits; other requests keep the fork's 400/422 rotation.
+func isRequestInvalidErrorForAttempt(ctx context.Context, err error) bool {
+	if AntigravityCreditsRequested(ctx) {
+		return isAntigravityCreditsRequestInvalidError(err)
+	}
+	return isRequestInvalidError(err)
+}
+
+func requestInvalidError(err error, rotateClientFaults bool) bool {
 	if err == nil {
 		return false
 	}
@@ -5951,12 +5745,12 @@ func isRequestInvalidError(err error) bool {
 	// credentials and cool down the failing auth/upstream model like 5xx.
 	// 404/500-shape errors are still treated as request-scoped.
 	status := statusCodeFromError(err)
-	switch status {
-	case http.StatusBadRequest:
+	switch {
+	case rotateClientFaults && status == http.StatusBadRequest:
 		return false
-	case http.StatusNotFound:
+	case rotateClientFaults && status == http.StatusNotFound:
 		return isRequestScopedNotFoundMessage(err.Error())
-	case http.StatusUnprocessableEntity:
+	case rotateClientFaults && status == http.StatusUnprocessableEntity:
 		return false
 	default:
 		if clienterror.IsRequestFault(status, err) {

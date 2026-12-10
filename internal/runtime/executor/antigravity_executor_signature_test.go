@@ -254,7 +254,7 @@ func TestAntigravityStreamObfuscatesSensitiveSystemInstruction(t *testing.T) {
 		}
 		captured <- body
 		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = w.Write([]byte(`data: {"response":{"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]},"finishReason":"STOP"}]}}` + "\n\n"))
+		_, _ = w.Write([]byte("data: {}\n\n"))
 	}))
 	defer server.Close()
 
@@ -979,7 +979,7 @@ func TestAntigravityRequestPathsDoNotFallbackEndpoints(t *testing.T) {
 		model    string
 		wantPath string
 	}{
-		{name: "generate non-stream", kind: "execute", model: "gemini-3.6-flash-high", wantPath: antigravityStreamPath},
+		{name: "generate non-stream", kind: "execute", model: "gemini-3.6-flash-high", wantPath: antigravityGeneratePath},
 		{name: "Claude non-stream", kind: "execute", model: "claude-sonnet-4-6", wantPath: antigravityStreamPath},
 		{name: "generate stream", kind: "stream", model: "gemini-3.6-flash-high", wantPath: antigravityStreamPath},
 		{name: "count tokens", kind: "count", model: "gemini-3.6-flash-high", wantPath: antigravityCountTokensPath},

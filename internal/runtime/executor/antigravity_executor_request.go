@@ -15,7 +15,6 @@ import (
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/google/uuid"
-	internalantigravity "github.com/router-for-me/CLIProxyAPI/v8/internal/antigravity"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/antigravitycatalog"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/antigravity"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/cache"
@@ -525,11 +524,24 @@ func (e *AntigravityExecutor) buildFallbackV1InternalRequest(ctx context.Context
 		canonicalizeAntigravityToolConfigForValidatedDoc(fbDoc)
 		_ = fbDoc.Set("request.toolConfig.functionCallingConfig.mode", "VALIDATED")
 	}
+	hadInitialPaidCredits := helps.AntigravityDocHasInitialPaidCredits(fbDoc)
 	fbUnfinalizedBase := fbDoc.Bytes()
-	fbPayload, errFrame := frameAntigravityV1InternalWirePayload(ctx, built, fbDoc, built.fallbackModelID)
-	if errFrame != nil {
-		return nil, nil, nil, errFrame
+	fbStagedCredits := helps.StageAntigravityV1InternalCreditsDoc(fbDoc, built.stagedExperienceForV1InternalDoc(fbDoc))
+	fbStagedCredits.SuppressedInitialPaidCredits = built.fallbackSuppressPaidCredits && hadInitialPaidCredits
+	helps.FinalizePayloadDoc(ctx, fbDoc)
+	fbIsAgent := built.fallbackIsAgent
+	if fbIsAgent {
+		requestType := fbDoc.Get("requestType")
+		fbIsAgent = !requestType.Exists() || isAntigravityAgentRequestType(requestType.String())
 	}
+	fbWireDoc := helps.FrameAntigravityV1InternalDocForContext(ctx, fbDoc, fbStagedCredits)
+	if built.fallbackSuppressPaidCredits {
+		fbWireDoc = helps.SuppressAntigravityV1InternalPaidCreditsDoc(fbWireDoc)
+	}
+	if errCredits := validateAntigravityPostFinalizeRequestForModel(ctx, fbDoc, fbWireDoc, built.fallbackModelID); errCredits != nil {
+		return nil, nil, nil, errCredits
+	}
+	fbPayload := helps.SerializeAntigravityPayload(fbWireDoc, fbIsAgent)
 
 	path := antigravityGeneratePath
 	if built.fallbackStream {
@@ -621,38 +633,24 @@ func buildContinuationV1InternalPayload(
 	modelID string,
 ) ([]byte, error) {
 	contDoc := helps.BuildAntigravityContinuationDoc(baseDoc, continuationToken)
-	contPayload, errFrame := frameAntigravityV1InternalWirePayload(ctx, built, contDoc, modelID)
-	if errFrame != nil {
-		return nil, errFrame
-	}
+	helps.HoistAntigravityAICodeInitialCreditsDoc(contDoc)
+	helps.StripAntigravityAICodeOnlyFieldsDoc(contDoc)
+	hadInitialPaidCredits := helps.AntigravityDocHasInitialPaidCredits(contDoc)
+	contStagedCredits := helps.StageAntigravityV1InternalCreditsDoc(contDoc, built.stagedExperienceForV1InternalDoc(contDoc))
+	contStagedCredits.SuppressedInitialPaidCredits = built.fallbackSuppressPaidCredits && hadInitialPaidCredits
+	helps.FinalizePayloadDoc(ctx, contDoc)
 	if !helps.HasAntigravityWireContinuationTokenDoc(contDoc) {
 		return nil, statusErr{code: http.StatusBadRequest, msg: "antigravity continuation aborted: continuationToken removed by payload configuration"}
 	}
-	return contPayload, nil
-}
-
-// frameAntigravityV1InternalWirePayload stages credits, applies payload rules
-// exactly once, frames the transport envelope, and serializes the wire payload
-// for a rebuilt v1internal leg (fallback, continuation, thinking-only resend).
-// The business document must start from an unfinalized base; callers append
-// their own leg-specific edits (project, continuationToken, answer instruction)
-// BEFORE calling this so user payload rules remain the final semantic barrier.
-func frameAntigravityV1InternalWirePayload(ctx context.Context, built antigravityBuiltRequest, doc *ojson.Doc, modelID string) ([]byte, error) {
-	helps.HoistAntigravityAICodeInitialCreditsDoc(doc)
-	helps.StripAntigravityAICodeOnlyFieldsDoc(doc)
-	hadInitialPaidCredits := helps.AntigravityDocHasInitialPaidCredits(doc)
-	stagedCredits := helps.StageAntigravityV1InternalCreditsDoc(doc, built.stagedExperienceForV1InternalDoc(doc))
-	stagedCredits.SuppressedInitialPaidCredits = built.fallbackSuppressPaidCredits && hadInitialPaidCredits
-	helps.FinalizePayloadDoc(ctx, doc)
-	wireDoc := helps.FrameAntigravityV1InternalDocForContext(ctx, doc, stagedCredits)
-	if stagedCredits.SuppressedInitialPaidCredits && !helps.AntigravityPayloadExplicitlyOverridesPaidCreditsDoc(ctx, doc) {
-		wireDoc = helps.SuppressAntigravityV1InternalPaidCreditsDoc(wireDoc)
+	legIsAgent := helps.AntigravityPayloadIsAgentOrder(contDoc, modelID)
+	contWireDoc := helps.FrameAntigravityV1InternalDocForContext(ctx, contDoc, contStagedCredits)
+	if contStagedCredits.SuppressedInitialPaidCredits && !helps.AntigravityPayloadExplicitlyOverridesPaidCreditsDoc(ctx, contDoc) {
+		contWireDoc = helps.SuppressAntigravityV1InternalPaidCreditsDoc(contWireDoc)
 	}
-	if errCredits := validateAntigravityPostFinalizeRequestForModel(ctx, doc, wireDoc, modelID); errCredits != nil {
+	if errCredits := validateAntigravityPostFinalizeRequestForModel(ctx, contDoc, contWireDoc, modelID); errCredits != nil {
 		return nil, errCredits
 	}
-	isAgent := helps.AntigravityPayloadIsAgentOrder(doc, modelID)
-	return helps.SerializeAntigravityPayload(wireDoc, isAgent), nil
+	return helps.SerializeAntigravityPayload(contWireDoc, legIsAgent), nil
 }
 
 func (e *AntigravityExecutor) buildRequestForModelDocRouted(
@@ -768,53 +766,10 @@ func (e *AntigravityExecutor) buildRequestForModelDocRouted(
 		isContinuationReq = helps.HasAntigravityContinuationTokenDoc(doc)
 	}
 	promptStructuredOutput := false
-	if isContinuationReq {
-		// Continuation legs carry no contents/tools, so the local payload transforms
-		// and the structured-output prompt do not apply.
-		antigravitygemini.NormalizeAntigravityRequestDoc(doc)
-	} else {
-		// Local-only Antigravity execution-time payload hardening: cross-model sanitizer +
-		// Claude/Gemini transforms + function declaration normalization. These run BEFORE
-		// schema sanitization in 4ccff390; restored after the upstream executor split.
-		payload := doc.Bytes()
-		preserveNativeDeclarations := false
-		for _, tool := range ojson.GetBytesNoCopy(payload, "request.tools").Array() {
-			if tool.Get("functionDeclarations").IsArray() {
-				preserveNativeDeclarations = true
-				break
-			}
-		}
-		toolConfigBefore := ojson.GetBytes(payload, "request.toolConfig")
-		toolConfigSnakeBefore := ojson.GetBytes(payload, "request.tool_config")
-		var errTransform error
-		payload, errTransform = antigravityApplyPackagePayloadTransforms(modelName, payload)
-		if errTransform != nil {
-			return out, errTransform
-		}
-		payload = antigravityNormalizeFunctionDeclarationsForExecutor(payload, preserveNativeDeclarations)
-		// The Claude 5.5 structured-output fallback runs on the transformed payload, but with
-		// the client's original tool config: ApplyClaudeTransforms forces camelCase VALIDATED
-		// mode, which would override NONE/AUTO and duplicate a snake_case tool_config.
-		structuredCandidate := restoreAntigravityRequestRaw(payload, "request.toolConfig", toolConfigBefore)
-		structuredCandidate = restoreAntigravityRequestRaw(structuredCandidate, "request.tool_config", toolConfigSnakeBefore)
-		structuredDoc := ojson.NewDoc(structuredCandidate)
-		// The output prompt is appended before the upstream v8.1.3 native wire normalization, which
-		// merges systemInstruction parts into one (fork Issue7000 contract). The normalization also
-		// rewrites functionResponse.result and stamps role=user, which the agy 1.1.6 agent wire only
-		// carries when the client, the Claude transforms, or the prompt path set one.
-		hadSystemRole := strings.TrimSpace(structuredDoc.Get("request.systemInstruction.role").String()) != ""
-		promptStructuredOutput = helps.PrepareAntigravityClaudeStructuredOutputDoc(modelName, structuredDoc)
-		antigravitygemini.NormalizeAntigravityRequestDoc(structuredDoc)
-		if promptStructuredOutput && strings.TrimSpace(structuredDoc.Get("request.systemInstruction.role").String()) == "" {
-			_ = structuredDoc.Set("request.systemInstruction.role", "user")
-		}
-		if !hadSystemRole && !promptStructuredOutput && strings.TrimSpace(structuredDoc.Get("requestType").String()) == "agent" {
-			_ = structuredDoc.Delete("request.systemInstruction.role")
-		}
-		// The client's original tool config stays in place for both paths; the Claude VALIDATED
-		// default is applied below unless the client asked for NONE (upstream 7792).
-		*doc = *structuredDoc
+	if !isContinuationReq {
+		promptStructuredOutput = helps.PrepareAntigravityClaudeStructuredOutputDoc(modelName, doc)
 	}
+	antigravitygemini.NormalizeAntigravityRequestDoc(doc)
 
 	lowerModel := strings.ToLower(modelName)
 	useAntigravitySchema, isClaudeModel := antigravitySchemaSanitizationFlags(modelName)
@@ -958,9 +913,7 @@ func (e *AntigravityExecutor) buildRequestForModelDocRouted(
 		if errCredits := validateAntigravityPostFinalizeRequestForModel(ctx, doc, v1InternalWireDoc, selection.ID); errCredits != nil {
 			return out, errCredits
 		}
-		// Fork: agent requests already carry the agy CLI field order (geminiToAntigravityDocForAuth);
-		// upstream's reference key order would overwrite it, so only compact here.
-		v1InternalWirePayload := helps.SerializeAntigravityPayload(v1InternalWireDoc, false)
+		v1InternalWirePayload := helps.SerializeAntigravityPayload(v1InternalWireDoc, isAgent)
 		path := antigravityGeneratePath
 		if stream {
 			path = antigravityStreamPath
@@ -2189,29 +2142,6 @@ func geminiToAntigravityDocForAuthWithFailover(doc *ojson.Doc, selection cliprox
 			}
 			rotateAntigravityNonAgentFailoverRequestIdentityDoc(doc, rotatedReqID)
 		}
-	case reqType == "agent":
-		// agy CLI 1.1.5/1.1.6 agent wire: requestId/sessionId/labels + field order.
-		// Conversation identity is keyed by the first user message (stable across
-		// turns) so conversationId/trajectoryId are reused, used_* accumulate, and
-		// the request timestamp stays monotonic — matching the reference session store.
-		// sessionId uses projectID as the stable workspace identity.
-		convKey := generateStableSessionIDDocForAuth(doc, authID)
-		// Local fork extension: a caller-derived session id (e.g. from upstream
-		// request metadata) overrides the stable hash when present. This keeps the
-		// forked behavior compatible with the conductor's per-request id threading
-		// without disturbing the agy CLI wire format.
-		if derivedSessionID != "" {
-			convKey = derivedSessionID
-		}
-		session, ts := internalantigravity.BeginAgyRequest(convKey, internalantigravity.Fnv1a64Signed(projectID), antigravityNowMs(), antigravityNewUUID)
-		helps.TransformDocBytes(doc, func(template []byte) []byte {
-			return internalantigravity.ApplyAgyAgentWireMetadata(template, session, modelName, ts)
-		})
-		// The credential catalog's enum for the selected variant (upstream thinking-level
-		// routing) outranks the fork's static wire-model table.
-		if selection.Enum != "" {
-			_ = doc.Set("request.labels.model_enum", selection.Enum)
-		}
 	default:
 		incomingCascadeID := strings.TrimSpace(doc.Get("request.labels.cascade_id").String())
 		var sessionID string
@@ -2254,8 +2184,6 @@ func geminiToAntigravityDocForAuthWithFailover(doc *ojson.Doc, selection cliprox
 		}
 		_ = doc.Set("request.sessionId", sessionID)
 		if isAntigravityAgentRequestType(reqType) {
-			// custom_agent (promoted subagent) keeps the upstream envelope; plain
-			// agent requests use the agy CLI wire above.
 			helps.ApplyAntigravityAgentEnvelopeWithOptions(doc, auth, sessionID, modelName, selection.Enum, crossAccountFailover, strict)
 			if authID != "" {
 				if effectiveCascade := strings.TrimSpace(doc.Get("request.labels.cascade_id").String()); effectiveCascade != "" {
@@ -2304,16 +2232,6 @@ func geminiToAntigravityDocForAuthWithFailover(doc *ojson.Doc, selection cliprox
 			_ = doc.SetRawBytes("request.toolConfig", []byte(toolConfigSnake.Raw))
 		}
 		_ = doc.Delete("tool_config")
-	}
-
-	// Re-order after the mutations above so field order matches agy CLI 1.1.6.
-	if reqType == "agent" && !isImageModel {
-		helps.TransformDocBytes(doc, func(template []byte) []byte {
-			if req := ojson.GetBytesNoCopy(template, "request"); req.Exists() {
-				template, _ = ojson.SetRawBytes(template, "request", internalantigravity.OrderAgyRequestPayload([]byte(req.Raw)))
-			}
-			return internalantigravity.OrderAgyEnvelope(template)
-		})
 	}
 	return !isImageModel && isAntigravityAgentRequestType(reqType)
 }
@@ -2367,7 +2285,7 @@ func rotateAntigravityNonAgentFailoverRequestIdentityDoc(doc *ojson.Doc, rotated
 }
 
 func generateImageGenRequestID() string {
-	return fmt.Sprintf("image_gen/%d/%s/0", antigravityNowMs(), antigravityNewUUID())
+	return fmt.Sprintf("image_gen/%d/%s/0", time.Now().UnixMilli(), uuid.NewString())
 }
 
 func generateSessionID() string {
@@ -2378,9 +2296,9 @@ func generateSessionID() string {
 }
 
 func generateStableSessionID(payload []byte) string {
-	contents := ojson.GetBytesNoCopy(payload, "request.contents")
+	contents := util.GetGJSONBytesNoCopy(payload, "request.contents")
 	if !contents.IsArray() {
-		contents = ojson.GetBytesNoCopy(payload, "contents")
+		contents = util.GetGJSONBytesNoCopy(payload, "contents")
 	}
 	return generateStableSessionIDFromContents(contents)
 }
@@ -2402,7 +2320,7 @@ func generateStableSessionIDDoc(doc *ojson.Doc) string {
 
 func generateStableSessionIDDocForAuth(doc *ojson.Doc, authID string) string {
 	if doc == nil {
-		return internalantigravity.Fnv1a64Signed("")
+		return generateSessionID()
 	}
 	contents := doc.Get("request.contents")
 	if !contents.IsArray() {
@@ -2411,59 +2329,49 @@ func generateStableSessionIDDocForAuth(doc *ojson.Doc, authID string) string {
 	return generateStableSessionIDFromContentsForAuth(contents, authID)
 }
 
-// generateStableSessionIDFromContents keys the agy conversation by the first user
-// message text so the id stays stable across turns.
 func generateStableSessionIDFromContents(contents ojson.Result) string {
 	return generateStableSessionIDFromContentsForAuth(contents, "")
 }
 
-// generateStableSessionIDFromContentsForAuth scopes the agy conversation key to the
-// credential when authID is set, so two accounts never share a synthesized session.
 func generateStableSessionIDFromContentsForAuth(contents ojson.Result, authID string) string {
+	if !contents.IsArray() {
+		return generateSessionID()
+	}
+
 	authID = strings.TrimSpace(authID)
-	if contents.IsArray() {
-		for _, content := range contents.Array() {
-			if content.Get("role").String() != "user" {
-				continue
-			}
-			// Scan every part so a multimodal first turn (image before text) keys on
-			// its text, as later turns do (upstream).
-			text := ""
-			for _, part := range content.Get("parts").Array() {
+	stableID := ""
+	contents.ForEach(func(_, content ojson.Result) bool {
+		if content.Get("role").String() != "user" {
+			return true
+		}
+		text := ""
+		if parts := content.Get("parts"); parts.IsArray() {
+			parts.ForEach(func(_, part ojson.Result) bool {
 				if candidate := part.Get("text").String(); candidate != "" {
 					text = candidate
-					break
+					return false
 				}
-			}
-			if text == "" {
-				continue
-			}
-			if authID != "" {
-				// Variable text and authID precede the fixed domain suffix so trailing
-				// bytes avalanche into the FNV-1a sign bit (upstream).
-				return helps.HashAntigravitySessionID([]byte(text + "\x00" + authID + "\x00cli-proxy-api:antigravity:content-session"))
-			}
-			return helps.HashAntigravitySessionID([]byte(text))
+				return true
+			})
 		}
-	}
-	return internalantigravity.Fnv1a64Signed("")
-}
-
-// restoreAntigravityRequestRaw resets path to the value captured before a transform,
-// deleting it when it did not exist.
-func restoreAntigravityRequestRaw(payload []byte, path string, before ojson.Result) []byte {
-	if before.Exists() {
-		updated, errSet := ojson.SetRawBytes(payload, path, []byte(before.Raw))
-		if errSet != nil {
-			return payload
+		if text == "" {
+			return true
 		}
-		return updated
+		var hashInput []byte
+		if authID != "" {
+			// Place variable text and authID before the fixed domain suffix so trailing-byte
+			// changes avalanche into the sign bit of FNV-1a.
+			hashInput = []byte(text + "\x00" + authID + "\x00cli-proxy-api:antigravity:content-session")
+		} else {
+			hashInput = []byte(text)
+		}
+		stableID = helps.HashAntigravitySessionID(hashInput)
+		return false
+	})
+	if stableID != "" {
+		return stableID
 	}
-	updated, errDelete := ojson.DeleteBytes(payload, path)
-	if errDelete != nil {
-		return payload
-	}
-	return updated
+	return generateSessionID()
 }
 
 func antigravityRequestedMaxOutputTokensDoc(doc *ojson.Doc) (int, bool) {

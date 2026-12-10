@@ -8,11 +8,6 @@ const (
 	ClientID     = "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com"
 	ClientSecret = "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"
 	CallbackPort = 51121
-
-	// RedirectURI is the redirect URI registered with Google for the local CLI
-	// callback server. Antigravity rejects any other value, so the CLI must
-	// never rewrite it from --oauth-callback-port.
-	RedirectURI = "http://localhost:51121/oauth-callback"
 )
 
 // AICodeScope is the OAuth scope required for downscoped aicode.googleapis.com tokens.
@@ -37,7 +32,7 @@ var Scopes = []string{
 const (
 	TokenEndpoint    = "https://oauth2.googleapis.com/token"
 	AuthEndpoint     = "https://accounts.google.com/o/oauth2/v2/auth"
-	UserInfoEndpoint = "https://www.googleapis.com/oauth2/v1/userinfo?alt=json"
+	UserInfoEndpoint = "https://www.googleapis.com/oauth2/v2/userinfo?alt=json"
 )
 
 // Antigravity API configuration
@@ -45,7 +40,6 @@ const (
 	APIEndpoint                     = "https://cloudcode-pa.googleapis.com"
 	DailyAPIEndpoint                = "https://daily-cloudcode-pa.googleapis.com"
 	APIVersion                      = "v1internal"
-	GeminicliUserAgent              = "google-api-nodejs-client/9.15.1"
 	AICodeAPIEndpoint               = "https://aicode.googleapis.com"
 	AICodePreprodAPIEndpoint        = "https://preprod-aicode.sandbox.googleapis.com"
 	AICodeAPIVersion                = "v1alpha"

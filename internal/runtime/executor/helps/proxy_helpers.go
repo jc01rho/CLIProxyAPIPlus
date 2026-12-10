@@ -56,9 +56,12 @@ func NewProxyAwareHTTPClient(ctx context.Context, cfg *config.Config, auth *clip
 	defer func() { clientOut = httptransport.Decorate(ctx, clientOut) }()
 	// Priority: request override, then auth.ProxyURL, then cfg.ProxyURL.
 	proxyURL := effectiveProxyURL(ctx, cfg, auth)
+	// An executor that suppressed decoration (Antigravity) owns its transport policy
+	// and type-asserts the bare *http.Transport, so none of the shared wrappers apply.
+	ownsTransport := httptransport.DecoratorSuppressed(ctx)
 
 	// If we have a proxy URL configured, try cache first to reuse TCP/TLS connections.
-	if proxyURL != "" {
+	if proxyURL != "" && !ownsTransport {
 		httpClientCacheMutex.RLock()
 		if cachedClient, ok := httpClientCache[proxyURL]; ok {
 			httpClientCacheMutex.RUnlock()
@@ -72,7 +75,7 @@ func NewProxyAwareHTTPClient(ctx context.Context, cfg *config.Config, auth *clip
 
 	// Create new client
 	httpClient := &http.Client{}
-	if bounded := newBoundedTransport(cfg); bounded != nil {
+	if bounded := newBoundedTransport(cfg); bounded != nil && !ownsTransport {
 		httpClient.Transport = bounded
 	}
 	if timeout > 0 {
@@ -82,7 +85,11 @@ func NewProxyAwareHTTPClient(ctx context.Context, cfg *config.Config, auth *clip
 	// Priority 1 & 2: Explicit proxy URL takes precedence over context RoundTripper.
 	if proxyURL != "" {
 		if transport := pooledProxyTransport(proxyURL, cfg, auth); transport != nil {
-			httpClient.Transport = wrapPooledTransportForStreaming(transport, proxyURL)
+			if ownsTransport {
+				httpClient.Transport = transport
+			} else {
+				httpClient.Transport = wrapPooledTransportForStreaming(transport, proxyURL)
+			}
 			return httpClient
 		}
 		// If proxy setup failed, log and fall through to context RoundTripper
@@ -92,7 +99,11 @@ func NewProxyAwareHTTPClient(ctx context.Context, cfg *config.Config, auth *clip
 	// Priority 3: Use RoundTripper from context (typically from RoundTripperFor)
 	if ctx != nil {
 		if rt, ok := ctx.Value("cliproxy.roundtripper").(http.RoundTripper); ok && rt != nil {
-			httpClient.Transport = withStreamingIdleTimeout(rt)
+			if ownsTransport {
+				httpClient.Transport = rt
+			} else {
+				httpClient.Transport = withStreamingIdleTimeout(rt)
+			}
 			return httpClient
 		}
 	}

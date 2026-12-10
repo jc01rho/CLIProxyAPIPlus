@@ -51,7 +51,6 @@ func setupAntigravityLateVariantAffinityFixture(t *testing.T, rebindOn string) (
 	t.Cleanup(affinity.Stop)
 
 	manager := NewManager(nil, affinity, nil)
-	disableAntigravityQuotaAccountBlock(manager)
 	manager.SetRetryConfig(0, 0, 0)
 
 	suffix := t.Name()

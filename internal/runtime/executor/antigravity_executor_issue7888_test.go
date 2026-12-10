@@ -85,7 +85,7 @@ func TestAntigravityIssue7888_ExecuteClaudeNonStreamDoesNotCommitReplayOnApplyPa
 
 			rejectedSig := strings.Repeat("r", 128)
 			sessionID := "issue7888-patch-fresh-" + model
-			exec := newAntigravityExecutorUpstreamNonStream(&config.Config{})
+			exec := NewAntigravityExecutor(&config.Config{})
 			auth := newIssue7888TestAuth("auth-fresh-" + model)
 
 			invalidPatchSSE := "data: {\"response\":{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"thinking\",\"thought\":true,\"thoughtSignature\":\"" + rejectedSig + "\"},{\"functionCall\":{\"id\":\"call_bad_patch\",\"name\":\"functions__apply_patch\",\"args\":{\"input\":7}},\"thoughtSignature\":\"" + rejectedSig + "\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15},\"modelVersion\":\"" + model + "\",\"responseId\":\"resp-issue7888-bad\"}}\n\n"
@@ -136,7 +136,7 @@ func TestAntigravityIssue7888_ExecuteClaudeNonStreamDoesNotCommitReplayOnApplyPa
 			validSig := strings.Repeat("v", 128)
 			rejectedSig := strings.Repeat("x", 128)
 			sessionID := "issue7888-patch-preserve-" + model
-			exec := newAntigravityExecutorUpstreamNonStream(&config.Config{})
+			exec := NewAntigravityExecutor(&config.Config{})
 			auth := newIssue7888TestAuth("auth-preserve-" + model)
 
 			validPatchSSE := "data: {\"response\":{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"thinking\",\"thought\":true,\"thoughtSignature\":\"" + validSig + "\"},{\"functionCall\":{\"id\":\"call_good_patch\",\"name\":\"functions__apply_patch\",\"args\":{\"input\":\"  *** Begin Patch\\n*** End Patch\\n \"}},\"thoughtSignature\":\"" + validSig + "\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15},\"modelVersion\":\"" + model + "\",\"responseId\":\"resp-issue7888-good\"}}\n\n"
@@ -197,7 +197,7 @@ func TestAntigravityIssue7888_ExecuteClaudeNonStreamDoesNotCommitReplayOnTransla
 	const model = "gemini-3-pro"
 	rejectedSig := strings.Repeat("c", 128)
 	sessionID := "issue7888-claude-err-" + model
-	exec := newAntigravityExecutorUpstreamNonStream(&config.Config{})
+	exec := NewAntigravityExecutor(&config.Config{})
 	auth := newIssue7888TestAuth("auth-claude-err")
 
 	// Grounding chunks bypass CheckGeminiZeroOutputNonStream while
@@ -254,7 +254,7 @@ func TestAntigravityIssue7888_ExecuteNonStreamDoesNotCommitReplayOnTranslationEr
 
 		rejectedSig := strings.Repeat("e", 128)
 		sessionID := "issue7888-exec-patch"
-		exec := newAntigravityExecutorUpstreamNonStream(&config.Config{})
+		exec := NewAntigravityExecutor(&config.Config{})
 		auth := newIssue7888TestAuth("auth-exec-patch")
 
 		invalidPatchJSON := `{"response":{"candidates":[{"content":{"role":"model","parts":[{"text":"thinking","thought":true,"thoughtSignature":"` + rejectedSig + `"},{"functionCall":{"id":"call_bad_exec","name":"functions__apply_patch","args":{"input":7}},"thoughtSignature":"` + rejectedSig + `"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":5,"totalTokenCount":15},"modelVersion":"` + model + `","responseId":"resp-issue7888-exec-bad"}}`
@@ -301,7 +301,7 @@ func TestAntigravityIssue7888_ExecuteNonStreamDoesNotCommitReplayOnTranslationEr
 
 		rejectedSig := strings.Repeat("f", 128)
 		sessionID := "issue7888-exec-claude-err"
-		exec := newAntigravityExecutorUpstreamNonStream(&config.Config{})
+		exec := NewAntigravityExecutor(&config.Config{})
 		auth := newIssue7888TestAuth("auth-exec-claude-err")
 
 		malformedClaudeJSON := `{"response":{"candidates":[{"content":{"role":"model","parts":[{"text":"thinking","thought":true,"thoughtSignature":"` + rejectedSig + `"}]},"finishReason":"MALFORMED_FUNCTION_CALL","groundingMetadata":{"groundingChunks":[{"web":{"uri":"https://example.com","title":"Example"}}]}}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":0,"thoughtsTokenCount":5,"totalTokenCount":15},"modelVersion":"` + model + `","responseId":"resp-issue7888-exec-claude-err"}}`
@@ -376,7 +376,7 @@ func TestAntigravityIssue7888_NonStreamCommitsReplayAfterSuccessfulTranslation(t
 
 			validSig := strings.Repeat("p", 128)
 			sessionID := "issue7888-ok-" + tc.name
-			exec := newAntigravityExecutorUpstreamNonStream(&config.Config{})
+			exec := NewAntigravityExecutor(&config.Config{})
 			auth := newIssue7888TestAuth("auth-ok-" + tc.name)
 
 			ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", roundTripperFunc(func(_ *http.Request) (*http.Response, error) {

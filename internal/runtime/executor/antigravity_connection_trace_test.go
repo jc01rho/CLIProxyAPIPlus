@@ -65,9 +65,6 @@ func TestAntigravityProjectDiscoveryConnectionTrace(t *testing.T) {
 	if len(entries) != 2 {
 		t.Fatalf("connection entries=%d, want 2", len(entries))
 	}
-	// The fork discovers projects through internal/auth/antigravity, whose
-	// AntigravityAuth.apiBaseURL defaults to the captured agy CLI daily endpoint
-	// (DailyAPIEndpoint); both loadCodeAssist and onboardUser hit that host.
 	for i, host := range []string{"daily-cloudcode-pa.googleapis.com", "daily-cloudcode-pa.googleapis.com"} {
 		fields := entries[i].Data
 		if fields["operation"] != "project_discovery" || fields["request_id"] != "discovery-request-id" || fields["auth_index"] != "discovery-index" || fields["upstream_host"] != host {

@@ -1,7 +1,6 @@
 package gemini
 
 import (
-	"fmt"
 	"strings"
 	"testing"
 
@@ -181,8 +180,7 @@ func TestConvertGeminiRequestToGemini_BackfillsEmptyName(t *testing.T) {
 }
 
 func TestBackfillEmptyFunctionResponseNames_MoreResponsesThanCalls(t *testing.T) {
-	// Extra responses beyond the call count should be removed to satisfy Gemini's
-	// functionCall/functionResponse count validation.
+	// Extra responses beyond the call count should not panic and should be left unchanged.
 	input := []byte(`{
 		"contents": [
 			{
@@ -207,41 +205,10 @@ func TestBackfillEmptyFunctionResponseNames_MoreResponsesThanCalls(t *testing.T)
 	if name0 != "Bash" {
 		t.Errorf("Expected first name 'Bash', got '%s'", name0)
 	}
-	count := ojson.GetBytesNoCopy(out, "contents.1.parts.#").Int()
-	if count != 1 {
-		t.Errorf("Expected extra response part to be removed, got %d parts", count)
-	}
-}
-
-func TestBackfillEmptyFunctionResponseNames_AddsMissingResponses(t *testing.T) {
-	input := []byte(`{
-		"contents": [
-			{
-				"role": "model",
-				"parts": [
-					{"functionCall": {"name": "Read", "args": {}}},
-					{"functionCall": {"name": "Grep", "args": {}}}
-				]
-			},
-			{
-				"role": "user",
-				"parts": [
-					{"functionResponse": {"name": "", "response": {"result": "content"}}}
-				]
-			}
-		]
-	}`)
-
-	out := backfillEmptyFunctionResponseNames(input)
-
-	count := ojson.GetBytesNoCopy(out, "contents.1.parts.#").Int()
-	if count != 2 {
-		t.Fatalf("Expected missing response part to be added, got %d parts", count)
-	}
-	name0 := ojson.GetBytesNoCopy(out, "contents.1.parts.0.functionResponse.name").String()
+	// Second response has no matching call, should remain empty
 	name1 := ojson.GetBytesNoCopy(out, "contents.1.parts.1.functionResponse.name").String()
-	if name0 != "Read" || name1 != "Grep" {
-		t.Fatalf("Expected response names [Read Grep], got [%s %s]", name0, name1)
+	if name1 != "" {
+		t.Errorf("Expected second name to remain empty, got '%s'", name1)
 	}
 }
 
@@ -750,66 +717,6 @@ func TestConvertGeminiRequestToGemini_ReordersOutOfOrderSplitFunctionResponsesAn
 	}
 }
 
-// Fork behavior: upstream leaves incomplete histories for an honest count-mismatch
-// error; the fork aligns them with id-carrying stubs so the request pairs cleanly.
-func TestConvertGeminiRequestToGemini_AlignsIncompleteFunctionResponsesWithCallIDs(t *testing.T) {
-	input := []byte(`{
-		"contents": [
-			{"role": "user", "parts": [{"text": "call echo 3 times"}]},
-			{"role": "model", "parts": [
-				{"functionCall": {"id": "call_1", "name": "echo", "args": {"x": "a"}}},
-				{"functionCall": {"id": "call_2", "name": "echo", "args": {"x": "b"}}},
-				{"functionCall": {"id": "call_3", "name": "echo", "args": {"x": "c"}}}
-			]},
-			{"role": "user", "parts": [{"functionResponse": {"id": "call_1", "name": "echo", "response": {"result": "res_a"}}}]}
-		]
-	}`)
-
-	out, err := ConvertGeminiRequestToGemini("gemini-4-neon", input, false)
-	if err != nil {
-		t.Fatalf("ConvertGeminiRequestToGemini returned error: %v", err)
-	}
-	if errPair := signature.ValidateGeminiFunctionCallPairing(out); errPair != nil {
-		t.Fatalf("expected aligned history to pass pairing validation, got: %v\nout=%s", errPair, out)
-	}
-	parts := ojson.GetBytesNoCopy(out, "contents.2.parts")
-	if got := parts.Get("#").Int(); got != 3 {
-		t.Fatalf("contents[2].parts length = %d, want 3; out=%s", got, out)
-	}
-	if got := parts.Get("0.functionResponse.response.result").String(); got != "res_a" {
-		t.Fatalf("first response result = %q, want res_a; out=%s", got, out)
-	}
-	for i, id := range []string{"call_1", "call_2", "call_3"} {
-		if got := parts.Get(fmt.Sprintf("%d.functionResponse.id", i)).String(); got != id {
-			t.Fatalf("parts[%d].functionResponse.id = %q, want %q; out=%s", i, got, id, out)
-		}
-	}
-}
-
-func TestConvertGeminiRequestToGemini_AlignsMissingLeadingFunctionResponseInCallOrder(t *testing.T) {
-	input := []byte(`{
-		"contents": [
-			{"role": "user", "parts": [{"text": "call echo twice"}]},
-			{"role": "model", "parts": [
-				{"functionCall": {"id": "call_1", "name": "echo", "args": {"x": "a"}}},
-				{"functionCall": {"id": "call_2", "name": "echo", "args": {"x": "b"}}}
-			]},
-			{"role": "user", "parts": [{"functionResponse": {"id": "call_2", "name": "echo", "response": {"result": "res_b"}}}]}
-		]
-	}`)
-
-	out, err := ConvertGeminiRequestToGemini("gemini-4-neon", input, false)
-	if err != nil {
-		t.Fatalf("ConvertGeminiRequestToGemini returned error: %v", err)
-	}
-	if errPair := signature.ValidateGeminiFunctionCallPairing(out); errPair != nil {
-		t.Fatalf("expected aligned history to pass pairing validation, got: %v\nout=%s", errPair, out)
-	}
-	if got := ojson.GetBytesNoCopy(out, "contents.2.parts.1.functionResponse.response.result").String(); got != "res_b" {
-		t.Fatalf("call_2 response result = %q, want res_b; out=%s", got, out)
-	}
-}
-
 func TestConvertGeminiRequestToGemini_DefersInterveningReminderBeforeSingleFunctionResponseTurn(t *testing.T) {
 	input := []byte(`{
 		"contents": [
@@ -898,36 +805,6 @@ func TestConvertGeminiRequestToGemini_ModelWithoutPartsResetsPendingGrouping(t *
 
 	if geminiFunctionResponsesNeedGrouping(ojson.GetBytesNoCopy(input, "contents")) {
 		t.Fatalf("expected model turn without parts to reset pending state in fast-path check")
-	}
-}
-
-// Fork behavior: upstream keeps excess split responses for a count-mismatch
-// error; the fork drops the responses that match no call.
-func TestConvertGeminiRequestToGemini_DropsExcessSplitResponses(t *testing.T) {
-	input := []byte(`{
-		"contents": [
-			{"role": "user", "parts": [{"text": "call echo twice"}]},
-			{"role": "model", "parts": [
-				{"functionCall": {"id": "call_1", "name": "echo", "args": {"x": "a"}}},
-				{"functionCall": {"id": "call_2", "name": "echo", "args": {"x": "b"}}}
-			]},
-			{"role": "user", "parts": [{"functionResponse": {"id": "call_1", "name": "echo", "response": {"result": "res_a"}}}]},
-			{"role": "user", "parts": [
-				{"functionResponse": {"id": "call_2", "name": "echo", "response": {"result": "res_b"}}},
-				{"functionResponse": {"id": "call_3", "name": "echo", "response": {"result": "res_extra"}}}
-			]}
-		]
-	}`)
-
-	out, err := ConvertGeminiRequestToGemini("gemini-4-neon", input, false)
-	if err != nil {
-		t.Fatalf("ConvertGeminiRequestToGemini returned error: %v", err)
-	}
-	if errPair := signature.ValidateGeminiFunctionCallPairing(out); errPair != nil {
-		t.Fatalf("expected excess responses to be dropped, got: %v\nout=%s", errPair, out)
-	}
-	if got := ojson.GetBytesNoCopy(out, "contents.2.parts.#").Int(); got != 2 {
-		t.Fatalf("contents[2].parts length = %d, want 2; out=%s", got, out)
 	}
 }
 
@@ -1066,65 +943,6 @@ func TestConvertGeminiRequestToGemini_ReordersDuplicateIDParallelFunctionRespons
 			}
 			if respParts[0].Get("functionResponse.name").String() != "read" || respParts[1].Get("functionResponse.name").String() != "grep" {
 				t.Fatalf("expected responses ordered [read, grep], got %s", ojson.GetBytesNoCopy(out, "contents.2.parts").Raw)
-			}
-		})
-	}
-}
-
-// Fork behavior: split turns are grouped as upstream does, then the unmatched
-// extra response is dropped instead of being kept for a count-mismatch error.
-func TestConvertGeminiRequestToGemini_GroupsSplitFunctionResponsesAndDropsExcessAcrossSeparateTurns(t *testing.T) {
-	cases := []struct {
-		name  string
-		input string
-	}{
-		{
-			name: "trailing_extra_turn",
-			input: `{
-				"contents": [
-					{"role": "user", "parts": [{"text": "call echo twice"}]},
-					{"role": "model", "parts": [
-						{"functionCall": {"id": "call_1", "name": "echo", "args": {"x": "a"}}},
-						{"functionCall": {"id": "call_2", "name": "echo", "args": {"x": "b"}}}
-					]},
-					{"role": "user", "parts": [{"functionResponse": {"id": "call_1", "name": "echo", "response": {"result": "res_a"}}}]},
-					{"role": "user", "parts": [{"functionResponse": {"id": "call_2", "name": "echo", "response": {"result": "res_b"}}}]},
-					{"role": "user", "parts": [{"functionResponse": {"id": "call_3", "name": "echo", "response": {"result": "res_extra"}}}]}
-				]
-			}`,
-		},
-		{
-			name: "leading_extra_turn_with_out_of_order_matches",
-			input: `{
-				"contents": [
-					{"role": "user", "parts": [{"text": "call echo twice"}]},
-					{"role": "model", "parts": [
-						{"functionCall": {"id": "call_1", "name": "echo", "args": {"x": "a"}}},
-						{"functionCall": {"id": "call_2", "name": "echo", "args": {"x": "b"}}}
-					]},
-					{"role": "user", "parts": [{"functionResponse": {"id": "call_extra", "name": "echo", "response": {"result": "extra"}}}]},
-					{"role": "user", "parts": [{"functionResponse": {"id": "call_2", "name": "echo", "response": {"result": "res_b"}}}]},
-					{"role": "user", "parts": [{"functionResponse": {"id": "call_1", "name": "echo", "response": {"result": "res_a"}}}]}
-				]
-			}`,
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			out, err := ConvertGeminiRequestToGemini("gemini-4-neon", []byte(tc.input), false)
-			if err != nil {
-				t.Fatalf("ConvertGeminiRequestToGemini returned error: %v", err)
-			}
-			contents := ojson.GetBytesNoCopy(out, "contents")
-			if got := contents.Get("#").Int(); got != 3 {
-				t.Fatalf("contents length = %d, want 3; out=%s", got, out)
-			}
-			if got := contents.Get("2.parts.#").Int(); got != 2 {
-				t.Fatalf("contents[2].parts length = %d, want 2; out=%s", got, out)
-			}
-			if errPair := signature.ValidateGeminiFunctionCallPairing(out); errPair != nil {
-				t.Fatalf("expected grouped responses to pass pairing validation, got: %v\nout=%s", errPair, out)
 			}
 		})
 	}
