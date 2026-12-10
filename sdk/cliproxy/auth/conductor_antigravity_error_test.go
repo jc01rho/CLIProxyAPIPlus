@@ -888,6 +888,21 @@ func TestAntigravityTerminalBillingAndPolicyCodes(t *testing.T) {
 			t.Fatal("shouldAttemptAntigravityCreditsFallback(antigravity modelCooldownError AI_POLICY_REQUIRED, mixed) = true, want false")
 		}
 
+		// Direct fork guard (#21) assertions: the credits gate keys off the route
+		// model, so a literal Claude or GPT route can never borrow credits while
+		// the reachable non-Claude Anthropic alias still can. A capacity 503 is
+		// credits-eligible for every family, so the route model is the only input
+		// that can flip the result here.
+		capacity503 := &Error{HTTPStatus: http.StatusServiceUnavailable, Message: "MODEL_CAPACITY_EXHAUSTED"}
+		for _, routeModel := range []string{"claude-sonnet-4-6", "gpt-5"} {
+			if shouldAttemptAntigravityCreditsFallbackForRoute(gateManager, "", capacity503, []string{"antigravity"}, routeModel) {
+				t.Fatalf("shouldAttemptAntigravityCreditsFallbackForRoute(%q) = true, want false: fork guard #21 keeps Claude/GPT routes out of the credits retry", routeModel)
+			}
+		}
+		if !shouldAttemptAntigravityCreditsFallbackForRoute(gateManager, "", capacity503, []string{"antigravity"}, "sonnet-4-6") {
+			t.Fatal("shouldAttemptAntigravityCreditsFallbackForRoute(sonnet-4-6) = false, want true: the guard must only cover Claude/GPT route models")
+		}
+
 		// End-to-end mixed-provider Execute and ExecuteStream: Antigravity exhausts quota (429),
 		// OpenAI fails with 429 carrying AI_POLICY_REQUIRED ErrorInfo, and conductor falls back
 		// to Antigravity credits and succeeds.
@@ -897,7 +912,10 @@ func TestAntigravityTerminalBillingAndPolicyCodes(t *testing.T) {
 				mode = "stream"
 			}
 			t.Run("end_to_end/"+mode, func(t *testing.T) {
-				model := "claude-sonnet-4-6-mixed-policy-" + mode
+				// The fork keeps a Claude/GPT route out of the Antigravity credits
+				// retry (#21), so the credits lane is reached through the
+				// Anthropic-family alias the candidate finder admits.
+				model := "sonnet-4-6-mixed-policy-" + mode
 				agAuthID := "ag-mixed-policy-" + mode
 				openAIAuthID := "openai-mixed-policy-" + mode
 				quota429 := &Error{
@@ -964,6 +982,148 @@ func TestAntigravityTerminalBillingAndPolicyCodes(t *testing.T) {
 				}
 			})
 		}
+	})
+
+	t.Run("claude route never dispatches a credits attempt", func(t *testing.T) {
+		// Fork guard #21: a Claude route never enters the Antigravity credits
+		// retry, so a 402 or an exhausted-quota 429 must surface without any
+		// credits dispatch even though the credits lane is enabled for the
+		// non-Claude Anthropic alias exercised elsewhere in this test.
+		routeGuardCfg := &internalconfig.Config{
+			QuotaExceeded: internalconfig.QuotaExceeded{AntigravityCredits: true},
+		}
+		routeGuard402 := antigravityPolicyStopStatusErr{
+			code:             http.StatusPaymentRequired,
+			msg:              `{"error":{"code":402,"status":"FAILED_PRECONDITION","message":"Payment required"}}`,
+			credentialScoped: true,
+		}
+		routeGuard429 := &Error{
+			HTTPStatus: http.StatusTooManyRequests,
+			Message:    `{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"Quota exhausted","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"QUOTA_EXHAUSTED"}]}}`,
+		}
+
+		// 402 surfaces with zero credits dispatch: A is rejected for payment while B
+		// is only reachable through the credits lane (its own model state is in
+		// exhausted-quota cooldown). A Claude route must never borrow B's credits,
+		// so the 402 reaches the caller after a single normal call.
+		t.Run("402_surfaces_with_zero_credits_dispatch", func(t *testing.T) {
+			const model = "claude-sonnet-4-6-route-guard-402"
+			var mu sync.Mutex
+			var calls []string
+			exec := &antigravityPolicyStopTestExecutor{
+				id: "antigravity",
+				execFn: func(ctx context.Context, auth *Auth, _ cliproxyexecutor.Request, _ cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
+					credits := AntigravityCreditsRequested(ctx)
+					mu.Lock()
+					calls = append(calls, auth.ID+":credits="+boolStr(credits))
+					mu.Unlock()
+					if credits {
+						return cliproxyexecutor.Response{Payload: []byte("unexpected-credits")}, nil
+					}
+					return cliproxyexecutor.Response{}, routeGuard402
+				},
+			}
+			manager := NewManager(nil, &FillFirstSelector{}, nil)
+			manager.SetConfig(routeGuardCfg)
+			manager.SetRetryConfig(0, 0, 0)
+			manager.RegisterExecutor(exec)
+
+			cooldownUntil := time.Now().Add(time.Hour)
+			authA := &Auth{ID: "ag-route-guard-402-a", Provider: "antigravity", Status: StatusActive}
+			authB := &Auth{
+				ID:       "ag-route-guard-402-b",
+				Provider: "antigravity",
+				Status:   StatusActive,
+				ModelStates: map[string]*ModelState{
+					model: {
+						Status:         StatusError,
+						Unavailable:    true,
+						NextRetryAfter: cooldownUntil,
+						Quota:          QuotaState{Exceeded: true, Reason: "quota", NextRecoverAt: cooldownUntil},
+						LastError:      routeGuard429,
+					},
+				},
+			}
+			reg := registry.GetGlobalRegistry()
+			for _, a := range []*Auth{authA, authB} {
+				reg.RegisterClient(a.ID, "antigravity", []*registry.ModelInfo{{ID: model}})
+				cid := a.ID
+				t.Cleanup(func() {
+					reg.UnregisterClient(cid)
+					SetAntigravityCreditsHint(cid, AntigravityCreditsHint{})
+				})
+				if _, errReg := manager.Register(context.Background(), a); errReg != nil {
+					t.Fatalf("Register(%s) error = %v", a.ID, errReg)
+				}
+			}
+
+			_, errExec := manager.Execute(context.Background(), []string{"antigravity"}, cliproxyexecutor.Request{Model: model}, cliproxyexecutor.Options{})
+			if statusCodeFromError(errExec) != http.StatusPaymentRequired {
+				t.Fatalf("Execute() err = %v, want HTTP 402 surfaced without a credits dispatch", errExec)
+			}
+			mu.Lock()
+			gotCalls := append([]string(nil), calls...)
+			mu.Unlock()
+			if len(gotCalls) != 1 || gotCalls[0] != authA.ID+":credits=false" {
+				t.Fatalf("calls = %v, want [%s:credits=false] (a Claude route must never dispatch a credits attempt)", gotCalls, authA.ID)
+			}
+		})
+
+		// After a quota 429 both accounts are tried normally and the error surfaces;
+		// not one attempt carries the credits flag on a Claude route.
+		t.Run("429_quota_exhausted_both_accounts_tried_without_credits", func(t *testing.T) {
+			const model = "claude-sonnet-4-6-route-guard-429"
+			authAID := "ag-route-guard-429-a"
+			authBID := "ag-route-guard-429-b"
+			var mu sync.Mutex
+			var calls []string
+			exec := &antigravityPolicyStopTestExecutor{
+				id: "antigravity",
+				execFn: func(ctx context.Context, auth *Auth, _ cliproxyexecutor.Request, _ cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
+					credits := AntigravityCreditsRequested(ctx)
+					mu.Lock()
+					calls = append(calls, auth.ID+":credits="+boolStr(credits))
+					mu.Unlock()
+					if credits {
+						return cliproxyexecutor.Response{Payload: []byte("unexpected-credits")}, nil
+					}
+					return cliproxyexecutor.Response{}, routeGuard429
+				},
+			}
+			manager := NewManager(nil, &FillFirstSelector{}, nil)
+			manager.SetConfig(routeGuardCfg)
+			manager.SetRetryConfig(0, 0, 0)
+			manager.RegisterExecutor(exec)
+			reg := registry.GetGlobalRegistry()
+			for _, id := range []string{authAID, authBID} {
+				reg.RegisterClient(id, "antigravity", []*registry.ModelInfo{{ID: model}})
+				cid := id
+				t.Cleanup(func() {
+					reg.UnregisterClient(cid)
+					SetAntigravityCreditsHint(cid, AntigravityCreditsHint{})
+				})
+				if _, errReg := manager.Register(context.Background(), &Auth{ID: id, Provider: "antigravity", Status: StatusActive}); errReg != nil {
+					t.Fatalf("Register(%s) error = %v", id, errReg)
+				}
+			}
+
+			_, errExec := manager.Execute(context.Background(), []string{"antigravity"}, cliproxyexecutor.Request{Model: model}, cliproxyexecutor.Options{})
+			if statusCodeFromError(errExec) != http.StatusTooManyRequests {
+				t.Fatalf("Execute() err = %v, want HTTP 429 surfaced without a credits dispatch", errExec)
+			}
+			mu.Lock()
+			gotCalls := append([]string(nil), calls...)
+			mu.Unlock()
+			wantCalls := []string{authAID + ":credits=false", authBID + ":credits=false"}
+			if len(gotCalls) != len(wantCalls) {
+				t.Fatalf("calls = %v, want %v (a Claude route must never dispatch a credits attempt)", gotCalls, wantCalls)
+			}
+			for i := range wantCalls {
+				if gotCalls[i] != wantCalls[i] {
+					t.Fatalf("calls = %v, want %v (a Claude route must never dispatch a credits attempt)", gotCalls, wantCalls)
+				}
+			}
+		})
 	})
 
 	t.Run("untyped RATE_LIMIT_EXCEEDED detail with long Retry-After cannot positively authorize credits fallback", func(t *testing.T) {
@@ -1220,7 +1380,9 @@ func TestAntigravityTerminalBillingAndPolicyCodes(t *testing.T) {
 		// Subcase B: Account A returns 402 while Account B is in 429 QUOTA_EXHAUSTED cooldown ->
 		// A is never retried or attempted with credits; Manager enters credits fallback on eligible sibling B.
 		t.Run("402_on_A_with_B_in_429_quota_cooldown_uses_credits_only_on_B", func(t *testing.T) {
-			const model = "claude-sonnet-4-6-402-credits-b"
+			// Non-Claude Anthropic-family alias: the sibling credits lane is reachable
+			// because fork guard #21 only blocks Claude/GPT routes.
+			const model = "sonnet-4-6-402-credits-b"
 			var mu sync.Mutex
 			var calls []string
 			exec := &antigravityPolicyStopTestExecutor{
@@ -1440,7 +1602,9 @@ func TestAntigravityHub2360Round2ManagerFindings(t *testing.T) {
 		})
 
 		t.Run("429_QUOTA_EXHAUSTED_3600s_refuses_normal_retry_but_still_allows_credits_lane", func(t *testing.T) {
-			const model = "claude-sonnet-4-6-r2-credits-3600"
+			// sonnet-4-6 is an Anthropic-family alias the credits finder admits and
+			// that fork guard #21 leaves out of the Claude/GPT veto.
+			const model = "sonnet-4-6-r2-credits-3600"
 			var mu sync.Mutex
 			var calls []string
 			exec := &antigravityPolicyStopTestExecutor{

@@ -98,7 +98,7 @@ func (s *FileTokenStore) Save(ctx context.Context, auth *cliproxyauth.Auth) (str
 	// Runtime updates must not recreate a disabled credential whose source file
 	// was deliberately removed. Login and migration callers explicitly mark the
 	// save when creating a missing disabled credential is intentional.
-	if auth.Disabled && !cliproxyauth.HasAuthCreationIntent(ctx) {
+	if auth.Disabled && !cliproxyauth.HasAuthCreationIntent(ctx) && !shouldPersistDisabledAuth(auth) {
 		if _, statErr := os.Stat(path); os.IsNotExist(statErr) {
 			return "", nil
 		}
@@ -122,6 +122,9 @@ func (s *FileTokenStore) Save(ctx context.Context, auth *cliproxyauth.Auth) (str
 		SetMetadata(map[string]any)
 	}
 
+	// Fork: keep persisted primary_info aligned with the runtime Antigravity
+	// primary/handoff state for every backend write path.
+	cliproxyauth.SyncPrimaryInfoMetadata(auth)
 	if handled, errCodex := cliproxyauth.PersistCodexAuthFile(ctx, path, auth); handled {
 		if errCodex != nil {
 			return "", errCodex
@@ -131,6 +134,7 @@ func (s *FileTokenStore) Save(ctx context.Context, auth *cliproxyauth.Auth) (str
 		case auth.Storage != nil:
 			if auth.Metadata == nil {
 				auth.Metadata = make(map[string]any)
+				cliproxyauth.SyncPrimaryInfoMetadata(auth)
 			}
 			auth.Metadata["disabled"] = auth.Disabled
 			if setter, ok := auth.Storage.(metadataSetter); ok {
@@ -179,6 +183,19 @@ func (s *FileTokenStore) Save(ctx context.Context, auth *cliproxyauth.Auth) (str
 	}
 
 	return path, nil
+}
+
+func shouldPersistDisabledAuth(auth *cliproxyauth.Auth) bool {
+	if auth == nil {
+		return false
+	}
+	if !strings.EqualFold(strings.TrimSpace(auth.Provider), "antigravity") {
+		return false
+	}
+	if auth.PrimaryInfo == nil {
+		return false
+	}
+	return !auth.PrimaryInfo.IsPrimary
 }
 
 // checkAntigravityFileLoginSave runs under the store's save lock to recheck any
@@ -470,6 +487,9 @@ func (s *FileTokenStore) readAuthFiles(path, baseDir string) ([]*cliproxyauth.Au
 		LastRefreshedAt:  time.Time{},
 		NextRefreshAfter: nextRefreshAfter,
 	}
+	if provider == "antigravity" {
+		auth.PrimaryInfo = extractPrimaryInfo(metadata)
+	}
 	if email, ok := metadata["email"].(string); ok && email != "" {
 		auth.Attributes["email"] = email
 	}
@@ -515,6 +535,32 @@ func compactPluginAuths(auths []*cliproxyauth.Auth) []*cliproxyauth.Auth {
 	}
 	return out
 }
+func extractPrimaryInfo(metadata map[string]any) *cliproxyauth.PrimaryInfo {
+	if metadata == nil {
+		return nil
+	}
+	rawPrimaryInfo, ok := metadata["primary_info"]
+	if !ok {
+		return nil
+	}
+	primaryInfoMap, ok := rawPrimaryInfo.(map[string]any)
+	if !ok {
+		return nil
+	}
+	isPrimary, ok := primaryInfoMap["is_primary"].(bool)
+	if !ok {
+		return nil
+	}
+	order := 0
+	switch value := primaryInfoMap["order"].(type) {
+	case float64:
+		order = int(value)
+	case int:
+		order = value
+	}
+	return &cliproxyauth.PrimaryInfo{IsPrimary: isPrimary, Order: order}
+}
+
 func (s *FileTokenStore) idFor(path, baseDir string) string {
 	id := path
 	if baseDir != "" {

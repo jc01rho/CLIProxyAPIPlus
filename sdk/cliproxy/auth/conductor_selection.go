@@ -1156,7 +1156,11 @@ func (m *Manager) availableAuthsForRouteModelForRequest(ctx context.Context, aut
 	cooldownCount := 0
 	unauthorizedCount := 0
 	var earliest time.Time
+	poolHasPrimary := antigravityPoolHasEnabledPrimary(auths)
 	for _, candidate := range auths {
+		if m.shouldExcludeAntigravityNonPrimary(provider, candidate, poolHasPrimary) || soleAntigravityPrimaryExcluded(provider, auths, candidate) {
+			continue
+		}
 		blocked, reason, next := m.isAuthBlockedForRouteModel(ctx, candidate, routeModel, now, clientHeaders...)
 		if !blocked {
 			priority := authPriority(candidate)
@@ -1252,6 +1256,34 @@ func (m *Manager) availableAuthsForSelector(ctx context.Context, selector Select
 		selectorAuths = highestPriorityAuths(allAuths)
 	}
 	return priorityAuths, selectorAuths, nil
+}
+
+// shouldExcludeAntigravityNonPrimary drops a managed standby from selection only
+// while an enabled primary is among the candidates; a pool left without one (its
+// primary file deleted or hand-edited) keeps serving from its enabled standbys
+// instead of failing every request with auth_not_found.
+func (m *Manager) shouldExcludeAntigravityNonPrimary(provider string, auth *Auth, poolHasPrimary bool) bool {
+	if !poolHasPrimary || !strings.EqualFold(strings.TrimSpace(provider), "antigravity") {
+		return false
+	}
+	if auth == nil || auth.PrimaryInfo == nil {
+		return false
+	}
+	return !auth.PrimaryInfo.IsPrimary
+}
+
+// antigravityPoolHasEnabledPrimary reports whether auths holds an enabled
+// Antigravity credential that claims the primary role.
+func antigravityPoolHasEnabledPrimary(auths []*Auth) bool {
+	for _, candidate := range auths {
+		if candidate == nil || candidate.PrimaryInfo == nil || !candidate.PrimaryInfo.IsPrimary || isAuthDisabled(candidate) {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(candidate.Provider), "antigravity") {
+			return true
+		}
+	}
+	return false
 }
 
 func selectionArgForSelector(selector Selector, routeModel string) string {
@@ -3028,6 +3060,9 @@ func (m *Manager) pickNextLegacy(ctx context.Context, provider, model string, op
 		if (!isWeightedRobin || eligibility.requiredKind != "") && canonicalSchedulingProvider(executorKeyFromAuth(candidate)) != targetKey {
 			continue
 		}
+		if soleAntigravityPrimaryExcludedAmong(provider, m.auths, candidate) {
+			continue
+		}
 		if !trackPinnedAccounting && pinnedAuthID != "" && candidate.ID != pinnedAuthID {
 			continue
 		}
@@ -3666,6 +3701,9 @@ func (m *Manager) pickNextMixedLegacy(ctx context.Context, providers []string, m
 			contextLimitTokens = tokens
 			contextLimitLimit = limit
 			contextLimitModel = model
+			continue
+		}
+		if soleAntigravityPrimaryExcludedAmong("antigravity", m.auths, candidate) {
 			continue
 		}
 		if trackTransientAffinity {

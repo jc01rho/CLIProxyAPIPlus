@@ -1303,6 +1303,9 @@ func (h *Handler) saveTokenRecord(ctx context.Context, record *coreauth.Auth) (s
 	if store == nil {
 		return "", fmt.Errorf("token store unavailable")
 	}
+	// Fork: assign the Antigravity primary/order slot before the record is
+	// persisted on either save path.
+	h.initAntigravityPrimaryInfo(ctx, record)
 	if binding != "" && !isTargeted {
 		cfg := h.configSnapshot()
 		fetchIdentity := h.antigravityLoginIdentityFetcher(ctx, record.ProxyURL)
@@ -1319,6 +1322,7 @@ func (h *Handler) saveTokenRecord(ctx context.Context, record *coreauth.Auth) (s
 					return fmt.Errorf("post-auth hook failed: %w", errHook)
 				}
 			}
+			persistAntigravityPrimaryInfoMetadata(prepared)
 			return nil
 		}
 		savedPath, errSave = sdkAuth.SaveAntigravityLogin(ctx, store, cfg, record, "", fetchIdentity, beforeSave)
@@ -1396,6 +1400,7 @@ func (h *Handler) saveTokenRecord(ctx context.Context, record *coreauth.Auth) (s
 				return "", fmt.Errorf("post-auth hook failed: %w", errHook)
 			}
 		}
+		persistAntigravityPrimaryInfoMetadata(record)
 		savedPath, errSave = store.Save(coreauth.WithAuthCreationIntent(ctx), record)
 		if errSave != nil {
 			return savedPath, errSave

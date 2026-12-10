@@ -333,8 +333,9 @@ type AntigravityConfig struct {
 	RefreshLead                 string `yaml:"refresh-lead,omitempty" json:"refresh-lead,omitempty"`
 	GzipRequestMinBytes         *int   `yaml:"gzip-request-min-bytes,omitempty" json:"gzip-request-min-bytes,omitempty"`
 	PreserveStreamUsageMetadata bool   `yaml:"preserve-stream-usage-metadata,omitempty" json:"preserve-stream-usage-metadata,omitempty"`
-	UserAgentPlatform           string `yaml:"user-agent-platform,omitempty" json:"user-agent-platform,omitempty"`
-	StrictHubEnvelope           bool   `yaml:"strict-hub-envelope,omitempty" json:"strict-hub-envelope,omitempty"`
+
+	UserAgentPlatform string `yaml:"user-agent-platform,omitempty" json:"user-agent-platform,omitempty"`
+	StrictHubEnvelope bool   `yaml:"strict-hub-envelope,omitempty" json:"strict-hub-envelope,omitempty"`
 
 	// SensitiveWords is a list of words to obfuscate with invisible combining grapheme joiners in system instructions.
 	SensitiveWords []string `yaml:"sensitive-words,omitempty" json:"sensitive-words,omitempty"`
@@ -364,6 +365,11 @@ type AntigravityConfig struct {
 	// for Antigravity credentials suspended with 403 TOS_VIOLATION. Defaults to
 	// false to preserve existing self-healing refresh behavior.
 	SkipRefreshOnTOSViolation bool `yaml:"skip-refresh-on-tos-violation,omitempty" json:"skip-refresh-on-tos-violation,omitempty"`
+
+	// QuotaAccountBlock controls whether a quota 429 on any Antigravity model blocks
+	// the whole credential for at least one hour. Defaults to true; set false to keep
+	// the 429 cooldown scoped to the failing model.
+	QuotaAccountBlock *bool `yaml:"quota-account-block,omitempty" json:"quota-account-block,omitempty"`
 }
 
 // AntigravityConnectionPoolConfig controls upstream HTTP/1.1 connection pooling behavior for Antigravity.

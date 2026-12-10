@@ -115,6 +115,13 @@ type Auth struct {
 	// ModelStates tracks per-model runtime availability data.
 	ModelStates map[string]*ModelState `json:"model_states,omitempty"`
 
+	// PrimaryInfo tracks primary credential handoff state for providers that use
+	// a single-active-credential model (e.g. Antigravity). When non-nil, this
+	// credential participates in primary handoff: only the credential with
+	// IsPrimary=true is enabled for selection; the rest are disabled.
+	// Handoff is triggered on specific error status codes (401/403/429/502/503/504).
+	PrimaryInfo *PrimaryInfo `json:"primary_info,omitempty"`
+
 	// Runtime carries non-serialisable data used during execution (in-memory only).
 	Runtime any `json:"-"`
 
@@ -171,6 +178,14 @@ type Auth struct {
 	nonAuthCredentialRebindUntil time.Time `json:"-"`
 	nonQuotaCooldownUntil        time.Time `json:"-"`
 	forceCooldownSeeded          bool      `json:"-"`
+
+	// handoffBlockedUntil is set when this credential was demoted by an Antigravity
+	// primary handoff after a 401/403/502/503/504 failure. Until it passes, the
+	// credential is skipped as a handoff candidate so a standby that just failed is
+	// not promoted again. Demotion clears the credential's quota/cooldown state, so
+	// this is the only record of why it was demoted. Runtime only: zero after restart
+	// or reload, which makes the credential eligible again (fail-open).
+	handoffBlockedUntil time.Time `json:"-"`
 
 	recentRequests recentRequestRing `json:"-"`
 	indexAssigned  bool              `json:"-"`
@@ -437,6 +452,20 @@ type ModelState struct {
 	credentialQuotaPropagated bool `toml:"credential_quota_propagated,omitempty"`
 }
 
+// PrimaryInfo tracks primary credential handoff state for providers that use
+// a single-active-credential model. When non-nil, this credential participates
+// in primary handoff: only the credential with IsPrimary=true is enabled for
+// selection; the rest are disabled. Handoff is triggered on specific error
+// status codes (401/403/429/502/503/504).
+type PrimaryInfo struct {
+	// IsPrimary indicates whether this credential is the current primary.
+	IsPrimary bool `json:"is_primary"`
+	// Order defines the handoff order among credentials for the same provider.
+	// Lower values are preferred. When primary fails, the next lowest order
+	// credential becomes primary (wrap-around to first if all exhausted).
+	Order int `json:"order"`
+}
+
 func recentRequestBucketID(now time.Time) int64 {
 	if now.IsZero() {
 		return 0
@@ -556,8 +585,30 @@ func (a *Auth) Clone() *Auth {
 			copyAuth.ModelStates[key] = state.Clone()
 		}
 	}
+	if a.PrimaryInfo != nil {
+		copyAuth.PrimaryInfo = &PrimaryInfo{
+			IsPrimary: a.PrimaryInfo.IsPrimary,
+			Order:     a.PrimaryInfo.Order,
+		}
+	}
 	copyAuth.Runtime = a.Runtime
 	return &copyAuth
+}
+
+// SyncPrimaryInfoMetadata keeps persisted metadata aligned with the canonical
+// PrimaryInfo state for providers that serialize handoff information.
+func SyncPrimaryInfoMetadata(auth *Auth) {
+	if auth == nil || auth.Metadata == nil {
+		return
+	}
+	if auth.PrimaryInfo == nil {
+		delete(auth.Metadata, "primary_info")
+		return
+	}
+	auth.Metadata["primary_info"] = map[string]any{
+		"is_primary": auth.PrimaryInfo.IsPrimary,
+		"order":      auth.PrimaryInfo.Order,
+	}
 }
 
 // ProxyConnectionPoolOverride holds the per-api-key connection-pool settings.

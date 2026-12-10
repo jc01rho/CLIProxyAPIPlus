@@ -494,8 +494,7 @@ func (m *Manager) Execute(ctx context.Context, providers []string, req cliproxye
 		}
 		return cliproxyexecutor.Response{}, markContinuityTerminatedError(termErr)
 	}
-	retryCtx, retryOutcome := withRetryLoopOutcome(withRetryContinuitySession(ctx, continuitySession))
-	resp, lastErr := m.executeWithRouteFallback(retryCtx, normalized, req, opts, m.executeMixedOnce)
+	resp, lastErr := m.executeWithRouteFallback(withRetryContinuitySession(ctx, continuitySession), normalized, req, opts, m.executeMixedOnce)
 	if lastErr == nil {
 		return resp, nil
 	}
@@ -518,7 +517,7 @@ func (m *Manager) Execute(ctx context.Context, providers []string, req cliproxye
 			return cliproxyexecutor.Response{}, lastErr
 		}
 		lastErr = m.normalizeSessionAffinityNeverTerminalError(lastErr, normalized, authSelectionModelFromOptions(opts, req.Model), opts)
-		if !retryOutcome.terminalRoundRejectedByScheduler && !continuitySession.terminated && hasAntigravityProvider(normalized) && shouldAttemptAntigravityCreditsFallbackForProvider(m, lastErrProvider, withoutPoolCooldownAnnotation(lastErr), normalized) {
+		if !continuitySession.terminated && hasAntigravityProvider(normalized) && shouldAttemptAntigravityCreditsFallbackForRoute(m, lastErrProvider, withoutPoolCooldownAnnotation(lastErr), normalized, req.Model) {
 			if resp, ok, errCredits := m.tryAntigravityCreditsExecute(ctx, req, opts); errCredits != nil {
 				if isTerminalRequestStopError(errCredits) {
 					return cliproxyexecutor.Response{}, unwrapExecutionBoundaryError(errCredits)
@@ -652,8 +651,7 @@ func (m *Manager) ExecuteStream(ctx context.Context, providers []string, req cli
 		return nil, termErr
 	}
 	streamCtx := withRouteProviders(ctx, normalized)
-	retryCtx, retryOutcome := withRetryLoopOutcome(withRetryContinuitySession(streamCtx, continuitySession))
-	result, lastErr := m.executeStreamWithRouteFallback(retryCtx, normalized, req, opts, m.executeStreamMixedOnce)
+	result, lastErr := m.executeStreamWithRouteFallback(withRetryContinuitySession(streamCtx, continuitySession), normalized, req, opts, m.executeStreamMixedOnce)
 	if lastErr == nil {
 		return result, nil
 	}
@@ -675,7 +673,7 @@ func (m *Manager) ExecuteStream(ctx context.Context, providers []string, req cli
 		lastErrProvider := attemptProviderFromError(lastErr)
 		lastErr = unwrapExecutionBoundaryError(lastErr)
 		lastErr = m.normalizeSessionAffinityNeverTerminalError(lastErr, normalized, authSelectionModelFromOptions(opts, req.Model), opts)
-		if !retryOutcome.terminalRoundRejectedByScheduler && !continuitySession.terminated && hasAntigravityProvider(normalized) && shouldAttemptAntigravityCreditsFallbackForProvider(m, lastErrProvider, withoutPoolCooldownAnnotation(lastErr), normalized) {
+		if !continuitySession.terminated && hasAntigravityProvider(normalized) && shouldAttemptAntigravityCreditsFallbackForRoute(m, lastErrProvider, withoutPoolCooldownAnnotation(lastErr), normalized, req.Model) {
 			if result, ok, errCredits := m.tryAntigravityCreditsExecuteStream(ctx, req, opts); errCredits != nil {
 				if isTerminalRequestStopErrorForProvider("antigravity", errCredits) ||
 					isTOSViolationErrorForProvider("antigravity", errCredits) || isAntigravityValidationRequiredError(errCredits) {
@@ -1482,6 +1480,13 @@ func (m *Manager) sameProviderRetryAllowed(embeddedStreamError bool) bool {
 	return len(m.getFallbackChain()) > 0
 }
 
+// antigravityAccountMoveBlocked reports whether the budget-free same-provider retry
+// would move a Claude/GPT request onto another Antigravity account, which the fork
+// forbids (see antigravityClaudeOrGPTRoute); such retries stay inside the budget.
+func (m *Manager) antigravityAccountMoveBlocked(provider string, auth *Auth, routeModel string) bool {
+	return strings.EqualFold(strings.TrimSpace(provider), "antigravity") && m.antigravityClaudeOrGPTRoute(auth, routeModel)
+}
+
 // isStreamBootstrapChunkError reports whether err was read from the stream itself
 // (first-chunk bootstrap failure) rather than returned before any stream existed.
 func isStreamBootstrapChunkError(err error) bool {
@@ -2067,7 +2072,7 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 					}
 					continue
 				}
-				if isTerminalRequestStopErrorForProvider(provider, errExec) || isResponsesCompactRequestFaultError(execOpts, errExec) || (!isCredentialScopedError(errExec) && isRequestInvalidErrorForAttempt(ctx, errExec)) {
+				if isTerminalRequestStopErrorForProvider(provider, errExec) || isResponsesCompactRequestFaultError(execOpts, errExec) || (!isCredentialScopedError(errExec) && isRequestInvalidError(errExec)) {
 					return cliproxyexecutor.Response{}, errExec
 				}
 				authErr = errExec
@@ -3033,7 +3038,7 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 				continue
 			}
 			syncPreferredUpstreamError(&upstreamErr, errStream)
-			if isTerminalRequestStopErrorForProvider(provider, errStream) || isTOSViolationErrorForProvider(provider, errStream) || (!IsRequestScopedContinueError(errStream) && ((!isCredentialScopedError(errStream) && isRequestInvalidErrorForAttempt(ctx, errStream)) || cliproxyexecutor.IsUpstreamWebsocketTurnError(errStream))) {
+			if isTerminalRequestStopErrorForProvider(provider, errStream) || isTOSViolationErrorForProvider(provider, errStream) || (!IsRequestScopedContinueError(errStream) && ((!isCredentialScopedError(errStream) && isRequestInvalidError(errStream)) || cliproxyexecutor.IsUpstreamWebsocketTurnError(errStream))) {
 				// Only redispatch needs a release acknowledgement. Preserve the final
 				// response even when Home cannot acknowledge the released admission.
 				if selection != nil {
@@ -3078,9 +3083,7 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 			if isRequestInvalidError(errStream) || cliproxyexecutor.IsUpstreamWebsocketTurnError(errStream) {
 				return nil, errStream
 			}
-			// Upstream keeps an Antigravity stream failure inside max-retry-credentials
-			// and hands it to the credits retry rather than replaying it on another account.
-			countBudget, sameProviderRetry := m.shouldCountAttemptBudget(errStream, provider, providers, tried, routeModel, m.sameProviderRetryAllowed(isStreamBootstrapChunkError(errStream) && !isAntigravityProvider(provider)))
+			countBudget, sameProviderRetry := m.shouldCountAttemptBudget(errStream, provider, providers, tried, routeModel, m.sameProviderRetryAllowed(isStreamBootstrapChunkError(errStream) && !m.antigravityAccountMoveBlocked(provider, auth, routeModel)))
 			if countBudget {
 				attempted[auth.ID] = struct{}{}
 			} else {

@@ -668,8 +668,6 @@ func (m *Manager) executeWithRetry(
 	retryModel := authSelectionModelFromOptions(opts, req.Model)
 	opts = withCloudflareBlockedAuthTracker(opts)
 	continuity := retryContinuitySessionFromContext(ctx)
-	outcome := retryLoopOutcomeFromContext(ctx)
-	outcome.terminalRoundRejectedByScheduler = false
 	for attempt := 0; ; attempt++ {
 		if m.continuityDeadlineExceeded(continuity) {
 			continuity.budgetExhausted = true
@@ -728,10 +726,8 @@ func (m *Manager) executeWithRetry(
 			if lastErr == nil && preferredUpstreamErr == nil {
 				return cliproxyexecutor.Response{}, errExec
 			}
-			outcome.terminalRoundRejectedByScheduler = true
 			break
 		}
-		outcome.terminalRoundRejectedByScheduler = hasRoundEndedBySchedulerReject(errExec)
 		if continuity != nil {
 			continuity.priorAttemptSeen = true
 		}
@@ -812,8 +808,6 @@ func (m *Manager) executeStreamWithRetry(
 	retryModel := authSelectionModelFromOptions(opts, req.Model)
 	opts = withCloudflareBlockedAuthTracker(opts)
 	continuity := retryContinuitySessionFromContext(ctx)
-	outcome := retryLoopOutcomeFromContext(ctx)
-	outcome.terminalRoundRejectedByScheduler = false
 	shareStreamAttempts := false
 	if continuity != nil {
 		_, shareStreamAttempts = m.canRunCodexContinuity(ctx, providers)
@@ -924,17 +918,9 @@ func (m *Manager) executeStreamWithRetry(
 				}
 			}
 		}
-		if isSchedulerRejectError(errStream) {
-			if lastErr == nil && preferredUpstreamErr == nil {
-				return nil, unwrapExecutionBoundaryError(errStream)
-			}
-			outcome.terminalRoundRejectedByScheduler = true
-			break
-		}
 		if continuity != nil {
 			continuity.priorAttemptSeen = true
 		}
-		outcome.terminalRoundRejectedByScheduler = hasRoundEndedBySchedulerReject(errStream)
 		// Upstream #8745: once a Home round is pinned to the committed Antigravity
 		// credential, an admission-only failure must not displace the upstream error
 		// an earlier round already recorded.
@@ -1022,36 +1008,6 @@ func withoutPoolCooldownAnnotation(err error) error {
 }
 
 type retryContinuitySessionKey struct{}
-
-type retryLoopOutcomeKey struct{}
-
-// retryLoopOutcome reports how the last retry loop ended to the caller that owns
-// the post-loop Antigravity credits decision. Upstream keeps the loop inline in
-// Execute/ExecuteStream and reads terminalRoundRejectedByScheduler directly; this
-// fork's loop lives in executeWithRetry/executeStreamWithRetry behind the route
-// fallback, so the final round's verdict travels back through this holder.
-type retryLoopOutcome struct {
-	terminalRoundRejectedByScheduler bool
-}
-
-func withRetryLoopOutcome(ctx context.Context) (context.Context, *retryLoopOutcome) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	outcome := &retryLoopOutcome{}
-	return context.WithValue(ctx, retryLoopOutcomeKey{}, outcome), outcome
-}
-
-// retryLoopOutcomeFromContext returns the caller's outcome holder, or a throwaway
-// one when the caller does not read the outcome (ExecuteCount has no credits path).
-func retryLoopOutcomeFromContext(ctx context.Context) *retryLoopOutcome {
-	if ctx != nil {
-		if outcome, ok := ctx.Value(retryLoopOutcomeKey{}).(*retryLoopOutcome); ok && outcome != nil {
-			return outcome
-		}
-	}
-	return &retryLoopOutcome{}
-}
 
 // withRetryContinuitySession hands the request continuity session to the
 // route-fallback retry loops without binding it as the request-scoped session

@@ -293,6 +293,7 @@ func TestScheduler_InterleavedMarkResult_DoesNotTriggerRebuild(t *testing.T) {
 func TestScheduler_LargeCredentialSet_CooldownDoesNotLockStarve(t *testing.T) {
 	ctx := context.Background()
 	manager := NewManager(nil, &RoundRobinSelector{}, nil)
+	disableAntigravityQuotaAccountBlock(manager)
 	manager.RegisterExecutor(schedulerProviderTestExecutor{provider: "antigravity"})
 
 	const credentialCount = 40

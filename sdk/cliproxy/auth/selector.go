@@ -551,6 +551,7 @@ func (e *modelCooldownError) SafeResponseHeaders() http.Header {
 }
 
 const (
+	primaryPriorityBonus                 = 1_000_000
 	prefilteredAuthCandidatesMetadataKey = "__cliproxy_prefiltered_auth_candidates"
 )
 
@@ -574,7 +575,8 @@ func markAuthCandidatesPrefiltered(opts cliproxyexecutor.Options) cliproxyexecut
 
 // configuredAuthPriority returns the priority the operator actually configured on the
 // credential (the auth file "priority" field, or the synthesizer attribute), clamped to
-// >= 0.
+// >= 0. It deliberately excludes primaryPriorityBonus: that constant is a selection
+// invariant for tier-based lanes, not a value anyone configured.
 func configuredAuthPriority(auth *Auth) int {
 	if auth == nil {
 		return 0
@@ -594,7 +596,8 @@ func configuredAuthPriority(auth *Auth) int {
 	return basePriority
 }
 
-// authPriority is the tier priority used by the priority-scoped selection lanes.
+// authPriority is the tier priority used by the priority-scoped selection lanes: it
+// additionally lifts an Antigravity primary above its standbys with primaryPriorityBonus.
 // Tier priority is not a weight; the weight-robin cycle uses configuredAuthPriority (see
 // legacyAuthWeight).
 func (e *modelCooldownError) Headers() http.Header {
@@ -992,7 +995,11 @@ func claudeCooldownMetadataForAuths(ctx context.Context, auths []*Auth, modelFor
 }
 
 func authPriority(auth *Auth) int {
-	return configuredAuthPriority(auth)
+	basePriority := configuredAuthPriority(auth)
+	if auth != nil && auth.PrimaryInfo != nil && auth.PrimaryInfo.IsPrimary {
+		return basePriority + primaryPriorityBonus
+	}
+	return basePriority
 }
 
 func authWeight(auth *Auth) int64 {
@@ -1627,7 +1634,8 @@ func (s *WeightedRobinSelector) Pick(ctx context.Context, provider, model string
 }
 
 // legacyAuthWeight returns the cycle weight the WeightedRobinSelector builds for an auth.
-// Only the configured priority belongs here.
+// Only the configured priority belongs here: feeding authPriority's primaryPriorityBonus in
+// made the queue report w:1000001 for priority 1 and inflated every cycle by a million slots.
 func legacyAuthWeight(a *Auth) int {
 	w := configuredAuthPriority(a)
 	if w <= 0 {

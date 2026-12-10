@@ -1430,6 +1430,8 @@ func TestIssue8943_SignedCreditsFallbackExcludesPreBusinessTokenFailureAndUnsele
 			mgr := cliproxyauth.NewManager(nil, &cliproxyauth.FillFirstSelector{}, nil)
 			mgr.SetRetryConfig(3, 30*time.Second, 0)
 			mgr.SetConfig(cfg)
+			// Fork: Claude/GPT routes skip the Antigravity credits retry by default; opt in to test it.
+			mgr.SetAntigravityClaudeCreditsFallback(true)
 			mgr.SetRoundTripperProvider(issue8943RoundTripperProvider{rt: rt})
 			mgr.RegisterExecutor(NewAntigravityExecutor(cfg))
 
