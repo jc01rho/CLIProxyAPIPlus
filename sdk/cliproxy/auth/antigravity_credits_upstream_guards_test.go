@@ -284,3 +284,73 @@ func TestRequestInvalidErrorForAttempt_OnlyAntigravityCreditsStops(t *testing.T)
 		t.Fatal("a plain 400 on a non-credits Antigravity attempt must keep the fork rotation")
 	}
 }
+
+// A plain 400 while preparing a credits candidate stops the retry on that first
+// account instead of preparing every other account's credits; the failure that
+// surfaces is the prepare error's own 400.
+func TestAntigravityCreditsRetry_Plain400OnPrepareStopsCandidateLoop(t *testing.T) {
+	previous := quotaCooldownDisabled.Load()
+	quotaCooldownDisabled.Store(false)
+	t.Cleanup(func() { quotaCooldownDisabled.Store(previous) })
+
+	const model = "claude-sonnet-4-6"
+	for _, stream := range []bool{false, true} {
+		mode := "execute"
+		if stream {
+			mode = "stream"
+		}
+		t.Run(mode, func(t *testing.T) {
+			manager, exec, _ := setupIssue7658CreditsManager(t, "ag-guard-prepare-400-"+mode, model, 3, nil, 0, nil)
+			var prepared []string
+			exec.prepareCheck = func(*Auth) bool { return true }
+			exec.prepareFn = func(ctx context.Context, auth *Auth) (*Auth, error) {
+				if AntigravityCreditsRequested(ctx) {
+					prepared = append(prepared, auth.ID)
+					return auth, &Error{HTTPStatus: http.StatusBadRequest, Message: upstreamGuardsPlain400}
+				}
+				return auth, nil
+			}
+			capacity := func() error {
+				return &Error{HTTPStatus: http.StatusServiceUnavailable, Message: upstreamGuardsCapacity503}
+			}
+			exec.executeFn = func(context.Context, *Auth, cliproxyexecutor.Request, cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
+				return cliproxyexecutor.Response{}, capacity()
+			}
+			exec.streamFn = func(context.Context, *Auth, cliproxyexecutor.Request, cliproxyexecutor.Options) (*cliproxyexecutor.StreamResult, error) {
+				return nil, capacity()
+			}
+
+			errRun := upstreamGuardsRun(t, manager, context.Background(), stream, model)
+			if errRun == nil {
+				t.Fatal("expected the credits prepare 400 to surface, got success")
+			}
+			if status := statusCodeFromError(errRun); status != http.StatusBadRequest {
+				t.Fatalf("status = %d, want the prepare error's 400 (err=%v)", status, errRun)
+			}
+			if len(prepared) != 1 {
+				t.Fatalf("credits prepare ran on %v, want exactly one account", prepared)
+			}
+			if credits := exec.CreditsCalls(); len(credits) != 0 {
+				t.Fatalf("creditsCalls = %v, want none after the prepare failure", credits)
+			}
+		})
+	}
+}
+
+// Outside a credits retry the fork keeps rotating a plain 400 across accounts, on
+// the stream path as well as on the non-stream one.
+func TestNormalRequest_Plain400StillRotatesOnStream(t *testing.T) {
+	previous := quotaCooldownDisabled.Load()
+	quotaCooldownDisabled.Store(false)
+	t.Cleanup(func() { quotaCooldownDisabled.Store(previous) })
+
+	const model = "claude-sonnet-4-6"
+	manager, exec, _ := setupIssue7658CreditsManager(t, "ag-guard-normal-400-stream", model, 3, nil, 0, nil)
+	exec.streamFn = func(ctx context.Context, _ *Auth, _ cliproxyexecutor.Request, _ cliproxyexecutor.Options) (*cliproxyexecutor.StreamResult, error) {
+		return nil, &Error{HTTPStatus: http.StatusBadRequest, Message: upstreamGuardsPlain400}
+	}
+	_ = upstreamGuardsRun(t, manager, context.Background(), true, model)
+	if normal := exec.NormalCalls(); len(normal) < 2 {
+		t.Fatalf("normalCalls = %v, want the plain 400 to rotate across accounts", normal)
+	}
+}
