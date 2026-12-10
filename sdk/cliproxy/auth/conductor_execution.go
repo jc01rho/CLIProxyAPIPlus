@@ -2074,7 +2074,7 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 					}
 					continue
 				}
-				if isTerminalRequestStopErrorForProvider(provider, errExec) || isResponsesCompactRequestFaultError(execOpts, errExec) || (!isCredentialScopedError(errExec) && isRequestInvalidErrorForAttempt(ctx, errExec)) {
+				if isTerminalRequestStopErrorForProvider(provider, errExec) || isResponsesCompactRequestFaultError(execOpts, errExec) || (!isCredentialScopedError(errExec) && isRequestInvalidErrorForAttempt(ctx, provider, errExec)) {
 					return cliproxyexecutor.Response{}, errExec
 				}
 				authErr = errExec
@@ -3040,7 +3040,7 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 				continue
 			}
 			syncPreferredUpstreamError(&upstreamErr, errStream)
-			if isTerminalRequestStopErrorForProvider(provider, errStream) || isTOSViolationErrorForProvider(provider, errStream) || (!IsRequestScopedContinueError(errStream) && ((!isCredentialScopedError(errStream) && isRequestInvalidErrorForAttempt(ctx, errStream)) || cliproxyexecutor.IsUpstreamWebsocketTurnError(errStream))) {
+			if isTerminalRequestStopErrorForProvider(provider, errStream) || isTOSViolationErrorForProvider(provider, errStream) || (!IsRequestScopedContinueError(errStream) && ((!isCredentialScopedError(errStream) && isRequestInvalidErrorForAttempt(ctx, provider, errStream)) || cliproxyexecutor.IsUpstreamWebsocketTurnError(errStream))) {
 				// Only redispatch needs a release acknowledgement. Preserve the final
 				// response even when Home cannot acknowledge the released admission.
 				if selection != nil {

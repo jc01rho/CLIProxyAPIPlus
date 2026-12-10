@@ -5922,9 +5922,10 @@ func isAntigravityCreditsRequestInvalidError(err error) bool {
 
 // isRequestInvalidErrorForAttempt applies upstream's request-fault stop to an
 // explicit Antigravity credits request, so a plain 400 is not replayed on every
-// account's paid credits; other requests keep the fork's 400/422 rotation.
-func isRequestInvalidErrorForAttempt(ctx context.Context, err error) bool {
-	if AntigravityCreditsRequested(ctx) {
+// account's paid credits; other requests, and other providers on a mixed route,
+// keep the fork's 400/422 rotation.
+func isRequestInvalidErrorForAttempt(ctx context.Context, provider string, err error) bool {
+	if strings.EqualFold(strings.TrimSpace(provider), "antigravity") && AntigravityCreditsRequested(ctx) {
 		return isAntigravityCreditsRequestInvalidError(err)
 	}
 	return isRequestInvalidError(err)
@@ -5975,7 +5976,7 @@ func requestInvalidError(err error, rotateClientFaults bool) bool {
 	switch {
 	case rotateClientFaults && status == http.StatusBadRequest:
 		return false
-	case rotateClientFaults && status == http.StatusNotFound:
+	case status == http.StatusNotFound:
 		return isRequestScopedNotFoundMessage(err.Error())
 	case rotateClientFaults && status == http.StatusUnprocessableEntity:
 		return false

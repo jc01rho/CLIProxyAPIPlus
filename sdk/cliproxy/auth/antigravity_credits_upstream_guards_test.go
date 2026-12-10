@@ -185,3 +185,102 @@ func TestAntigravitySchedulerRejectedRound_EndsWithoutCreditsRetry(t *testing.T)
 		})
 	}
 }
+
+// A scheduler that rejects the very first round (no earlier error) must end the
+// request without any round or Antigravity credits retry.
+func TestAntigravitySchedulerRejectOnFirstRound_NoCreditsRetry(t *testing.T) {
+	previous := quotaCooldownDisabled.Load()
+	quotaCooldownDisabled.Store(false)
+	t.Cleanup(func() { quotaCooldownDisabled.Store(previous) })
+
+	const model = "claude-sonnet-4-6"
+	for _, stream := range []bool{false, true} {
+		mode := "execute"
+		if stream {
+			mode = "stream"
+		}
+		t.Run(mode, func(t *testing.T) {
+			manager, exec, _ := setupIssue7658CreditsManager(t, "ag-guard-first-reject-"+mode, model, 2, nil, 1, nil)
+			manager.SetRetryConfig(3, 0, 1)
+			exec.executeFn = func(ctx context.Context, _ *Auth, _ cliproxyexecutor.Request, _ cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
+				return cliproxyexecutor.Response{Payload: []byte("ok")}, nil
+			}
+			exec.streamFn = func(ctx context.Context, _ *Auth, _ cliproxyexecutor.Request, _ cliproxyexecutor.Options) (*cliproxyexecutor.StreamResult, error) {
+				ch := make(chan cliproxyexecutor.StreamChunk, 1)
+				ch <- cliproxyexecutor.StreamChunk{Payload: []byte("ok")}
+				close(ch)
+				return &cliproxyexecutor.StreamResult{Chunks: ch}, nil
+			}
+			picks := 0
+			scheduler := &fakePluginScheduler{}
+			scheduler.pick = func(_ context.Context, _ pluginapi.SchedulerPickRequest) (pluginapi.SchedulerPickResponse, bool, error) {
+				picks++
+				return pluginapi.SchedulerPickResponse{Handled: true, Reject: true, RejectReason: "first round rejected"}, true, nil
+			}
+			manager.SetPluginScheduler(scheduler)
+
+			if errRun := upstreamGuardsRun(t, manager, context.Background(), stream, model); errRun == nil {
+				t.Fatal("expected the scheduler reject to surface, got success")
+			}
+			if credits := exec.CreditsCalls(); len(credits) != 0 {
+				t.Fatalf("creditsCalls = %v, want none after a first-round scheduler reject", credits)
+			}
+			if normal := exec.NormalCalls(); len(normal) != 0 {
+				t.Fatalf("normalCalls = %v, want none: the scheduler rejected before any upstream call", normal)
+			}
+			if picks != 1 {
+				t.Fatalf("scheduler picks = %d, want 1 (no round after the reject)", picks)
+			}
+		})
+	}
+}
+
+// A request-scoped 404 (item not persisted) on the credits retry must stop the
+// candidate loop, while an ordinary "model not found" 404 keeps rotating as the
+// fork always did: the credits variant only switches off the 400/422 rotation.
+func TestAntigravityCreditsRetry_404ScopeIsUnchanged(t *testing.T) {
+	previous := quotaCooldownDisabled.Load()
+	quotaCooldownDisabled.Store(false)
+	t.Cleanup(func() { quotaCooldownDisabled.Store(previous) })
+
+	const model = "claude-sonnet-4-6"
+	for _, tc := range []struct {
+		name      string
+		message   string
+		wantCalls int
+	}{
+		{"request_scoped_item_not_persisted", "Item with id 'rs_1' not found. Items are not persisted when `store` is set to false.", 1},
+		{"ordinary_model_not_found_rotates", "model not found: claude-sonnet-4-6", 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			manager, exec, _ := setupIssue7658CreditsManager(t, "ag-guard-404-"+tc.name, model, 3, nil, 0, nil)
+			exec.executeFn = func(ctx context.Context, _ *Auth, _ cliproxyexecutor.Request, _ cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
+				if AntigravityCreditsRequested(ctx) {
+					return cliproxyexecutor.Response{}, &Error{HTTPStatus: http.StatusNotFound, Message: tc.message}
+				}
+				return cliproxyexecutor.Response{}, &Error{HTTPStatus: http.StatusServiceUnavailable, Message: upstreamGuardsCapacity503}
+			}
+			_ = upstreamGuardsRun(t, manager, context.Background(), false, model)
+			if credits := exec.CreditsCalls(); len(credits) != tc.wantCalls {
+				t.Fatalf("creditsCalls = %v, want %d attempt(s)", credits, tc.wantCalls)
+			}
+		})
+	}
+}
+
+// The credits request-fault stop is Antigravity-only: a plain 400 from another
+// provider on a mixed route keeps the fork's credential rotation even while a
+// credits context is in flight.
+func TestRequestInvalidErrorForAttempt_OnlyAntigravityCreditsStops(t *testing.T) {
+	plain400 := &Error{HTTPStatus: http.StatusBadRequest, Message: upstreamGuardsPlain400}
+	credits := WithAntigravityCredits(context.Background())
+	if !isRequestInvalidErrorForAttempt(credits, "antigravity", plain400) {
+		t.Fatal("a plain 400 on an Antigravity credits attempt must count as a request fault")
+	}
+	if isRequestInvalidErrorForAttempt(credits, "codex", plain400) {
+		t.Fatal("a plain 400 from another provider must keep rotating, even with a credits context")
+	}
+	if isRequestInvalidErrorForAttempt(context.Background(), "antigravity", plain400) {
+		t.Fatal("a plain 400 on a non-credits Antigravity attempt must keep the fork rotation")
+	}
+}
