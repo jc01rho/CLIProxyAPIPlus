@@ -2651,6 +2651,100 @@ func TestManager_AnthropicCreditBalanceTooLowRotatesCredentialAndRebindsSession(
 	}
 }
 
+// TestManager_CommandCodeInsufficientCreditsCoolsCredentialAndStaysFallbackSafe
+// pins the 152 log-spam fix: CommandCode reports an exhausted API-key balance
+// as HTTP 400 BAD_REQUEST ("You have insufficient credits..."). Before the
+// clienterror classifier recognized that sentence, the 400 was request-scoped,
+// so the dead credential stayed in rotation and was re-selected on every
+// request (473 failures in one evening). The credential must now cool down for
+// ~30 minutes at both the model and auth levels (credits are an account-level
+// condition, so the dead key waits for the whole provider), status must stay
+// 400 upstream while the downstream response keeps its 400, and same-request
+// fallback to the next credential must still succeed.
+func TestManager_CommandCodeInsufficientCreditsCoolsCredentialAndStaysFallbackSafe(t *testing.T) {
+	m := NewManager(nil, nil, nil)
+	m.SetRetryConfig(2, 30*time.Second, 0)
+	m.SetSelector(&RoundRobinSelector{})
+
+	const provider = "commandcode"
+	const model = "deepseek/deepseek-v4.1-flash"
+	const commandCodeInsufficientCreditsBody = `{"success":false,"error":{"code":"BAD_REQUEST","status":400,"message":"You have insufficient credits to make this request. Please purchase more credits to continue using the service.","docs":"https://commandcode.ai/docs/reference/errors/bad_request"}}`
+
+	executor := &authFallbackExecutor{
+		id: provider,
+		executeErrors: map[string]error{
+			"aa-depleted-commandcode-key": &Error{
+				HTTPStatus: http.StatusBadRequest,
+				Message:    commandCodeInsufficientCreditsBody,
+			},
+		},
+	}
+	m.RegisterExecutor(executor)
+
+	depletedAuth := &Auth{ID: "aa-depleted-commandcode-key", Provider: provider}
+	availableAuth := &Auth{ID: "bb-available-commandcode-key", Provider: provider}
+
+	reg := registry.GetGlobalRegistry()
+	models := []*registry.ModelInfo{{ID: model}}
+	reg.RegisterClient(depletedAuth.ID, provider, models)
+	reg.RegisterClient(availableAuth.ID, provider, models)
+	t.Cleanup(func() {
+		reg.UnregisterClient(depletedAuth.ID)
+		reg.UnregisterClient(availableAuth.ID)
+	})
+
+	if _, errRegister := m.Register(context.Background(), depletedAuth); errRegister != nil {
+		t.Fatalf("register depleted auth: %v", errRegister)
+	}
+	if _, errRegister := m.Register(context.Background(), availableAuth); errRegister != nil {
+		t.Fatalf("register available auth: %v", errRegister)
+	}
+
+	beforeExecute := time.Now()
+	resp, errExecute := m.Execute(
+		context.Background(),
+		[]string{provider},
+		cliproxyexecutor.Request{Model: model},
+		cliproxyexecutor.Options{},
+	)
+	if errExecute != nil {
+		t.Fatalf("expected fallback to the next credential, got error: %v", errExecute)
+	}
+	if got := string(resp.Payload); got != availableAuth.ID {
+		t.Fatalf("served by %q, want %q", got, availableAuth.ID)
+	}
+
+	updatedDepleted, ok := m.GetByID(depletedAuth.ID)
+	if !ok || updatedDepleted == nil {
+		t.Fatal("expected depleted auth to remain registered")
+	}
+	state := updatedDepleted.ModelStates[model]
+	if state == nil {
+		t.Fatal("expected the depleted credential to have model state")
+	}
+	if !state.Unavailable {
+		t.Fatal("expected the depleted credential to be unavailable for the model")
+	}
+	if state.NextRetryAfter.Before(beforeExecute.Add(29 * time.Minute)) {
+		t.Fatalf("model cooldown expires at %v, want approximately 30 minutes", state.NextRetryAfter)
+	}
+	if updatedDepleted.NextRetryAfter.Before(beforeExecute.Add(29 * time.Minute)) {
+		t.Fatalf("auth-level cooldown expires at %v, want approximately 30 minutes", updatedDepleted.NextRetryAfter)
+	}
+
+	authLevel := &Auth{ID: "cc-auth-level-commandcode-low", Provider: provider}
+	applyAuthFailureState(authLevel, &Error{
+		HTTPStatus: http.StatusBadRequest,
+		Message:    commandCodeInsufficientCreditsBody,
+	}, nil, beforeExecute, false)
+	if authLevel.StatusMessage != "payment_required" {
+		t.Fatalf("auth StatusMessage = %q, want %q", authLevel.StatusMessage, "payment_required")
+	}
+	if authLevel.NextRetryAfter.Before(beforeExecute.Add(29 * time.Minute)) {
+		t.Fatalf("auth cooldown expires at %v, want approximately 30 minutes", authLevel.NextRetryAfter)
+	}
+}
+
 func TestManager_DeepSeekCredentialFailuresRotateCredential(t *testing.T) {
 	tests := []struct {
 		name      string
