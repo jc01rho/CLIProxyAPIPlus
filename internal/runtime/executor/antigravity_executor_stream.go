@@ -1393,7 +1393,12 @@ func (e *AntigravityExecutor) executeStreamOnce(ctx context.Context, auth *clipr
 				emitChunk(cliproxyexecutor.StreamChunk{Err: streamErr})
 				return
 			}
-			if len(pendingThinkingResendFrame) > 0 && scanner.Err() == nil && ctx.Err() == nil && !thinkingResendDone && !thinkingResendBudgetUsed {
+			// The resend is only defined for the first leg: later legs are
+			// continuation legs whose context (continuationToken, accumulated
+			// parts) lives outside the leg-1 base document, so rebuilding the
+			// resend payload from that base would silently drop it. A
+			// thinking-only STOP after continuation is forwarded as-is.
+			if len(pendingThinkingResendFrame) > 0 && scanner.Err() == nil && ctx.Err() == nil && !thinkingResendDone && !thinkingResendBudgetUsed && currentLeg == 1 {
 				frame := pendingThinkingResendFrame
 				pendingThinkingResendFrame = nil
 				thinkingResendDone = true
@@ -1705,11 +1710,12 @@ func (e *AntigravityExecutor) executeCompactionStream(ctx context.Context, auth 
 }
 
 // buildThinkingOnlyResendPayload builds the one-off resend leg payload from the
-// current leg's unfinalized business document: the answer instruction is appended
-// first, payload rules are applied exactly once via FinalizePayloadDoc, and only
-// then transport framing/serialization runs. When no unfinalized base is available
-// it falls back to appending the instruction to the already-finalized leg payload
-// and logs a warning, because that fallback bypasses the payload-rule barrier.
+// first leg's unfinalized business document (leg1BaseDoc): the answer instruction
+// is appended first, payload rules are applied exactly once via FinalizePayloadDoc,
+// and only then transport framing/serialization runs. Callers must only invoke it
+// for leg 1. When no unfinalized base is available it falls back to appending the
+// instruction to the already-finalized leg payload and logs a warning, because
+// that fallback bypasses the payload-rule barrier.
 func (e *AntigravityExecutor) buildThinkingOnlyResendPayload(ctx context.Context, built antigravityBuiltRequest, leg1BaseDoc *ojson.Doc, currentLegPayload []byte) ([]byte, bool) {
 	if leg1BaseDoc == nil || leg1BaseDoc.Len() == 0 {
 		log.Warnf("antigravity executor: thinking-only resend has no unfinalized base document; appending answer instruction after payload rules (barrier bypass)")

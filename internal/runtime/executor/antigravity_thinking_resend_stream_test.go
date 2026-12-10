@@ -250,6 +250,65 @@ func TestAntigravityThinkingOnlyResendBudgetSurvivesTPURetryReset(t *testing.T) 
 	}
 }
 
+func TestAntigravityThinkingOnlyResendSkippedAfterContinuation(t *testing.T) {
+	cfg := &config.Config{Antigravity: config.AntigravityConfig{ResendThinkingOnlyStops: true}}
+	var idx atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.Contains(r.URL.Path, "streamGenerateContent") {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, "{}")
+			return
+		}
+		n := idx.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		switch n {
+		case 1:
+			// Leg 1 ends with a thinking-only CONTINUATION, not STOP, so no
+			// resend is armed; leg 2 carries the continuation context.
+			_, _ = io.WriteString(w, "data: {\"response\":{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"thought\":true,\"text\":\"still thinking\"}]},\"finishReason\":\"CONTINUATION\",\"continuationToken\":\"tok-leg-2\"}],\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"thoughtsTokenCount\":5,\"totalTokenCount\":15},\"modelVersion\":\"gemini-4-hydrogen\",\"responseId\":\"resp-1\"}}\n\n")
+		default:
+			// Leg 2 ends thinking-only STOP. The resend is leg-1-only, so this
+			// terminal must be forwarded without a third upstream call.
+			_, _ = io.WriteString(w, "data: "+thinkingOnlyStopFrame("thinking leg two", "resp-2")+"\n\n")
+		}
+	}))
+	defer server.Close()
+
+	exec := NewAntigravityExecutor(cfg)
+	auth := newThinkingResendAuth(t.Name(), server.URL)
+	// OpenAI response format drives the executor-managed continuation legs
+	// (native Gemini passthrough forwards CONTINUATION to the client instead).
+	res, errStream := exec.ExecuteStream(context.Background(), auth, cliproxyexecutor.Request{
+		Model:   "gemini-4-hydrogen",
+		Payload: []byte(`{"model":"gemini-4-hydrogen","stream":true,"messages":[{"role":"user","content":"hi"}]}`),
+	}, cliproxyexecutor.Options{
+		SourceFormat:   sdktranslator.FormatOpenAI,
+		ResponseFormat: sdktranslator.FormatOpenAI,
+		Stream:         true,
+	})
+	if errStream != nil {
+		t.Fatalf("ExecuteStream() error = %v", errStream)
+	}
+	var buf bytes.Buffer
+	var streamErr error
+	for chunk := range res.Chunks {
+		if chunk.Err != nil {
+			streamErr = chunk.Err
+			continue
+		}
+		buf.Write(chunk.Payload)
+	}
+	if streamErr != nil {
+		t.Fatalf("stream error = %v", streamErr)
+	}
+	if got := idx.Load(); got != 2 {
+		t.Fatalf("upstream requests = %d, want 2 (leg1 + continuation leg, no resend after continuation)", got)
+	}
+	if bytes.Contains(buf.Bytes(), []byte(antigravityThinkingOnlyResendInstruction)) {
+		t.Fatalf("resend instruction must not appear after continuation: %s", buf.Bytes())
+	}
+}
+
 func TestAntigravityThinkingOnlyResendStopsAfterOne(t *testing.T) {
 	cfg := &config.Config{Antigravity: config.AntigravityConfig{ResendThinkingOnlyStops: true}}
 	bodies, _, streamErr := runThinkingResendStream(t, cfg, []string{
