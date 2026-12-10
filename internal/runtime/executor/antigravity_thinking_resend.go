@@ -1,10 +1,10 @@
 package executor
 
 import (
-	"encoding/json"
 	"strconv"
 	"strings"
 
+	"github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/ojson"
 )
 

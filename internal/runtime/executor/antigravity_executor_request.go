@@ -525,24 +525,11 @@ func (e *AntigravityExecutor) buildFallbackV1InternalRequest(ctx context.Context
 		canonicalizeAntigravityToolConfigForValidatedDoc(fbDoc)
 		_ = fbDoc.Set("request.toolConfig.functionCallingConfig.mode", "VALIDATED")
 	}
-	hadInitialPaidCredits := helps.AntigravityDocHasInitialPaidCredits(fbDoc)
 	fbUnfinalizedBase := fbDoc.Bytes()
-	fbStagedCredits := helps.StageAntigravityV1InternalCreditsDoc(fbDoc, built.stagedExperienceForV1InternalDoc(fbDoc))
-	fbStagedCredits.SuppressedInitialPaidCredits = built.fallbackSuppressPaidCredits && hadInitialPaidCredits
-	helps.FinalizePayloadDoc(ctx, fbDoc)
-	fbIsAgent := built.fallbackIsAgent
-	if fbIsAgent {
-		requestType := fbDoc.Get("requestType")
-		fbIsAgent = !requestType.Exists() || isAntigravityAgentRequestType(requestType.String())
+	fbPayload, errFrame := frameAntigravityV1InternalWirePayload(ctx, built, fbDoc, built.fallbackModelID)
+	if errFrame != nil {
+		return nil, nil, nil, errFrame
 	}
-	fbWireDoc := helps.FrameAntigravityV1InternalDocForContext(ctx, fbDoc, fbStagedCredits)
-	if built.fallbackSuppressPaidCredits {
-		fbWireDoc = helps.SuppressAntigravityV1InternalPaidCreditsDoc(fbWireDoc)
-	}
-	if errCredits := validateAntigravityPostFinalizeRequestForModel(ctx, fbDoc, fbWireDoc, built.fallbackModelID); errCredits != nil {
-		return nil, nil, nil, errCredits
-	}
-	fbPayload := helps.SerializeAntigravityPayload(fbWireDoc, fbIsAgent)
 
 	path := antigravityGeneratePath
 	if built.fallbackStream {
@@ -634,24 +621,38 @@ func buildContinuationV1InternalPayload(
 	modelID string,
 ) ([]byte, error) {
 	contDoc := helps.BuildAntigravityContinuationDoc(baseDoc, continuationToken)
-	helps.HoistAntigravityAICodeInitialCreditsDoc(contDoc)
-	helps.StripAntigravityAICodeOnlyFieldsDoc(contDoc)
-	hadInitialPaidCredits := helps.AntigravityDocHasInitialPaidCredits(contDoc)
-	contStagedCredits := helps.StageAntigravityV1InternalCreditsDoc(contDoc, built.stagedExperienceForV1InternalDoc(contDoc))
-	contStagedCredits.SuppressedInitialPaidCredits = built.fallbackSuppressPaidCredits && hadInitialPaidCredits
-	helps.FinalizePayloadDoc(ctx, contDoc)
+	contPayload, errFrame := frameAntigravityV1InternalWirePayload(ctx, built, contDoc, modelID)
+	if errFrame != nil {
+		return nil, errFrame
+	}
 	if !helps.HasAntigravityWireContinuationTokenDoc(contDoc) {
 		return nil, statusErr{code: http.StatusBadRequest, msg: "antigravity continuation aborted: continuationToken removed by payload configuration"}
 	}
-	legIsAgent := helps.AntigravityPayloadIsAgentOrder(contDoc, modelID)
-	contWireDoc := helps.FrameAntigravityV1InternalDocForContext(ctx, contDoc, contStagedCredits)
-	if contStagedCredits.SuppressedInitialPaidCredits && !helps.AntigravityPayloadExplicitlyOverridesPaidCreditsDoc(ctx, contDoc) {
-		contWireDoc = helps.SuppressAntigravityV1InternalPaidCreditsDoc(contWireDoc)
+	return contPayload, nil
+}
+
+// frameAntigravityV1InternalWirePayload stages credits, applies payload rules
+// exactly once, frames the transport envelope, and serializes the wire payload
+// for a rebuilt v1internal leg (fallback, continuation, thinking-only resend).
+// The business document must start from an unfinalized base; callers append
+// their own leg-specific edits (project, continuationToken, answer instruction)
+// BEFORE calling this so user payload rules remain the final semantic barrier.
+func frameAntigravityV1InternalWirePayload(ctx context.Context, built antigravityBuiltRequest, doc *ojson.Doc, modelID string) ([]byte, error) {
+	helps.HoistAntigravityAICodeInitialCreditsDoc(doc)
+	helps.StripAntigravityAICodeOnlyFieldsDoc(doc)
+	hadInitialPaidCredits := helps.AntigravityDocHasInitialPaidCredits(doc)
+	stagedCredits := helps.StageAntigravityV1InternalCreditsDoc(doc, built.stagedExperienceForV1InternalDoc(doc))
+	stagedCredits.SuppressedInitialPaidCredits = built.fallbackSuppressPaidCredits && hadInitialPaidCredits
+	helps.FinalizePayloadDoc(ctx, doc)
+	wireDoc := helps.FrameAntigravityV1InternalDocForContext(ctx, doc, stagedCredits)
+	if stagedCredits.SuppressedInitialPaidCredits && !helps.AntigravityPayloadExplicitlyOverridesPaidCreditsDoc(ctx, doc) {
+		wireDoc = helps.SuppressAntigravityV1InternalPaidCreditsDoc(wireDoc)
 	}
-	if errCredits := validateAntigravityPostFinalizeRequestForModel(ctx, contDoc, contWireDoc, modelID); errCredits != nil {
+	if errCredits := validateAntigravityPostFinalizeRequestForModel(ctx, doc, wireDoc, modelID); errCredits != nil {
 		return nil, errCredits
 	}
-	return helps.SerializeAntigravityPayload(contWireDoc, legIsAgent), nil
+	isAgent := helps.AntigravityPayloadIsAgentOrder(doc, modelID)
+	return helps.SerializeAntigravityPayload(wireDoc, isAgent), nil
 }
 
 func (e *AntigravityExecutor) buildRequestForModelDocRouted(
