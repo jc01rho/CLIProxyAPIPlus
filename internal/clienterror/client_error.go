@@ -511,6 +511,13 @@ func hasCreditBalanceTooLowBody(err error) bool {
 			if strings.HasPrefix(msg, "your credit balance is too low") {
 				return true
 			}
+			// CommandCode reports an exhausted API-key balance as 400 BAD_REQUEST:
+			// "You have insufficient credits to make this request. Please purchase
+			// more credits to continue using the service." Anchor on the full
+			// sentence so generic provider errors mentioning credits do not match.
+			if strings.HasPrefix(msg, "you have insufficient credits to make this request") {
+				return true
+			}
 		}
 		return false
 	})

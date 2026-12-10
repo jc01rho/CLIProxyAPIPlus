@@ -340,6 +340,20 @@ func TestIsRequestFault(t *testing.T) {
 			want:   false,
 		},
 		{
+			name:   "commandcode insufficient credits is payment failure",
+			status: http.StatusBadRequest,
+			err:    errors.New(`{"success":false,"error":{"code":"BAD_REQUEST","status":400,"message":"You have insufficient credits to make this request. Please purchase more credits to continue using the service.","docs":"https://commandcode.ai/docs/reference/errors/bad_request"}}`),
+			want:   false,
+		},
+		{
+			name: "commandcode insufficient credits in response body is payment failure",
+			err: responseBodyError{
+				status: http.StatusBadRequest,
+				body:   `{"success":false,"error":{"code":"BAD_REQUEST","status":400,"message":"You have insufficient credits to make this request. Please purchase more credits to continue using the service."}}`,
+			},
+			want: false,
+		},
+		{
 			name:   "anthropic credit balance too low is payment failure",
 			status: http.StatusBadRequest,
 			err:    errors.New(`{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."}}`),
