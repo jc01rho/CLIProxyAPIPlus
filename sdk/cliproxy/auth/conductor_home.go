@@ -3070,12 +3070,6 @@ func shouldAttemptAntigravityCreditsFallbackForRoute(m *Manager, provider string
 		isAntigravityTerminalPolicyStopError(effectiveProvider, lastErr) {
 		return false
 	}
-	// A Claude/GPT request must not fall back to another Antigravity account,
-	// including the credits retry that borrows a different account's Google One
-	// AI credits.
-	if !m.antigravityClaudeCreditsFallback.Load() && m.antigravityClaudeOrGPTRoute(nil, routeModel) {
-		return false
-	}
 	status := statusCodeFromError(lastErr)
 	log.WithFields(log.Fields{
 		"lastErr":     errorString(lastErr),
@@ -3084,6 +3078,12 @@ func shouldAttemptAntigravityCreditsFallbackForRoute(m *Manager, provider string
 		"route_model": routeModel,
 	}).Debug("shouldAttemptAntigravityCreditsFallback")
 	if m == nil || lastErr == nil || m.HomeEnabled() {
+		return false
+	}
+	// A Claude/GPT request must not fall back to another Antigravity account,
+	// including the credits retry that borrows a different account's Google One
+	// AI credits.
+	if !m.antigravityClaudeCreditsFallback.Load() && m.antigravityClaudeOrGPTRoute(nil, routeModel) {
 		return false
 	}
 	cfg, _ := m.runtimeConfig.Load().(*internalconfig.Config)

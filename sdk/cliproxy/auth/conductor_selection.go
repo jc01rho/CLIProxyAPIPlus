@@ -1156,8 +1156,9 @@ func (m *Manager) availableAuthsForRouteModelForRequest(ctx context.Context, aut
 	cooldownCount := 0
 	unauthorizedCount := 0
 	var earliest time.Time
+	poolHasPrimary := antigravityPoolHasEnabledPrimary(auths)
 	for _, candidate := range auths {
-		if m.shouldExcludeAntigravityNonPrimary(provider, candidate) || soleAntigravityPrimaryExcluded(provider, auths, candidate) {
+		if m.shouldExcludeAntigravityNonPrimary(provider, candidate, poolHasPrimary) || soleAntigravityPrimaryExcluded(provider, auths, candidate) {
 			continue
 		}
 		blocked, reason, next := m.isAuthBlockedForRouteModel(ctx, candidate, routeModel, now, clientHeaders...)
@@ -1257,14 +1258,32 @@ func (m *Manager) availableAuthsForSelector(ctx context.Context, selector Select
 	return priorityAuths, selectorAuths, nil
 }
 
-func (m *Manager) shouldExcludeAntigravityNonPrimary(provider string, auth *Auth) bool {
-	if !strings.EqualFold(strings.TrimSpace(provider), "antigravity") {
+// shouldExcludeAntigravityNonPrimary drops a managed standby from selection only
+// while an enabled primary is among the candidates; a pool left without one (its
+// primary file deleted or hand-edited) keeps serving from its enabled standbys
+// instead of failing every request with auth_not_found.
+func (m *Manager) shouldExcludeAntigravityNonPrimary(provider string, auth *Auth, poolHasPrimary bool) bool {
+	if !poolHasPrimary || !strings.EqualFold(strings.TrimSpace(provider), "antigravity") {
 		return false
 	}
 	if auth == nil || auth.PrimaryInfo == nil {
 		return false
 	}
 	return !auth.PrimaryInfo.IsPrimary
+}
+
+// antigravityPoolHasEnabledPrimary reports whether auths holds an enabled
+// Antigravity credential that claims the primary role.
+func antigravityPoolHasEnabledPrimary(auths []*Auth) bool {
+	for _, candidate := range auths {
+		if candidate == nil || candidate.PrimaryInfo == nil || !candidate.PrimaryInfo.IsPrimary || isAuthDisabled(candidate) {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(candidate.Provider), "antigravity") {
+			return true
+		}
+	}
+	return false
 }
 
 func selectionArgForSelector(selector Selector, routeModel string) string {

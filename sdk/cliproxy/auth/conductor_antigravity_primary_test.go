@@ -166,3 +166,19 @@ func TestAntigravitySelectionExcludesDuplicatePrimaryClaims(t *testing.T) {
 		t.Fatalf("selection winner = %s, want ag-dup-a (lowest order wins)", available[0].ID)
 	}
 }
+
+func TestAntigravitySelectionKeepsStandbysWithoutEnabledPrimary(t *testing.T) {
+	now := time.Now()
+	manager := NewManager(nil, &RoundRobinSelector{}, nil)
+	standbys := []*Auth{
+		{ID: "ag-standby-a", Provider: "antigravity", Status: StatusActive, PrimaryInfo: &PrimaryInfo{IsPrimary: false, Order: 1}},
+		{ID: "ag-standby-b", Provider: "antigravity", Status: StatusActive, PrimaryInfo: &PrimaryInfo{IsPrimary: false, Order: 2}},
+	}
+	available, errSel := manager.availableAuthsForRouteModel(standbys, "antigravity", "gemini-3-pro", now)
+	if errSel != nil {
+		t.Fatalf("availableAuthsForRouteModel() error = %v, want the enabled standbys to keep serving", errSel)
+	}
+	if len(available) == 0 {
+		t.Fatal("selection candidates = 0, want enabled standbys when no primary is enabled")
+	}
+}
