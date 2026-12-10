@@ -117,6 +117,7 @@ incognito-browser: true
 oauth-endpoint-overrides: {claude: {refresh-url: 'https://example.invalid/refresh'}}
 kiro-fingerprint: {kiro-version: '1.2.3'}
 kiro-preferred-endpoint: codewhisperer
+antigravity-primary-handoff: true
 routing:
   strategy: weighted-round-robin
   model-time-gates: [{name: peak, schedule: '0 1 * * 1-5', duration: 3h}]

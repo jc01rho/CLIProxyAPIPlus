@@ -25,6 +25,8 @@ var forkOnlyConductorFuncs = []string{
 	"resolveBlockedForkAliasTarget", "authSupportsExplicitOAuthAliasWithoutRegistry",
 	// cooldown persistence
 	"SetCooldownStateStore",
+	// antigravity sole-primary reconcile
+	"reconcileSoleAntigravityPrimaryLocked",
 }
 
 func declaredFuncNames(t *testing.T) map[string]struct{} {

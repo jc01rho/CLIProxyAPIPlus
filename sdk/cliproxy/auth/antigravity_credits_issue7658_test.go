@@ -134,6 +134,7 @@ func setupIssue7658CreditsManager(t *testing.T, prefix, model string, count int,
 	cfg.QuotaExceeded.AntigravityCredits = true
 
 	manager := NewManager(nil, &FillFirstSelector{}, nil)
+	manager.SetAntigravityClaudeCreditsFallback(true) // upstream credits contract under test
 	manager.SetConfig(cfg)
 	manager.SetRetryConfig(0, 0, maxRetryCredentials)
 	exec := &issue7658CreditsExecutor{}
@@ -406,8 +407,10 @@ func TestAntigravityCreditsExecute_StopsOnTerminalAndRequestInvalidErrors(t *tes
 			expectMsgContains: "antigravity pool paused after TOS_VIOLATION",
 		},
 		{
-			name:              "request_invalid_400",
-			err:               &Error{HTTPStatus: http.StatusBadRequest, Code: "invalid_request_error", Message: "invalid_request_error: bad schema"},
+			name: "request_invalid_400",
+			// Fork contract: a plain 400 rotates credentials (isRequestInvalidError);
+			// only request-shaped 400s such as a context overflow stop the request.
+			err:               &Error{HTTPStatus: http.StatusBadRequest, Code: "invalid_request_error", Message: "invalid_request_error: prompt is too long"},
 			expectStatus:      http.StatusBadRequest,
 			expectMsgContains: "invalid_request_error",
 		},
@@ -618,6 +621,7 @@ func TestAntigravityCreditsExecute_RespectsMaxRetryCredentials(t *testing.T) {
 
 func TestShouldAttemptAntigravityCreditsFallback_GatesNonQuotaErrors(t *testing.T) {
 	manager := NewManager(nil, nil, nil)
+	manager.SetAntigravityClaudeCreditsFallback(true) // upstream credits contract under test
 	manager.SetConfig(&internalconfig.Config{
 		QuotaExceeded: internalconfig.QuotaExceeded{AntigravityCredits: true},
 	})
@@ -790,7 +794,7 @@ func TestShouldAttemptAntigravityCreditsFallback_GatesNonQuotaErrors(t *testing.
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := shouldAttemptAntigravityCreditsFallback(manager, tc.err, []string{"antigravity"})
+			got := shouldAttemptAntigravityCreditsFallback(manager, tc.err, []string{"antigravity"}, "")
 			if got != tc.want {
 				t.Fatalf("shouldAttemptAntigravityCreditsFallback(%v) = %v, want %v", tc.err, got, tc.want)
 			}
@@ -1225,6 +1229,7 @@ func TestAntigravityCreditsExecute_BareValidationRequiredStopsWithoutRules(t *te
 
 func TestShouldAttemptAntigravityCreditsFallback_PlainTextRateLimitCounterexamples(t *testing.T) {
 	manager := NewManager(nil, nil, nil)
+	manager.SetAntigravityClaudeCreditsFallback(true) // upstream credits contract under test
 	manager.SetConfig(&internalconfig.Config{
 		QuotaExceeded: internalconfig.QuotaExceeded{AntigravityCredits: true},
 	})
@@ -1313,7 +1318,7 @@ func TestShouldAttemptAntigravityCreditsFallback_PlainTextRateLimitCounterexampl
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := shouldAttemptAntigravityCreditsFallback(manager, tc.err, []string{"antigravity"}); got != tc.want {
+			if got := shouldAttemptAntigravityCreditsFallback(manager, tc.err, []string{"antigravity"}, ""); got != tc.want {
 				t.Fatalf("shouldAttemptAntigravityCreditsFallback(%v) = %v, want %v", tc.err, got, tc.want)
 			}
 		})
@@ -1363,6 +1368,7 @@ func TestAntigravityCreditsExecute_401ExplicitRequestStopDoesNotRefreshAndRetry(
 				issue7658CreditsExecutor: issue7658CreditsExecutor{},
 			}
 			manager := NewManager(nil, &FillFirstSelector{}, nil)
+			manager.SetAntigravityClaudeCreditsFallback(true) // upstream credits contract under test
 			manager.SetConfig(&internalconfig.Config{
 				QuotaExceeded: internalconfig.QuotaExceeded{AntigravityCredits: true},
 			})
@@ -1464,7 +1470,7 @@ func TestShouldAttemptAntigravityCreditsFallback_SwitchedVariantRemainingCooldow
 		t.Fatal("CheckAntigravityTargetModel() = nil, want cooldown error")
 	}
 	rejectedErr := RejectAntigravityTarget(errTarget)
-	if !shouldAttemptAntigravityCreditsFallback(manager, rejectedErr, []string{"antigravity"}) {
+	if !shouldAttemptAntigravityCreditsFallback(manager, rejectedErr, []string{"antigravity"}, "") {
 		t.Fatalf("shouldAttemptAntigravityCreditsFallback(%v) = false during final 3m of 5h quota cooldown, want true", rejectedErr)
 	}
 
@@ -1497,7 +1503,7 @@ func TestShouldAttemptAntigravityCreditsFallback_SwitchedVariantRemainingCooldow
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if shouldAttemptAntigravityCreditsFallback(manager, tc.err, []string{"antigravity"}) {
+			if shouldAttemptAntigravityCreditsFallback(manager, tc.err, []string{"antigravity"}, "") {
 				t.Fatalf("shouldAttemptAntigravityCreditsFallback(%v) = true, want false for non-quota cause", tc.err)
 			}
 		})

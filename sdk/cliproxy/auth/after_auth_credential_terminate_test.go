@@ -641,6 +641,7 @@ func TestAfterAuthCredentialTerminateAntigravityCreditsFallback(t *testing.T) {
 				markAttempt: map[string]bool{"ag-a": true, "ag-b": true},
 			}
 			manager := NewManager(nil, &FillFirstSelector{}, nil)
+			manager.SetAntigravityClaudeCreditsFallback(true) // upstream credits contract under test
 			cfg := &internalconfig.Config{}
 			cfg.QuotaExceeded.AntigravityCredits = true
 			manager.SetConfig(cfg)
@@ -701,6 +702,7 @@ func TestAfterAuthCredentialTerminateAntigravityCreditsFallback(t *testing.T) {
 				markAttempt: map[string]bool{"ag-a": true},
 			}
 			manager := NewManager(nil, &FillFirstSelector{}, nil)
+			manager.SetAntigravityClaudeCreditsFallback(true) // upstream credits contract under test
 			cfg := &internalconfig.Config{}
 			cfg.QuotaExceeded.AntigravityCredits = true
 			manager.SetConfig(cfg)

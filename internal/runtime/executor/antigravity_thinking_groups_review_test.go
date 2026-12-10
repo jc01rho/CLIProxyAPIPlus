@@ -123,7 +123,11 @@ func TestAntigravityThinkingGroupsReviewLocalManagerCooldown(t *testing.T) {
 	client := newFakeAntigravityKVClient()
 	useFakeAntigravityKVClient(t, client, true, nil)
 	auth := newIssue7865TestAuth(t.Name())
+	// Fork: a quota 429 blocks the whole account by default; opt out to keep this
+	// test on the model-scoped thinking-group cooldown it checks.
+	accountBlock := false
 	cfg := &config.Config{}
+	cfg.Antigravity.QuotaAccountBlock = &accountBlock
 	manager := cliproxyauth.NewManager(nil, nil, nil)
 	manager.SetConfig(cfg)
 	manager.RegisterExecutor(NewAntigravityExecutor(cfg))
@@ -459,6 +463,8 @@ func TestAntigravityThinkingGroupsReviewClaudeCreditsFallback(t *testing.T) {
 			e := NewAntigravityExecutor(cfg)
 			manager := cliproxyauth.NewManager(nil, nil, nil)
 			manager.SetConfig(cfg)
+			// Fork: Claude/GPT routes skip the Antigravity credits retry by default; opt in to test it.
+			manager.SetAntigravityClaudeCreditsFallback(true)
 			manager.SetRetryConfig(0, 0, 1)
 			manager.RegisterExecutor(e)
 			reg := registry.GetGlobalRegistry()
@@ -835,6 +841,8 @@ func TestAntigravityThinkingGroupsReviewClaudeCreditsFallbackCachedFinal5m(t *te
 			e := NewAntigravityExecutor(cfg)
 			manager := cliproxyauth.NewManager(nil, nil, nil)
 			manager.SetConfig(cfg)
+			// Fork: Claude/GPT routes skip the Antigravity credits retry by default; opt in to test it.
+			manager.SetAntigravityClaudeCreditsFallback(true)
 			manager.SetRetryConfig(0, 0, 1)
 			manager.RegisterExecutor(e)
 			reg := registry.GetGlobalRegistry()

@@ -372,6 +372,8 @@ func TestAntigravityManagerCreditsFallback_SwitchedVariantRecoversDespiteSourceM
 			e := NewAntigravityExecutor(cfg)
 			manager := cliproxyauth.NewManager(nil, nil, nil)
 			manager.SetConfig(cfg)
+			// Fork: Claude/GPT routes skip the Antigravity credits retry by default; opt in to test it.
+			manager.SetAntigravityClaudeCreditsFallback(true)
 			manager.SetRetryConfig(0, 0, 1)
 			manager.RegisterExecutor(e)
 

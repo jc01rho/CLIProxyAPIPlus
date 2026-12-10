@@ -39,6 +39,7 @@ type authFilesPagination struct {
 type diskAuthFileCandidate struct {
 	entry os.DirEntry
 	info  os.FileInfo
+	data  []byte
 }
 
 var (
@@ -52,6 +53,12 @@ var (
 	newCodexOAuthService       = func(cfg *config.Config) codexOAuthService { return codex.NewCodexAuth(cfg) }
 	newAntigravityOAuthService = func(cfg *config.Config) antigravityOAuthService { return antigravity.NewAntigravityAuth(cfg, nil) }
 )
+
+type antigravityDiskEntry struct {
+	index     int
+	isPrimary bool
+	disabled  bool
+}
 
 func extractLastRefreshTimestamp(meta map[string]any) (time.Time, bool) {
 	if len(meta) == 0 {
@@ -494,28 +501,76 @@ func (h *Handler) listAuthFilesFromDisk(c *gin.Context, options ...authFilesPagi
 			continue
 		}
 		if info, errInfo := e.Info(); errInfo == nil {
-			matching = append(matching, diskAuthFileCandidate{entry: e, info: info})
+			data, _ := os.ReadFile(filepath.Join(h.cfg.AuthDir, name))
+			matching = append(matching, diskAuthFileCandidate{entry: e, info: info, data: data})
 		}
 	}
+
+	antigravityEntries := make([]antigravityDiskEntry, 0)
+	for index, candidate := range matching {
+		if !strings.EqualFold(strings.TrimSpace(ojson.GetBytes(candidate.data, "type").String()), "antigravity") {
+			continue
+		}
+		disabled := false
+		if dv := ojson.GetBytes(candidate.data, "disabled"); dv.Exists() {
+			switch dv.Type {
+			case ojson.True:
+				disabled = true
+			case ojson.String:
+				disabled, _ = strconv.ParseBool(strings.TrimSpace(dv.String()))
+			}
+		}
+		isPrimary := false
+		if pv := ojson.GetBytes(candidate.data, "primary_info.is_primary"); pv.Exists() {
+			switch pv.Type {
+			case ojson.True:
+				isPrimary = true
+			case ojson.String:
+				isPrimary, _ = strconv.ParseBool(strings.TrimSpace(pv.String()))
+			}
+		}
+		antigravityEntries = append(antigravityEntries, antigravityDiskEntry{
+			index:     index,
+			isPrimary: isPrimary,
+			disabled:  disabled,
+		})
+	}
+
 	total := len(matching)
 	start, end := 0, total
 	if pagination.enabled {
 		start, end = pagination.bounds(total)
+	}
+	for i := range antigravityEntries {
+		antigravityEntries[i].index -= start
 	}
 	files := make([]gin.H, 0, end-start)
 	for _, candidate := range matching[start:end] {
 		name := candidate.entry.Name()
 		fileData := gin.H{"name": name, "size": candidate.info.Size(), "modtime": candidate.info.ModTime(), "cooldowns": nil}
 
-		// Read file to get type field
-		full := filepath.Join(h.cfg.AuthDir, name)
-		if data, errRead := os.ReadFile(full); errRead == nil {
+		data := candidate.data
+		if len(data) > 0 {
 			var fieldBuf [9]ojson.Result
 			fields := ojson.GetManyBytesNoCopy(fieldBuf[:0], data, "type", "email", "project_id", "priority", coreauth.AttributeWeight, "note", "websockets", "organization_type", "rate_limit_tier")
 			typeValue := strings.Clone(fields[0].String())
 			emailValue := strings.Clone(fields[1].String())
 			fileData["type"] = typeValue
 			fileData["email"] = emailValue
+			if strings.EqualFold(strings.TrimSpace(typeValue), "antigravity") {
+				if dv := ojson.GetBytes(data, "disabled"); dv.Exists() {
+					switch dv.Type {
+					case ojson.True:
+						fileData["disabled"] = true
+					case ojson.False:
+						fileData["disabled"] = false
+					case ojson.String:
+						if parsed, errParse := strconv.ParseBool(strings.TrimSpace(dv.String())); errParse == nil {
+							fileData["disabled"] = parsed
+						}
+					}
+				}
+			}
 			if projectID := strings.TrimSpace(fields[2].String()); projectID != "" {
 				fileData["project_id"] = strings.Clone(projectID)
 			}
@@ -586,7 +641,50 @@ func (h *Handler) listAuthFilesFromDisk(c *gin.Context, options ...authFilesPagi
 
 		files = append(files, fileData)
 	}
+	reconcileAntigravityDiskPrimaryInfo(files, antigravityEntries)
 	c.JSON(200, authFilesListResponse(observedAt, files, pagination, total, end))
+}
+
+// reconcileAntigravityDiskPrimaryInfo marks which antigravity auth file is the
+// on-disk primary so the management UI can show and preserve the runtime
+// primary/standby split. A file already flagged primary wins; otherwise a single
+// enabled file is promoted.
+func reconcileAntigravityDiskPrimaryInfo(files []gin.H, entries []antigravityDiskEntry) {
+	if len(entries) == 0 {
+		return
+	}
+	primaryIndex := -1
+	for _, entry := range entries {
+		if entry.isPrimary {
+			primaryIndex = entry.index
+			break
+		}
+	}
+	if primaryIndex < 0 {
+		enabled := make([]antigravityDiskEntry, 0, 1)
+		for _, entry := range entries {
+			if !entry.disabled {
+				enabled = append(enabled, entry)
+			}
+		}
+		if len(enabled) == 1 {
+			primaryIndex = enabled[0].index
+		}
+	}
+	for _, entry := range entries {
+		if entry.index < 0 || entry.index >= len(files) {
+			continue
+		}
+		isPrimary := entry.index == primaryIndex
+		order := 0
+		if isPrimary {
+			order = 1
+		}
+		files[entry.index]["primary_info"] = gin.H{
+			"is_primary": isPrimary,
+			"order":      order,
+		}
+	}
 }
 
 // authFileQuotaContext carries request-scoped quota capability data for auth file entries.
@@ -921,6 +1019,12 @@ func (h *Handler) buildAuthFileEntryLocked(auth *coreauth.Auth, quota authFileQu
 	}
 	if websockets, ok := authWebsocketsValue(auth); ok {
 		entry["websockets"] = websockets
+	}
+	if pi := h.reconcileAntigravityPrimaryInfoForResponse(auth); pi != nil {
+		entry["primary_info"] = gin.H{
+			"is_primary": pi.IsPrimary,
+			"order":      pi.Order,
+		}
 	}
 	if requestRetry, ok := auth.RequestRetryOverride(); ok {
 		entry["request_retry"] = requestRetry
