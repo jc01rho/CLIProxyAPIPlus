@@ -236,7 +236,7 @@ func (e *AntigravityExecutor) executeStreamOnce(ctx context.Context, auth *clipr
 	}
 	isNativePassthrough := helps.IsAntigravityNativeContinuationPassthrough(responseFormat)
 	reqCtx := withAntigravityRequestOptions(ctx, opts, req)
-	built, errReq := e.buildRequestForModelDocRouted(reqCtx, auth, prepared.token, selection.AntigravityModelSelection, doc, true, opts.Alt, baseURL, !isNativePassthrough, helps.AntigravitySessionIDForAuth(antigravityAuthID(auth), opts.Metadata, req.Metadata))
+	built, errReq := e.buildRequestForModelDocRouted(reqCtx, auth, prepared.token, selection.AntigravityModelSelection, doc, true, opts.Alt, baseURL, true, helps.AntigravitySessionIDForAuth(antigravityAuthID(auth), opts.Metadata, req.Metadata))
 	if errReq != nil {
 		err = errReq
 		return nil, err
@@ -543,6 +543,7 @@ func (e *AntigravityExecutor) executeStreamOnce(ctx context.Context, auth *clipr
 		terminalFinishReason := ""
 		emptyAbandoned := false
 		thinkingResendDone := false
+		thinkingResendBudgetUsed := false
 		var pendingThinkingResendFrame []byte
 		commitReplay := func() {
 			streamOK := streamErr == nil || (terminalDelivered && errors.Is(streamErr, context.Canceled) && errors.Is(ctx.Err(), context.Canceled))
@@ -877,7 +878,7 @@ func (e *AntigravityExecutor) executeStreamOnce(ctx context.Context, auth *clipr
 				pendingThinkingResendFrame = nil
 				thinkingResendDone = false
 				zeroOutputGuard = helps.NewGeminiZeroOutputStreamGuard(true, responseFormat)
-				if e.cfg != nil && e.cfg.Antigravity.ResendThinkingOnlyStops {
+				if e.cfg != nil && e.cfg.Antigravity.ResendThinkingOnlyStops && !thinkingResendBudgetUsed {
 					zeroOutputGuard.EnableThinkingOnlyResend()
 				}
 				terminalSeen = false
@@ -1302,7 +1303,7 @@ func (e *AntigravityExecutor) executeStreamOnce(ctx context.Context, auth *clipr
 					}
 
 					workingPayload := payload
-					if !isNativePassthrough && len(priorLegsUsage) > 0 && len(rawUsage) > 0 {
+					if len(priorLegsUsage) > 0 && len(rawUsage) > 0 {
 						combinedUsage := helps.AccumulateAntigravityUsageMetadata(priorLegsUsage, rawUsage)
 						workingPayload = helps.InjectAntigravityUsageMetadata(workingPayload, combinedUsage)
 					}
@@ -1384,12 +1385,14 @@ func (e *AntigravityExecutor) executeStreamOnce(ctx context.Context, auth *clipr
 				emitChunk(cliproxyexecutor.StreamChunk{Err: streamErr})
 				return
 			}
-			if len(pendingThinkingResendFrame) > 0 && scanner.Err() == nil && ctx.Err() == nil && !thinkingResendDone {
+			if len(pendingThinkingResendFrame) > 0 && scanner.Err() == nil && ctx.Err() == nil && !thinkingResendDone && !thinkingResendBudgetUsed {
 				frame := pendingThinkingResendFrame
 				pendingThinkingResendFrame = nil
 				thinkingResendDone = true
+				thinkingResendBudgetUsed = true
+				priorLegsUsage = helps.AccumulateAntigravityUsageMetadata(priorLegsUsage, legUsageRaw)
 				zeroOutputGuard.DisableThinkingOnlyResend()
-				if resendPayload, appended := appendAntigravityThinkingOnlyResendInstruction(currentLegPayload); appended {
+				if resendPayload, appended := e.buildThinkingOnlyResendPayload(reqCtx, built, leg1BaseDoc, currentLegPayload); appended {
 					currentLegPayload = resendPayload
 					log.Warnf("antigravity executor: auth %s model %s thinking-only STOP with no answer, resending once with answer instruction", auth.ID, req.Model)
 					resendAttempt := 0
@@ -1685,4 +1688,36 @@ func (e *AntigravityExecutor) executeCompactionStream(ctx context.Context, auth 
 		Headers: headers,
 		Chunks:  out,
 	}, nil
+}
+
+// buildThinkingOnlyResendPayload builds the one-off resend leg payload from the
+// unfinalized leg-1 business document: the answer instruction is appended first,
+// payload rules are applied exactly once via FinalizePayloadDoc, and only then
+// transport framing/serialization runs. When no unfinalized base is available it
+// falls back to appending the instruction to the already-finalized leg payload.
+func (e *AntigravityExecutor) buildThinkingOnlyResendPayload(ctx context.Context, built antigravityBuiltRequest, leg1BaseDoc *ojson.Doc, currentLegPayload []byte) ([]byte, bool) {
+	if len(built.fallbackUnfinalizedBase) > 0 {
+		leg1BaseDoc = ojson.NewDoc(built.fallbackUnfinalizedBase)
+	}
+	if leg1BaseDoc == nil || leg1BaseDoc.Len() == 0 {
+		return appendAntigravityThinkingOnlyResendInstruction(currentLegPayload)
+	}
+	baseBytes := leg1BaseDoc.Bytes()
+	withInstruction, appended := appendAntigravityThinkingOnlyResendInstruction(baseBytes)
+	if !appended {
+		return nil, false
+	}
+	resendDoc := ojson.NewDoc(withInstruction)
+	helps.HoistAntigravityAICodeInitialCreditsDoc(resendDoc)
+	helps.StripAntigravityAICodeOnlyFieldsDoc(resendDoc)
+	hadInitialPaidCredits := helps.AntigravityDocHasInitialPaidCredits(resendDoc)
+	stagedCredits := helps.StageAntigravityV1InternalCreditsDoc(resendDoc, built.stagedExperienceForV1InternalDoc(resendDoc))
+	stagedCredits.SuppressedInitialPaidCredits = built.fallbackSuppressPaidCredits && hadInitialPaidCredits
+	helps.FinalizePayloadDoc(ctx, resendDoc)
+	wireDoc := helps.FrameAntigravityV1InternalDocForContext(ctx, resendDoc, stagedCredits)
+	if stagedCredits.SuppressedInitialPaidCredits && !helps.AntigravityPayloadExplicitlyOverridesPaidCreditsDoc(ctx, resendDoc) {
+		wireDoc = helps.SuppressAntigravityV1InternalPaidCreditsDoc(wireDoc)
+	}
+	isAgent := helps.AntigravityPayloadIsAgentOrder(resendDoc, built.fallbackModelID)
+	return helps.SerializeAntigravityPayload(wireDoc, isAgent), true
 }
