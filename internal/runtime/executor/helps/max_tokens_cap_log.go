@@ -15,5 +15,5 @@ func LogMaxTokensCapped(ctx context.Context, provider, model string, requested, 
 		"requested_tokens":  requested,
 		"applied_tokens":    applied,
 		"downstream_apikey": util.HideAPIKey(APIKeyFromContext(ctx)),
-	}).Warn("max_tokens exceeds the upstream limit; lowered")
+	}).Debug("max_tokens exceeds the upstream limit; lowered")
 }
