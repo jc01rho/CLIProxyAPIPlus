@@ -14,7 +14,7 @@ func captureCapLog(t *testing.T, run func()) string {
 	var buffer bytes.Buffer
 	previousOut, previousLevel := log.StandardLogger().Out, log.GetLevel()
 	log.SetOutput(&buffer)
-	log.SetLevel(log.WarnLevel)
+	log.SetLevel(log.DebugLevel)
 	defer func() {
 		log.SetOutput(previousOut)
 		log.SetLevel(previousLevel)
