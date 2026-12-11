@@ -754,3 +754,41 @@ func TestMetaHTTPClientEnvProxyHelper(t *testing.T) {
 	authDirect := &cliproxyauth.Auth{ID: "meta-direct-bypass", Provider: "meta", ProxyURL: "direct"}
 	doMetaProxyReq(t, NewMetaHTTPClient(context.Background(), cfgInherit, authDirect, "LLM|dir", MetaTransportLaneResponses, 0), "https://"+os.Getenv("META_ENV_PROXY_UPSTREAM")+"/v1/responses")
 }
+
+func TestNewMetaHTTPClient_InvalidExplicitProxyNeverConnectsDirect(t *testing.T) {
+	ResetMetaTransports()
+	t.Cleanup(ResetMetaTransports)
+
+	var hits atomic.Int32
+	listener, errListen := net.Listen("tcp", "127.0.0.1:0")
+	if errListen != nil {
+		t.Fatalf("listen: %v", errListen)
+	}
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	})}
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(func() { _ = server.Close() })
+
+	auth := &cliproxyauth.Auth{ID: "meta-invalid-proxy", Provider: "meta", ProxyURL: "ftp://proxy.invalid:21"}
+	client := NewMetaHTTPClient(context.Background(), &config.Config{}, auth, "secret", MetaTransportLane(""), 0)
+
+	req, errReq := http.NewRequest(http.MethodGet, "http://"+listener.Addr().String()+"/", nil)
+	if errReq != nil {
+		t.Fatalf("new request: %v", errReq)
+	}
+	resp, errDo := client.Do(req)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	if errDo == nil {
+		t.Fatal("request with an invalid explicit proxy succeeded; want a proxy setup error")
+	}
+	if !strings.Contains(errDo.Error(), "invalid proxy setting") {
+		t.Fatalf("error = %v, want invalid proxy setting", errDo)
+	}
+	if got := hits.Load(); got != 0 {
+		t.Fatalf("upstream received %d direct connections, want 0", got)
+	}
+}

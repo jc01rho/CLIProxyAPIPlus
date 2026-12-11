@@ -334,18 +334,21 @@ func metaHTTP11Transport(auth *cliproxyauth.Auth, secret string, lane MetaTransp
 	return transport
 }
 
-func metaProxiedHTTP11Transport(auth *cliproxyauth.Auth, secret string, lane MetaTransportLane, proxyURL string, cfg *config.Config) *http.Transport {
+// metaProxiedHTTP11Transport returns (nil, nil) when no explicit proxy applies and a non-nil
+// error when an explicit proxy was configured but could not be built, so callers never fall
+// back to a direct connection that bypasses the configured proxy.
+func metaProxiedHTTP11Transport(auth *cliproxyauth.Auth, secret string, lane MetaTransportLane, proxyURL string, cfg *config.Config) (*http.Transport, error) {
 	proxyURL = strings.TrimSpace(proxyURL)
 	if proxyURL == "" {
-		return nil
+		return nil, nil
 	}
 	setting, errParse := proxyutil.Parse(proxyURL)
 	if errParse != nil {
 		log.Errorf("meta transport: %v", errParse)
-		return nil
+		return nil, fmt.Errorf("meta transport: invalid proxy setting: %w", errParse)
 	}
 	if setting.Mode == proxyutil.ModeInherit {
-		return nil
+		return nil, nil
 	}
 
 	var defaultBase *http.Transport
@@ -384,10 +387,18 @@ func metaProxiedHTTP11Transport(auth *cliproxyauth.Auth, secret string, lane Met
 		return cloneMetaTransportWithHTTP11(base, settings, enforceHTTP11), nil
 	})
 	if errGet != nil {
-		log.Debugf("meta transport: proxy HTTP/1.1 transport setup failed for %s: %v", proxyutil.Redact(proxyURL), errGet)
-		return nil
+		log.Errorf("meta transport: proxy HTTP/1.1 transport setup failed for %s: %v", proxyutil.Redact(proxyURL), errGet)
+		return nil, fmt.Errorf("meta transport: proxy setup failed for %s: %w", proxyutil.Redact(proxyURL), errGet)
 	}
-	return transport
+	return transport, nil
+}
+
+// metaProxyErrorTransport fails every request with the proxy setup error instead of
+// silently connecting to Meta without the configured proxy.
+type metaProxyErrorTransport struct{ err error }
+
+func (t metaProxyErrorTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, t.err
 }
 
 func metaProxyURL(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth) string {
@@ -421,7 +432,12 @@ func NewMetaHTTPClient(ctx context.Context, cfg *config.Config, auth *cliproxyau
 
 	// Priority 1 & 2: Explicit proxy URL (request > auth > global) takes precedence over context RoundTripper.
 	if proxyURL := metaProxyURL(ctx, cfg, auth); proxyURL != "" {
-		if transport := metaProxiedHTTP11Transport(auth, secret, lane, proxyURL, cfg); transport != nil {
+		transport, errProxy := metaProxiedHTTP11Transport(auth, secret, lane, proxyURL, cfg)
+		if errProxy != nil {
+			client.Transport = metaProxyErrorTransport{err: errProxy}
+			return client
+		}
+		if transport != nil {
 			client.Transport = transport
 			return client
 		}
