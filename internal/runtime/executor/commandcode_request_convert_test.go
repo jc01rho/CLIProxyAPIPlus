@@ -2,6 +2,8 @@ package executor
 
 import (
 	"encoding/json"
+	"sort"
+	"strings"
 	"testing"
 )
 
@@ -223,5 +225,85 @@ func TestCommandCodeRepairsNullTypeToolSchema(t *testing.T) {
 		if schema.Type != "object" {
 			t.Errorf("tool %q schema type = %q, want %q (schema=%s)", w.Name, schema.Type, "object", w.InputSchema)
 		}
+	}
+}
+
+// TestCommandCodeFlattensTopLevelCombinatorToolSchema verifies that a tool
+// schema with oneOf/anyOf/allOf/enum/const/not at the top level is rewritten to
+// a plain object schema, because upstream rejects such schemas ("schema must
+// have type 'object' and not have 'oneOf'/'anyOf'/... at the top level").
+func TestCommandCodeFlattensTopLevelCombinatorToolSchema(t *testing.T) {
+	type toolFn = struct {
+		Name        string          `json:"name"`
+		Description string          `json:"description"`
+		Parameters  json.RawMessage `json:"parameters"`
+	}
+	cases := []struct {
+		name         string
+		params       string
+		wantProps    []string
+		wantRequired []string
+	}{
+		{
+			name:         "anyOf branches",
+			params:       `{"anyOf":[{"type":"object","properties":{"code":{"type":"string"},"lang":{"type":"string"}},"required":["code","lang"]},{"type":"object","properties":{"code":{"type":"string"},"file":{"type":"string"}},"required":["code","file"]}]}`,
+			wantProps:    []string{"code", "file", "lang"},
+			wantRequired: []string{"code"},
+		},
+		{
+			name:         "oneOf next to base properties",
+			params:       `{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"oneOf":[{"properties":{"a":{"type":"string"}}},{"properties":{"b":{"type":"string"}}}]}`,
+			wantProps:    []string{"a", "b", "id"},
+			wantRequired: []string{"id"},
+		},
+		{
+			name:         "allOf and nested anyOf",
+			params:       `{"allOf":[{"properties":{"x":{"type":"string"}},"required":["x"]},{"anyOf":[{"properties":{"y":{"type":"string"}},"required":["y"]},{"properties":{"z":{"type":"string"}},"required":["y"]}]}]}`,
+			wantProps:    []string{"x", "y", "z"},
+			wantRequired: []string{"x", "y"},
+		},
+		{
+			name:      "top-level enum with no properties",
+			params:    `{"type":"string","enum":["a","b"]}`,
+			wantProps: nil,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			wire := commandCodeConvertTools([]commandCodeOpenAITool{{Function: toolFn{Name: "eval", Parameters: json.RawMessage(tc.params)}}})
+			if len(wire) != 1 {
+				t.Fatalf("wire tools = %d, want 1", len(wire))
+			}
+			var schema map[string]any
+			if err := json.Unmarshal(wire[0].InputSchema, &schema); err != nil {
+				t.Fatalf("schema is not valid JSON: %v", err)
+			}
+			if schema["type"] != "object" {
+				t.Fatalf("type = %v, want object (schema=%s)", schema["type"], wire[0].InputSchema)
+			}
+			for _, key := range commandCodeTopLevelForbiddenKeys {
+				if _, exists := schema[key]; exists {
+					t.Errorf("top-level %q still present (schema=%s)", key, wire[0].InputSchema)
+				}
+			}
+			props, _ := schema["properties"].(map[string]any)
+			var gotProps []string
+			for name := range props {
+				gotProps = append(gotProps, name)
+			}
+			sort.Strings(gotProps)
+			if strings.Join(gotProps, ",") != strings.Join(tc.wantProps, ",") {
+				t.Errorf("properties = %v, want %v", gotProps, tc.wantProps)
+			}
+			var gotRequired []string
+			if list, ok := schema["required"].([]any); ok {
+				for _, n := range list {
+					gotRequired = append(gotRequired, n.(string))
+				}
+			}
+			if strings.Join(gotRequired, ",") != strings.Join(tc.wantRequired, ",") {
+				t.Errorf("required = %v, want %v", gotRequired, tc.wantRequired)
+			}
+		})
 	}
 }

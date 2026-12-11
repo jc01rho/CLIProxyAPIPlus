@@ -6,6 +6,7 @@ package executor
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -193,7 +194,8 @@ func commandCodeConvertTools(tools []commandCodeOpenAITool) []commandCodeWireToo
 
 // commandCodeRepairNullTypeSchema returns a valid object schema for the wire.
 // Empty, null, or unparsable parameters become {"type":"object","properties":{}};
-// a top-level or nested "type":null is repaired to "object" recursively.
+// a top-level or nested "type":null is repaired to "object" recursively, and a
+// top-level oneOf/anyOf/allOf/enum/const/not is flattened into an object schema.
 func commandCodeRepairNullTypeSchema(parameters json.RawMessage) json.RawMessage {
 	if len(parameters) == 0 || string(parameters) == "null" {
 		return json.RawMessage(`{"type":"object","properties":{}}`)
@@ -202,13 +204,121 @@ func commandCodeRepairNullTypeSchema(parameters json.RawMessage) json.RawMessage
 	if err := json.Unmarshal(parameters, &schema); err != nil {
 		return json.RawMessage(`{"type":"object","properties":{}}`)
 	}
-	if repairJSONSchemaNullType(schema) {
+	flattened := flattenTopLevelSchemaCombinators(schema)
+	if repairJSONSchemaNullType(schema) || flattened {
 		if fixed, err := json.Marshal(schema); err == nil {
 			return fixed
 		}
 		return json.RawMessage(`{"type":"object","properties":{}}`)
 	}
 	return parameters
+}
+
+// commandCodeTopLevelForbiddenKeys are the keywords upstream rejects at the top
+// level of a tool schema ("schema must have type 'object' and not have
+// 'oneOf'/'anyOf'/'allOf'/'enum'/'const'/'not' at the top level").
+var commandCodeTopLevelForbiddenKeys = []string{"oneOf", "anyOf", "allOf", "enum", "const", "not"}
+
+// flattenTopLevelSchemaCombinators rewrites a top-level schema that uses
+// oneOf/anyOf/allOf/enum/const/not into a plain {"type":"object","properties":...}
+// schema. Properties of all branches are merged (first definition wins);
+// "required" keeps the base list, allOf branches' lists, and the names required
+// by every oneOf/anyOf branch. Nested schemas are left untouched. It reports
+// whether the schema was rewritten.
+func flattenTopLevelSchemaCombinators(node any) bool {
+	obj, ok := node.(map[string]any)
+	if !ok {
+		return false
+	}
+	found := false
+	for _, key := range commandCodeTopLevelForbiddenKeys {
+		if _, exists := obj[key]; exists {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return false
+	}
+	props := map[string]any{}
+	if base, ok := obj["properties"].(map[string]any); ok {
+		for name, sub := range base {
+			props[name] = sub
+		}
+	}
+	required := map[string]bool{}
+	addRequired := func(raw any) {
+		if names, ok := raw.([]any); ok {
+			for _, n := range names {
+				if s, ok := n.(string); ok {
+					required[s] = true
+				}
+			}
+		}
+	}
+	addRequired(obj["required"])
+	for _, key := range []string{"allOf", "oneOf", "anyOf"} {
+		branches, _ := obj[key].([]any)
+		var common map[string]bool
+		for i, branch := range branches {
+			flattenTopLevelSchemaCombinators(branch)
+			b, ok := branch.(map[string]any)
+			if !ok {
+				continue
+			}
+			if bp, ok := b["properties"].(map[string]any); ok {
+				for name, sub := range bp {
+					if _, exists := props[name]; !exists {
+						props[name] = sub
+					}
+				}
+			}
+			names := map[string]bool{}
+			if list, ok := b["required"].([]any); ok {
+				for _, n := range list {
+					if s, ok := n.(string); ok {
+						names[s] = true
+					}
+				}
+			}
+			switch {
+			case key == "allOf":
+				for n := range names {
+					required[n] = true
+				}
+			case i == 0:
+				common = names
+			default:
+				for n := range common {
+					if !names[n] {
+						delete(common, n)
+					}
+				}
+			}
+		}
+		for n := range common {
+			required[n] = true
+		}
+	}
+	for _, key := range commandCodeTopLevelForbiddenKeys {
+		delete(obj, key)
+	}
+	obj["type"] = "object"
+	obj["properties"] = props
+	delete(obj, "required")
+	if len(required) > 0 {
+		names := make([]string, 0, len(required))
+		for n := range required {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		list := make([]any, len(names))
+		for i, n := range names {
+			list[i] = n
+		}
+		obj["required"] = list
+	}
+	return true
 }
 
 // repairJSONSchemaNullType replaces "type":null with "object" at every depth.
