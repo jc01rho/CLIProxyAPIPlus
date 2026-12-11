@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
@@ -193,6 +194,8 @@ func TestIsModelSubstituted(t *testing.T) {
 // setupResponseModelLoggerHook captures warnings from the process-global logrus logger.
 func setupResponseModelLoggerHook(t *testing.T) *logtest.Hook {
 	t.Helper()
+	resetModelSubstitutionWarnThrottle()
+	t.Cleanup(resetModelSubstitutionWarnThrottle)
 	logger := log.StandardLogger()
 	oldLevel := logger.GetLevel()
 	logger.SetLevel(log.WarnLevel)
@@ -361,8 +364,8 @@ func TestUsageReporterWarnsOnceUnderConcurrentObservationsAndPublishes(t *testin
 	}
 }
 
-// Relies on the global logrus logger; do not add t.Parallel.
-func TestUsageReporterEmitsWarningOnRepeatedSubstitutionsWithoutThrottle(t *testing.T) {
+// Relies on the global logrus logger and the process-wide warning throttle; do not add t.Parallel.
+func TestUsageReporterWarnsOnceForTheSameSubstitutedCredential(t *testing.T) {
 	hook := setupResponseModelLoggerHook(t)
 	ctx := context.Background()
 
@@ -375,19 +378,52 @@ func TestUsageReporterEmitsWarningOnRepeatedSubstitutionsWithoutThrottle(t *test
 
 	publishSubstitutedAttempt("codex-auth-1", "auth-index-7")
 	publishSubstitutedAttempt("codex-auth-1", "auth-index-7")
-	if warnings := substitutionWarnings(hook); len(warnings) != 2 {
-		t.Fatalf("substitution warnings = %d, want 2 without throttle: %#v", len(warnings), warnings)
+	if warnings := substitutionWarnings(hook); len(warnings) != 1 {
+		t.Fatalf("substitution warnings = %d, want 1 inside the 15 minute window: %#v", len(warnings), warnings)
 	}
 
-	// A different credential is also recorded without throttle.
+	// Another credential performs its own swap, so it warns on its own schedule.
 	publishSubstitutedAttempt("codex-auth-2", "auth-index-8")
-	if warnings := substitutionWarnings(hook); len(warnings) != 3 {
-		t.Fatalf("substitution warnings = %d, want 3: %#v", len(warnings), warnings)
+	if warnings := substitutionWarnings(hook); len(warnings) != 2 {
+		t.Fatalf("substitution warnings = %d, want 2: %#v", len(warnings), warnings)
 	}
 }
 
-// Relies on the global logrus logger; do not add t.Parallel.
-func TestUsageReporterEmitsWarningAcrossServedModelCaseWithoutThrottle(t *testing.T) {
+// Relies on the global logrus logger and the process-wide warning throttle; do not add t.Parallel.
+func TestUsageReporterAddsSuppressedCountWhenTheWindowEnds(t *testing.T) {
+	hook := setupResponseModelLoggerHook(t)
+	ctx := context.Background()
+	now := time.Date(2026, time.December, 11, 17, 50, 0, 0, time.UTC)
+	modelSubstitutionWarnNow = func() time.Time { return now }
+	t.Cleanup(func() { modelSubstitutionWarnNow = time.Now })
+
+	auth := &cliproxyauth.Auth{ID: "codex-auth-1", Index: "auth-index-7", Provider: "codex"}
+	publish := func() {
+		reporter := newCodexTestReporter(ctx, "gpt-6-astra", auth)
+		reporter.ObserveResponseModel([]byte(`{"type":"response.completed","response":{"model":"gpt-5.6-luna"}}`))
+		reporter.Publish(ctx, usage.Detail{TotalTokens: 3})
+	}
+
+	publish()
+	publish()
+	publish()
+	if warnings := substitutionWarnings(hook); len(warnings) != 1 {
+		t.Fatalf("substitution warnings = %d, want 1 inside the window: %#v", len(warnings), warnings)
+	}
+
+	now = now.Add(modelSubstitutionWarnInterval)
+	publish()
+	warnings := substitutionWarnings(hook)
+	if len(warnings) != 2 {
+		t.Fatalf("substitution warnings = %d, want 2 after the window: %#v", len(warnings), warnings)
+	}
+	if !strings.Contains(warnings[1], ", suppressed=2") {
+		t.Fatalf("warning %q does not report the two suppressed swaps", warnings[1])
+	}
+}
+
+// Relies on the global logrus logger and the process-wide warning throttle; do not add t.Parallel.
+func TestUsageReporterWarnsAcrossServedModelCase(t *testing.T) {
 	hook := setupResponseModelLoggerHook(t)
 	ctx := context.Background()
 
@@ -400,7 +436,7 @@ func TestUsageReporterEmitsWarningAcrossServedModelCaseWithoutThrottle(t *testin
 
 	warnings := substitutionWarnings(hook)
 	if len(warnings) != 2 {
-		t.Fatalf("substitution warnings = %d, want 2 without throttle: %#v", len(warnings), warnings)
+		t.Fatalf("substitution warnings = %d, want 2: %#v", len(warnings), warnings)
 	}
 }
 
