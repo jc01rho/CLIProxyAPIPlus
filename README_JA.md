@@ -24,6 +24,9 @@
 | **管理 API** | 欠落していた `/v0/management/request-log-success-body` ルートを復元 |
 | **エージェントネイティブ** | エージェント駆動ワークフロー向けの包括的な `AGENTS.md` ナレッジベース |
 
+> [!WARNING]
+> CLIProxyAPI は **2027年1月1日 00:00 UTC（日本時間 09:00）** に `/v0/management` 配下の組み込み管理 API を廃止する予定です。それまでに該当する API の呼び出しを `/v8/management` に移行してください。**プラグインが定義する管理 API とプラグインのリソースパスは対象外です。**
+
 デスクトップで CLIProxyAPI を利用したい場合は、[EasyCLIProxyAPI](https://github.com/router-for-me/EasyCLIProxyAPI) デスクトップクライアントをおすすめします。グラフィカルな設定画面、自動更新、システムトレイ連携、CLIProxyAPI サービスのワンクリック起動/停止などの機能を提供します。
 
 CLIProxyAPI は、CLI向けのOpenAI/Gemini/Claude/Codex/Grok互換APIインターフェースを提供するプロキシサーバーです。

@@ -349,6 +349,22 @@ func (e *CodexExecutor) cacheHelperDocMovingInstructions(ctx context.Context, fr
 	return httpReq, rawJSON, nil
 }
 
+// Converted HTTP requests must not turn generate:false into a WebSocket warmup.
+func normalizeCodexHTTPOptionsDoc(doc *ojson.Doc, stream bool) {
+	_ = doc.Delete("generate")
+	_ = doc.Delete("prompt_cache_retention")
+	_ = doc.Delete("safety_identifier")
+	if stream {
+		if delivery := doc.Get("stream_options.reasoning_summary_delivery"); delivery.Exists() {
+			value := delivery.Value()
+			_ = doc.Delete("stream_options")
+			_ = doc.Set("stream_options.reasoning_summary_delivery", value)
+			return
+		}
+	}
+	_ = doc.Delete("stream_options")
+}
+
 // alignCodexContentEncoding inspects a replay copy without consuming the live request body.
 func alignCodexContentEncoding(req *http.Request) {
 	if req == nil || req.GetBody == nil {
@@ -1110,16 +1126,17 @@ func ensureImageGenerationToolDoc(doc *ojson.Doc, baseModel string, auth *clipro
 		return false
 	}
 	modelName := strings.TrimSpace(thinking.ParseSuffix(baseModel).ModelName)
+	docModelName := strings.TrimSpace(thinking.ParseSuffix(doc.Get("model").String()).ModelName)
 	if modelName == "" {
-		modelName = strings.TrimSpace(thinking.ParseSuffix(doc.Get("model").String()).ModelName)
+		modelName = docModelName
+	}
+	if helps.CodexModelSkipsAutoImageGeneration(modelName) || (docModelName != "" && docModelName != modelName && helps.CodexModelSkipsAutoImageGeneration(docModelName)) {
+		return false
 	}
 	if isCodexResponsesLiteRequestForAuthDoc(doc, modelName, auth, headers) {
 		return false
 	}
 	if isCodexResponsesLiteModel(modelName) && codexRequestHasReasoningForHostedImageDoc(doc, baseModel) {
-		return false
-	}
-	if strings.HasSuffix(strings.ToLower(modelName), "spark") {
 		return false
 	}
 	return appendImageGenerationToolDoc(doc)
@@ -1243,4 +1260,45 @@ func codexImageGenerationToolModel(body []byte) string {
 		}
 	}
 	return codexDefaultImageToolModel
+}
+
+func shouldNormalizeCodexInputAudioToDataURL(ctx context.Context, auth *cliproxyauth.Auth, baseURL string, headers http.Header) bool {
+	return !shouldPreserveFullCodexOpenAIInclude(ctx, auth, baseURL, headers)
+}
+
+func codexPromptCacheID(ctx context.Context, from sdktranslator.Format, req cliproxyexecutor.Request, doc *ojson.Doc, headers http.Header) (string, error) {
+	isChat := sourceFormatEqual(from, sdktranslator.FormatOpenAI)
+	if sourceFormatEqual(from, sdktranslator.FormatClaude) {
+		modelName := ""
+		if doc != nil {
+			modelName = strings.TrimSpace(doc.Get("model").String())
+		}
+		if modelName == "" {
+			modelName = thinking.ParseSuffix(req.Model).ModelName
+		}
+		cached, ok, errCache := helps.ClaudeCodePromptCache(ctx, modelName, req.Payload, headers)
+		if errCache != nil {
+			return "", errCache
+		}
+		if ok && cached.ID != "" {
+			return cached.ID, nil
+		}
+	} else if isChat || sourceFormatEqual(from, sdktranslator.FormatOpenAIResponse) {
+		key := ojson.GetBytesNoCopy(req.Payload, "prompt_cache_key").String()
+		if isChat {
+			key = strings.TrimSpace(key)
+		}
+		if key != "" {
+			return strings.Clone(key), nil
+		}
+	}
+	if sessionID := helps.ProviderSessionUUID("codex", req.Metadata); sessionID != "" {
+		return sessionID, nil
+	}
+	if isChat {
+		if apiKey := strings.TrimSpace(helps.APIKeyFromContext(ctx)); apiKey != "" {
+			return uuid.NewSHA1(uuid.NameSpaceOID, []byte("cli-proxy-api:codex:prompt-cache:"+apiKey)).String(), nil
+		}
+	}
+	return "", nil
 }

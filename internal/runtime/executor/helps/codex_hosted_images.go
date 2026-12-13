@@ -10,6 +10,7 @@ import (
 	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/signature"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
@@ -112,6 +113,9 @@ func resolveCodexKeyConfigForAuth(cfg *config.Config, auth *cliproxyauth.Auth) *
 	if cfg == nil || auth == nil || len(cfg.CodexKey) == 0 || auth.Attributes == nil {
 		return nil
 	}
+	if !cliproxyauth.IsConfigAPIKeyAuth(auth) && auth.AuthSourceKind() != "" {
+		return nil
+	}
 	attrKey := strings.TrimSpace(auth.Attributes[cliproxyauth.AttributeAPIKey])
 	attrBase := strings.TrimSpace(auth.Attributes["base_url"])
 	if attrKey == "" && attrBase == "" {
@@ -152,6 +156,18 @@ func resolveCodexKeyConfigForAuth(cfg *config.Config, auth *cliproxyauth.Auth) *
 	return nil
 }
 
+// CodexModelSkipsAutoImageGeneration reports whether automatic hosted
+// image_generation tool injection must be skipped for model. Meta Muse models
+// (e.g. muse-ember-1.1-free, muse-spark-1.2, meta/muse-*) do not support
+// OpenAI Codex's hosted image_generation tool.
+func CodexModelSkipsAutoImageGeneration(model string) bool {
+	modelName := strings.TrimSpace(thinking.ParseSuffix(model).ModelName)
+	if modelName == "" {
+		return false
+	}
+	return signature.SignatureProviderFromModelName(modelName) == signature.SignatureProviderMeta
+}
+
 // CodexModelUsesResponsesLite identifies models whose native Codex route uses Responses Lite.
 func CodexModelUsesResponsesLite(model string) bool {
 	slug := strings.ToLower(strings.TrimSpace(thinking.ParseSuffix(model).ModelName))
@@ -164,7 +180,7 @@ func CodexModelUsesResponsesLite(model string) bool {
 	if _, ok := codexResponsesLiteModelSet[slug]; ok {
 		return true
 	}
-	return registry.CodexClientModelUsesResponsesLite(slug)
+	return strings.HasPrefix(slug, "gpt-6") || registry.CodexClientModelUsesResponsesLite(slug)
 }
 
 // CodexResponsesLiteRequestDoc reads the route hints without changing the payload.

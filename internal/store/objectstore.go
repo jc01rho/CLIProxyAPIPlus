@@ -212,7 +212,7 @@ func (s *ObjectTokenStore) Save(ctx context.Context, auth *cliproxyauth.Auth) (s
 	// Fork: keep persisted primary_info aligned with the runtime Antigravity
 	// primary/handoff state for every backend write path.
 	syncPrimaryInfoMetadata(auth)
-	if handled, errCodex := cliproxyauth.PersistCodexAuthFile(ctx, path, auth); handled {
+	if handled, errCodex := cliproxyauth.StageCodexAuthFile(ctx, path, auth); handled {
 		if errCodex != nil {
 			return "", errCodex
 		}
@@ -271,6 +271,7 @@ func (s *ObjectTokenStore) Save(ctx context.Context, auth *cliproxyauth.Auth) (s
 	if err = s.uploadAuth(ctx, path); err != nil {
 		return "", err
 	}
+	auth.CommitCodexRefresh()
 	if legacyPath := cliproxyauth.LegacyExtensionlessAuthPath(auth, path, s.authDir, origFileName); legacyPath != "" {
 		remoteDeleted := true
 		if s.client != nil || s.deleteObjectFn != nil {

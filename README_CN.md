@@ -24,6 +24,9 @@
 | **管理 API** | 恢复缺失的 `/v0/management/request-log-success-body` 路由 |
 | **Agent 原生** | 面向 agent 驱动工作流的完整 `AGENTS.md` 知识库 |
 
+> [!WARNING]
+> CLIProxyAPI 计划于 **2027 年 1 月 1 日 00:00 UTC（北京时间 08:00）** 正式下线 `/v0/management` 下的内置管理 API。请在此之前将对这些接口的调用迁移至 `/v8/management`。**插件自定义的管理接口和插件资源路径不受影响。**
+
 如果您想在您的桌面使用 CLIProxyAPI，我们推荐您使用我们的 [EasyCLIProxyAPI](https://github.com/router-for-me/EasyCLIProxyAPI) 桌面客户端，该客户端提供了图形化的配置界面、自动更新、系统托盘集成、一键启动/关闭 CLIProxyAPI 服务等功能。
 
 CLIProxyAPI 是一个为 CLI 提供 OpenAI/Gemini/Claude/Codex/Grok 兼容 API 接口的代理服务器。
@@ -63,10 +66,6 @@ CLIProxyAPI 是一个为 CLI 提供 OpenAI/Gemini/Claude/Codex/Grok 兼容 API �
     <tr>
         <td align="center"><a href="https://devin.ai/cli">Devin</a></td>
         <td>Devin 提供的模型（SWE-2、SWE-2 Flash、GPT-6 Astra、Claude Fable 5.1 等）。使用 <code>--devin-login</code> 连接 Devin 账户，即可路由该账户可用的模型。</td>
-    </tr>
-    <tr>
-        <td align="center"><a href="https://dev.meta.ai">Meta</a></td>
-        <td>Meta Muse Spark 系列模型（Muse Spark 1.3 等）。Muse Spark 是 Meta 面向编程的模型，拥有 1M token 上下文窗口、原生多模态输入（文本、图像、PDF、视频）以及跨轮次延续的推理能力。CLIProxyAPI 通过位于 <code>https://api.meta.ai/v1</code> 的 OpenAI 兼容 Model API 支持 Meta。</td>
     </tr>
 </tbody>
 </table>
