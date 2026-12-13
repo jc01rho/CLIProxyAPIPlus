@@ -353,7 +353,7 @@ func (s *GitTokenStore) Save(ctx context.Context, auth *cliproxyauth.Auth) (stri
 	// Fork: keep persisted primary_info aligned with the runtime Antigravity
 	// primary/handoff state for every backend write path.
 	syncPrimaryInfoMetadata(auth)
-	if handled, errCodex := cliproxyauth.PersistCodexAuthFile(ctx, path, auth); handled {
+	if handled, errCodex := cliproxyauth.StageCodexAuthFile(ctx, path, auth); handled {
 		if errCodex != nil {
 			return "", errCodex
 		}
@@ -426,6 +426,7 @@ func (s *GitTokenStore) Save(ctx context.Context, auth *cliproxyauth.Auth) (stri
 	if errCommit := s.commitAndPushContextLocked(ctx, fmt.Sprintf("Update auth %s", strings.TrimSpace(messageID)), commitPaths...); errCommit != nil {
 		return "", errCommit
 	}
+	auth.CommitCodexRefresh()
 
 	return path, nil
 }

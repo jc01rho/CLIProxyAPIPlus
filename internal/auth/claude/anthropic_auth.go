@@ -860,3 +860,6 @@ func (o *ClaudeAuth) inspectOAuthAccount(ctx context.Context, accessToken string
 	}
 	return profile
 }
+
+// SetHTTPClient supplies a host-owned credential acquisition client.
+func (a *ClaudeAuth) SetHTTPClient(client *http.Client) { a.httpClient = client }

@@ -17,6 +17,7 @@ services:
       DEPLOY: ${DEPLOY:-}
       # The Keeper token value must never appear in config.yaml or this file.
       # See docs/keeper-export.md for env_file/secret-store deployment.
+      TZ: ${TZ:-Asia/Shanghai}
     ports:
       - "8317:8317"
       - "8085:8085"

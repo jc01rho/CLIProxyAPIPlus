@@ -78,31 +78,26 @@ var v8KeyFamilies = []configPath{
 	{"kiro", "kiro"},
 }
 
-func buildV8Paths() []configPath {
-	prefixes := []configPath{
-		{"host", "server.host"}, {"port", "server.port"}, {"max-request-body-bytes", "server.max-request-body-bytes"}, {"trusted-proxies", "server.trusted-proxies"},
-		{"github-token", "server.github-token"},
-		{"tls", "server.tls"}, {"shutdown-timeout", "server.shutdown-timeout"}, {"commercial-mode", "server.commercial-mode"}, {"discovery", "server.discovery"}, {"kv-store", "server.kv-store"},
-		{"remote-management", "management"}, {"api-keys", "access.api-keys"},
-		{"api-key-model-whitelists", "access.api-key-model-whitelists"},
-		{"api-key-ip-blacklist", "access.api-key-ip-blacklist"},
-		{"credential-concurrency", "credentials.concurrency"}, {"credential-in-flight", "credentials.in-flight"},
-		{"force-model-prefix", "routing.force-model-prefix"},
-		{"request-retry", "routing.retry.request-retry"}, {"max-retry-credentials", "routing.retry.max-retry-credentials"},
-		{"max-retry-interval", "routing.retry.max-retry-interval"},
-		{"disable-cooling", "routing.cooldown.disable-cooling"}, {"save-cooldown-status", "routing.cooldown.save-cooldown-status"},
-		{"transient-error-cooldown-seconds", "routing.cooldown.transient-error-cooldown-seconds"},
-		{"proxy-url", "requests.proxy-url"}, {"tls-handshake-timeout-seconds", "requests.tls-handshake-timeout-seconds"}, {"response-header-timeout-seconds", "requests.response-header-timeout-seconds"}, {"passthrough-headers", "requests.passthrough-headers"},
-		{"nonstream-keepalive-interval", "requests.nonstream-keepalive-interval"}, {"streaming", "requests.streaming"}, {"payload", "requests.payload"},
-		{"response-compression", "server.response-compression"},
-		{"auth-dir", "oauth.auth-dir"}, {"auth-auto-refresh-workers", "oauth.auth-auto-refresh-workers"},
-		{"oauth-endpoint-overrides", "oauth.endpoint-overrides"}, {"incognito-browser", "oauth.incognito-browser"},
-		{"kiro-fingerprint", "oauth.providers.kiro.fingerprint"},
-		{"kiro-preferred-endpoint", "oauth.providers.kiro.preferred-endpoint"},
-		{"kiro-proxy-urls", "oauth.providers.kiro.proxy-urls"},
-		{"kiro-max-inflight", "oauth.providers.kiro.max-inflight"},
-		{"cline-free-models-only", "oauth.providers.cline.free-models-only"},
+// CredentialKeyFamily describes a supported API-key group and its flat config key.
+type CredentialKeyFamily struct{ Legacy, Name string }
 
+// CredentialKeyFamilies returns a copy so hosts cannot mutate the parser's configuration.
+func CredentialKeyFamilies() []CredentialKeyFamily {
+	families := make([]CredentialKeyFamily, len(v8KeyFamilies))
+	for i, family := range v8KeyFamilies {
+		families[i] = CredentialKeyFamily{Legacy: family.old, Name: family.current}
+	}
+	return families
+}
+
+// CredentialConfigPath maps a flat provider setting to its V8 location.
+// More specific prefixes take precedence over their parents.
+type CredentialConfigPath struct{ Legacy, Path string }
+
+// CredentialConfigPaths returns the ordered OAuth and upstream prefixes used by the V8 parser.
+func CredentialConfigPaths() []CredentialConfigPath {
+	return []CredentialConfigPath{
+		{"oauth-endpoint-overrides", "oauth.endpoint-overrides"}, {"incognito-browser", "oauth.incognito-browser"}, {"auth-dir", "oauth.auth-dir"}, {"auth-auto-refresh-workers", "oauth.auth-auto-refresh-workers"},
 		{"oauth-model-alias", "oauth.model-alias"}, {"oauth-excluded-models", "oauth.excluded-models"},
 		{"oauth-request-scoped-errors", "oauth.request-scoped-errors"}, {"oauth-settings", "oauth.settings"}, {"ws-auth", "oauth.providers.aistudio.ws-auth"},
 		{"codex.disable-codex-cloaking", "upstream.codex.disable-codex-cloaking"},
@@ -120,23 +115,51 @@ func buildV8Paths() []configPath {
 		{"disable-claude-cloak-mode", "upstream.claude.disable-claude-cloak-mode"},
 		{"claude-header-defaults", "upstream.claude.header-defaults"},
 		{"antigravity", "oauth.providers.antigravity"},
-		{"antigravity-primary-handoff", "oauth.providers.antigravity.primary-handoff"},
 		{"antigravity-signature-cache-enabled", "oauth.providers.antigravity.signature-cache-enabled"},
 		{"antigravity-signature-bypass-strict", "oauth.providers.antigravity.signature-bypass-strict"},
 		{"quota-exceeded.antigravity-credits", "oauth.providers.antigravity.antigravity-credits"},
-		{"xai", "upstream.xai"}, {"meta", "upstream.meta"}, {"devin", "oauth.providers.devin"}, {"google-ultra", "oauth.providers.google-ultra"},
+		{"xai", "upstream.xai"}, {"meta", "upstream.meta"}, {"devin", "oauth.providers.devin"}, {"google-ultra", "oauth.providers.google-ultra"}, {"api-key-model-whitelists", "access.api-key-model-whitelists"},
+		{"api-key-ip-blacklist", "access.api-key-ip-blacklist"},
+		{"incognito-browser", "oauth.incognito-browser"},
+		{"kiro-fingerprint", "oauth.providers.kiro.fingerprint"},
+		{"kiro-preferred-endpoint", "oauth.providers.kiro.preferred-endpoint"},
+		{"kiro-proxy-urls", "oauth.providers.kiro.proxy-urls"},
+		{"kiro-max-inflight", "oauth.providers.kiro.max-inflight"},
+		{"cline-free-models-only", "oauth.providers.cline.free-models-only"},
+		{"antigravity-primary-handoff", "oauth.providers.antigravity.primary-handoff"},
+		{"usage-export", "observability.usage.usage-export"},
+		{"request-log-success-body", "observability.logs.request-log-success-body"},
+		{"detailed-api-error-body-log-limit", "observability.logs.detailed-api-error-body-log-limit"},
+		{"detailed-api-error-body-log-format", "observability.logs.detailed-api-error-body-log-format"},
+		{"ampcode", "integrations.ampcode"},
+	}
+}
+
+func buildV8Paths() []configPath {
+	prefixes := []configPath{
+		{"host", "server.host"}, {"port", "server.port"}, {"max-request-body-bytes", "server.max-request-body-bytes"}, {"trusted-proxies", "server.trusted-proxies"},
+		{"github-token", "server.github-token"},
+		{"tls", "server.tls"}, {"shutdown-timeout", "server.shutdown-timeout"}, {"commercial-mode", "server.commercial-mode"}, {"discovery", "server.discovery"}, {"kv-store", "server.kv-store"},
+		{"remote-management", "management"}, {"api-keys", "access.api-keys"},
+		{"credential-concurrency", "credentials.concurrency"}, {"credential-in-flight", "credentials.in-flight"},
+		{"force-model-prefix", "routing.force-model-prefix"},
+		{"request-retry", "routing.retry.request-retry"}, {"max-retry-credentials", "routing.retry.max-retry-credentials"},
+		{"max-retry-interval", "routing.retry.max-retry-interval"},
+		{"disable-cooling", "routing.cooldown.disable-cooling"}, {"save-cooldown-status", "routing.cooldown.save-cooldown-status"},
+		{"transient-error-cooldown-seconds", "routing.cooldown.transient-error-cooldown-seconds"},
+		{"proxy-url", "requests.proxy-url"}, {"tls-handshake-timeout-seconds", "requests.tls-handshake-timeout-seconds"}, {"response-header-timeout-seconds", "requests.response-header-timeout-seconds"}, {"passthrough-headers", "requests.passthrough-headers"},
+		{"nonstream-keepalive-interval", "requests.nonstream-keepalive-interval"}, {"streaming", "requests.streaming"}, {"payload", "requests.payload"},
+		{"response-compression", "server.response-compression"},
 		{"disable-image-generation", "multimedia.disable-image-generation"}, {"gpt-image-2-base-model", "multimedia.gpt-image-2-base-model"},
 		{"video-result-auth-cache-ttl", "multimedia.video-result-auth-cache-ttl"},
 		{"debug", "observability.logs.debug"}, {"logging-to-file", "observability.logs.logging-to-file"},
 		{"logs-max-total-size-mb", "observability.logs.logs-max-total-size-mb"}, {"request-log", "observability.logs.request-log"},
 		{"error-logs-max-files", "observability.logs.error-logs-max-files"},
 		{"usage-statistics-enabled", "observability.usage.usage-statistics-enabled"},
-		{"usage-export", "observability.usage.usage-export"},
 		{"redis-usage-queue-retention-seconds", "observability.usage.redis-usage-queue-retention-seconds"}, {"pprof", "observability.pprof"},
-		{"request-log-success-body", "observability.logs.request-log-success-body"},
-		{"detailed-api-error-body-log-limit", "observability.logs.detailed-api-error-body-log-limit"},
-		{"detailed-api-error-body-log-format", "observability.logs.detailed-api-error-body-log-format"},
-		{"ampcode", "integrations.ampcode"},
+	}
+	for _, path := range CredentialConfigPaths() {
+		prefixes = append(prefixes, configPath{path.Legacy, path.Path})
 	}
 	var out []configPath
 	var walk func(reflect.Type, string, []int)
@@ -400,7 +423,7 @@ func flattenV8(node *yaml.Node) (*yaml.Node, error) {
 	}
 	for _, family := range v8KeyFamilies {
 		if groups := yamlPath(node, "api-keys."+family.current); groups != nil {
-			keys, err := expandV8Groups(groups, family.current)
+			keys, err := ExpandV8Groups(groups, family.current)
 			if err != nil {
 				return nil, err
 			}
@@ -420,8 +443,23 @@ var sharedKeyFields = map[string]bool{
 	"connection-pool": true,
 }
 
-func isAllowedV8GroupField(provider, field string) bool {
+// isNestedForkKeyFamily reports providers whose per-key weight stays nested
+// under api-key-entries instead of flattening into the group.
+func isNestedForkKeyFamily(provider string) bool {
+	switch provider {
+	case "commandcode", "opencode", "mimocode", "deepai":
+		return true
+	default:
+		return false
+	}
+}
+
+// IsAllowedV8GroupField identifies inheritable provider defaults.
+func IsAllowedV8GroupField(provider, field string) bool {
 	if sharedKeyFields[field] {
+		return true
+	}
+	if provider == "vertex" && field == "stream-function-call-arguments" {
 		return true
 	}
 	if (provider == "gemini" || provider == "interactions") && field == "allow-vertex-signatures" {
@@ -438,6 +476,7 @@ func v8GroupName(group *yaml.Node) string {
 	return ""
 }
 
+// ExpandV8Groups validates credential groups and merges key overrides.
 func expandV8Groups(groups *yaml.Node, provider string) (*yaml.Node, error) {
 	if groups.Kind != yaml.SequenceNode {
 		return nil, fmt.Errorf("api-keys.%s must be a list", provider)
@@ -488,7 +527,7 @@ func expandV8Groups(groups *yaml.Node, provider string) (*yaml.Node, error) {
 				}
 				continue
 			}
-			if field != "name" && field != "base-url" && field != "keys" && !isAllowedV8GroupField(provider, field) {
+			if field != "name" && field != "base-url" && field != "keys" && !IsAllowedV8GroupField(provider, field) {
 				return nil, fmt.Errorf("api-keys.%s: unsupported group field %s", provider, field)
 			}
 		}
@@ -514,7 +553,7 @@ func expandV8Groups(groups *yaml.Node, provider string) (*yaml.Node, error) {
 			item := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 			for i := 0; i < len(group.Content); i += 2 {
 				field := group.Content[i].Value
-				if field == "base-url" || isAllowedV8GroupField(provider, field) {
+				if field == "base-url" || IsAllowedV8GroupField(provider, field) {
 					setYAMLPath(item, field, group.Content[i+1])
 				}
 			}
@@ -548,15 +587,9 @@ func expandV8Groups(groups *yaml.Node, provider string) (*yaml.Node, error) {
 	return out, nil
 }
 
-// These providers expose weighted nested API-key entries in the legacy config.
-// Keep a weight on its credential instead of adding an unknown provider field.
-func isNestedForkKeyFamily(provider string) bool {
-	switch provider {
-	case "commandcode", "opencode", "mimocode", "deepai":
-		return true
-	default:
-		return false
-	}
+// ExpandV8Groups validates credential groups and merges key overrides.
+func ExpandV8Groups(groups *yaml.Node, provider string) (*yaml.Node, error) {
+	return expandV8Groups(groups, provider)
 }
 
 // mergeConnectionPoolNode merges a per-key connection-pool block onto the group block.
@@ -575,9 +608,9 @@ func mergeConnectionPoolNode(base, override *yaml.Node) *yaml.Node {
 	return merged
 }
 
-// groupLegacyKeys deliberately keeps one group per legacy entry: equal endpoints
+// GroupLegacyKeys deliberately keeps one group per legacy entry: equal endpoints
 // do not imply equal routing, headers, models, or credential policies.
-func groupLegacyKeys(keys *yaml.Node, provider string) *yaml.Node {
+func GroupLegacyKeys(keys *yaml.Node, provider string) *yaml.Node {
 	out := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
 	for index, entry := range keys.Content {
 		group := deepCopyNode(entry)
@@ -594,7 +627,7 @@ func groupLegacyKeys(keys *yaml.Node, provider string) *yaml.Node {
 			key := deepCopyNode(entry)
 			for i := 0; i < len(entry.Content); i += 2 {
 				field := entry.Content[i].Value
-				if field == "base-url" || isAllowedV8GroupField(provider, field) {
+				if field == "base-url" || IsAllowedV8GroupField(provider, field) {
 					setYAMLPath(group, field, entry.Content[i+1])
 					deleteYAMLPath(key, field)
 				}
@@ -735,7 +768,7 @@ func normalizeConfigLayout(data []byte, migrate bool, originalSecrets map[string
 			if !migrate {
 				continue
 			}
-			setYAMLPath(root, path, groupLegacyKeys(old, family.current))
+			setYAMLPath(root, path, GroupLegacyKeys(old, family.current))
 		}
 		deleteYAMLPath(root, family.old)
 		changed = true
@@ -833,7 +866,6 @@ func IsV8ConfigLayout(root *yaml.Node) bool {
 }
 
 func v8AllowedRoots() map[string]bool {
-	// claude-warmup is a fork-only root kept at the same path in both layouts.
 	allowed := map[string]bool{"models": true, "config-version": true, "api-keys": true, "plugins": true, "quota-exceeded": true, "client": true, "claude-warmup": true}
 	for _, path := range v8Paths {
 		section, _, _ := strings.Cut(path.current, ".")
@@ -1188,7 +1220,7 @@ func restoreV8Layout(root, layout *yaml.Node, original []byte, generated *yaml.N
 			if keys == nil {
 				keys = &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
 			}
-			groups = groupLegacyKeys(keys, family.current)
+			groups = GroupLegacyKeys(keys, family.current)
 		}
 		deleteYAMLPath(root, family.old)
 		setYAMLPath(root, "api-keys."+family.current, groups)
