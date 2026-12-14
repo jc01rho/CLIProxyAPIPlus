@@ -1,178 +1,70 @@
 # PROJECT KNOWLEDGE BASE
 
-**Generated:** 2026-05-29
-**Commit:** daf31abc
-**Branch:** main
-
-## OVERVIEW
-
-CLI Proxy monorepo: Go proxy server (`CLIProxyAPIPlus`), React Management Center (`Cli-Proxy-API-Management-Center`), and usage keeper (`cpa-usage-keeper`). Root tracks nested projects as gitlinks without `.gitmodules`. Dashboard (`CLIProxyAPI-Dashboard`) was intentionally removed from this hierarchy.
-
-## STRUCTURE
-
-```text
-cli-proxy/
-├── CLIProxyAPIPlus/                  # Go proxy, OAuth/auth, executors, translators, SDK
-├── Cli-Proxy-API-Management-Center/  # React 19 + Vite management UI; builds management.html
-└── cpa-usage-keeper/                 # Go usage tracking service
-```
+cli-proxy/: Go proxy (CLIProxyAPIPlus), React 관리 UI (Cli-Proxy-API-Management-Center), usage keeper (cpa-usage-keeper). 루트는 gitlink만으로 추적하고 .gitmodules는 없다. 대시보드는 제거됨.
 
 ## WHERE TO LOOK
 
-| Task | Location | Notes |
-|------|----------|-------|
-| Proxy boot flags / server mode | `CLIProxyAPIPlus/cmd/server/main.go` | Single binary entry point. |
-| Provider auth/execution | `CLIProxyAPIPlus/internal/auth/`, `CLIProxyAPIPlus/internal/runtime/executor/` | Auth and executor responsibilities stay separate. |
-| Protocol conversion | `CLIProxyAPIPlus/internal/translator/` | Transform only; no network calls. |
-| Management API backend | `CLIProxyAPIPlus/internal/api/handlers/management/` | Frontend contract lives in Center `src/services/api/`. |
-| Management UI routes | `Cli-Proxy-API-Management-Center/src/router/MainRoutes.tsx`, `src/pages/` | HashRouter paths under `management.html#/*`. |
-| Management UI API calls | `Cli-Proxy-API-Management-Center/src/services/api/` | Browser components do not call endpoints directly. |
-| Usage tracking | `cpa-usage-keeper/internal/poller/`, `cpa-usage-keeper/internal/service/` | Redis queue polling + SQLite persistence. |
-
-### CLIProxyAPIPlus internal architecture (upstream detail)
-- `cmd/server/` — Server entrypoint
-- `internal/api/` — Gin HTTP API (routes, middleware, modules)
-- `internal/api/modules/amp/` — Amp integration (Amp-style routes + reverse proxy)
-- `internal/thinking/` — Main thinking/reasoning pipeline. `ApplyThinking()` (apply.go) parses suffixes (`suffix.go`, suffix overrides body), normalizes config to canonical `ThinkingConfig` (`types.go`), normalizes and validates centrally (`validate.go`/`convert.go`), then applies provider-specific output via `ProviderApplier`. Do not break this "canonical representation → per-provider translation" architecture.
-- `internal/runtime/executor/` — Per-provider runtime executors (incl. Codex WebSocket)
-- `internal/translator/` — Provider protocol translators (and shared `common`)
-- `internal/registry/` — Model registry + remote updater (`StartModelsUpdater`); `--local-model` disables remote updates
-- `internal/store/` — Storage implementations and secret resolution
-- `internal/managementasset/` — Config snapshots and management assets
-- `internal/cache/` — Request signature caching
-- `internal/watcher/` — Config hot-reload and watchers
-- `internal/wsrelay/` — WebSocket relay sessions
-- `internal/usage/` — Usage and token accounting
-- `internal/home/` — CLIProxyAPIHome control plane integration (bootstrap, RESP communication, dispatch coordination)
-- `internal/tui/` — Bubbletea terminal UI (`--tui`, `--standalone`)
-- `sdk/cliproxy/` — Embeddable SDK entry (service/builder/watchers/pipeline)
-- `test/` — Cross-module integration tests
+| 작업 | 위치 |
+|---|---|
+| 서버 부팅 | CLIProxyAPIPlus/cmd/server/main.go |
+| provider auth/execution | internal/auth/, internal/runtime/executor/ (auth와 executor 분리 유지) |
+| 프로토콜 변환 | internal/translator/ (순수 변환만, 네트워크 호출 금지) |
+| 관리 API 백엔드 | internal/api/handlers/management/ (프론트 계약은 Center src/services/api/) |
+| 관리 UI 라우트 | Cli-Proxy-API-Management-Center/src/router/MainRoutes.tsx, src/pages/ (management.html#/*) |
+| 관리 UI HTTP | Cli-Proxy-API-Management-Center/src/services/api/ (컴포넌트에서 직접 호출 금지) |
+| Thinking 파이프라인 | internal/thinking/ApplyThinking → canonical ThinkingConfig → ProviderApplier (깨지 말 것) |
+| 모델 레지스트리 | internal/registry/ (원격 업데이트; --local-model로 끔) |
+| Usage | cpa-usage-keeper/internal/poller/, internal/service/ |
 
 ## CODE MAP
 
-| Symbol / Entry | Type | Location | Role |
-|----------------|------|----------|------|
-| `main` | Go entry | `CLIProxyAPIPlus/cmd/server/main.go` | CLI flags, login flows, proxy service boot. |
-| `Service` | Go struct | `CLIProxyAPIPlus/sdk/cliproxy/service.go` | Runtime wiring: auth updates, executors, registry, server lifecycle. |
-| `AiProvidersPage` | React page | `Cli-Proxy-API-Management-Center/src/pages/AiProvidersPage.tsx` | Provider list and enable/delete orchestration. |
-| `MainRoutes` | React router | `Cli-Proxy-API-Management-Center/src/router/MainRoutes.tsx` | All management hash routes. |
+main (cmd/server/main.go) · Service (sdk/cliproxy/service.go) · AiProvidersPage (Center AiProvidersPage.tsx) · MainRoutes (Center router)
 
-## CROSS-PROJECT CONVENTIONS
+## CONVENTIONS / ANTI-PATTERNS
 
-- Backend logs must mask tokens, cookies, API keys, and auth headers; use existing masking utilities first.
-- Mimocode credentials require an explicit non-empty API key and `models` exposure whitelist. Regional endpoints are separate `mimocode-api-key` entries selected with `base-url`.
-- Translators are pure format conversion. Do not add HTTP calls, credential selection, or upstream execution there.
-- Management UI state changes go through Zustand actions; components must not mutate store state directly.
-- Management UI HTTP calls go through `src/services/api/`; no raw component-level `/v0/management/*` calls.
-- `management.html` changes require rebuilding Center and copying the single-file bundle into `CLIProxyAPIPlus/management.html` when embedding locally.
-
-## ANTI-PATTERNS
-
-- Do not reintroduce Trae-specific provider flows; Trae support is intentionally removed.
-- Do not put private endpoints in user-visible placeholders, fixtures, bundles, or reachable git history.
-- Do not use `as any`, `@ts-ignore`, empty catch blocks, or test deletion to hide failures.
-- Do not commit root gitlinks before committing nested repo changes they point to.
+- 로그에 토큰·쿠키·API 키·인증 헤더를 남기지 않는다. 마스킹 유틸을 먼저 쓴다.
+- Mimocode는 명시적 API 키와 models 화이트리스트가 필요하다. 지역 엔드포인트는 base-url로 별도 항목.
+- 관리 UI 상태는 Zustand 액션으로만 바꾸고, HTTP는 src/services/api/를 거친다. management.html을 바꾸면 Center를 빌드해 CLIProxyAPIPlus/management.html에 복사한다.
+- Trae 전용 흐름을 다시 넣지 않는다. 비공개 엔드포인트를 사용자 화면·픽스처·히스토리에 넣지 않는다. `as any`·@ts-ignore·빈 catch·테스트 삭제 금지. 중첩 저장소 커밋 후 루트 gitlink를 커밋한다.
+- 번역기는 순수 변환만: HTTP 호출·credential 선택·상류 실행을 넣지 않는다.
 
 ## COMMANDS
 
 ```bash
-# CLIProxyAPIPlus
-cd CLIProxyAPIPlus
-go build ./cmd/server
-go test ./...
-
-# Management Center
-cd Cli-Proxy-API-Management-Center
-npm run type-check
-npm run build
-
-# Usage Keeper
-cd cpa-usage-keeper
-go build ./cmd/server
-go test ./...
+cd CLIProxyAPIPlus && go build ./cmd/server && go test ./...
+cd Cli-Proxy-API-Management-Center && npm run type-check && npm run build
+cd cpa-usage-keeper && go build ./cmd/server && go test ./...
 ```
 
-## ACTIVE SUB-DOCUMENTS
+## NOTES (핵심만)
 
-```text
-CLIProxyAPIPlus/AGENTS.md
-CLIProxyAPIPlus/internal/AGENTS.md
-CLIProxyAPIPlus/internal/api/AGENTS.md
-CLIProxyAPIPlus/internal/api/handlers/management/AGENTS.md
-CLIProxyAPIPlus/internal/auth/kiro/AGENTS.md
-CLIProxyAPIPlus/internal/config/AGENTS.md
-CLIProxyAPIPlus/internal/registry/AGENTS.md
-CLIProxyAPIPlus/internal/runtime/executor/AGENTS.md
-CLIProxyAPIPlus/internal/translator/AGENTS.md
-CLIProxyAPIPlus/internal/util/AGENTS.md
-CLIProxyAPIPlus/sdk/AGENTS.md
-CLIProxyAPIPlus/sdk/cliproxy/AGENTS.md
-CLIProxyAPIPlus/sdk/cliproxy/auth/AGENTS.md
-Cli-Proxy-API-Management-Center/AGENTS.md
-Cli-Proxy-API-Management-Center/src/components/providers/AGENTS.md
-Cli-Proxy-API-Management-Center/src/components/ui/AGENTS.md
-Cli-Proxy-API-Management-Center/src/pages/AGENTS.md
-Cli-Proxy-API-Management-Center/src/services/api/AGENTS.md
-Cli-Proxy-API-Management-Center/src/stores/AGENTS.md
-cpa-usage-keeper/AGENTS.md
-```
-
-## NOTES
-
-- Root `git status` is the source of truth for nested project pointers; `.gitmodules` is absent.
-- Search tools may miss nested gitlink files from root. Re-run file discovery inside nested repos when editing subproject AGENTS.md.
-- Do not create release tags from the repository root. Create tags only inside the relevant subdirectory repository.
-- **Tag versioning workflow**: 1) `git fetch --tags upstream` to fetch upstream latest tags. 2) `git ls-remote --tags upstream | grep -E 'refs/tags/v[0-9]' | sed 's|.*refs/tags/||' | sort -V | tail -10` to identify the latest upstream base version. 3) Use that base version with a sequence suffix: `v<upstream_base>-<sequence>`. Sequence starts at 1 for each new base.
-- **Post-merge README.md cleanup (MANDATORY)**: After every `git merge upstream/main`, remove the upstream Sponsor section from `README.md`, `README_CN.md`, and `README_JA.md`. The upstream's `## Sponsor` block (PackyCode, AICodeMirror, BmoPlus, VisionCoder, APIKEY.FUN, RunAPI) must NOT appear in the fork. Keep only the `## Overview` and other content. Verify with: `grep -n "## Sponsor" README.md README_CN.md README_JA.md` should return nothing.
-- For follow-up releases on the same base version, increment the suffix (e.g., `v7.1.22-1` → `v7.1.22-2`).
-- When upstream releases a new base version (e.g., `v7.1.22`), create a new tag starting at suffix `-1` (e.g., `v7.1.22-1`) even if the previous base had higher suffixes.
-- Only propose a new base tag when the user explicitly wants a new release line or that repository's recent tag history clearly starts a new base series.
-- **Always verify upstream latest tags before tagging.** The repo AGENTS.md `Latest tags` line may be stale; run the fetch command above to get the actual latest.
-- Upstream merges: always check `server.go` for duplicate route registration after merging.
-- **Fork-only feature preservation is not limited to the conductor (MANDATORY)**: an upstream merge can drop the one line that wires a fork feature while its handler/executor code survives and compiles (v8 merge dropped `v1.POST("/systemone")` -> production 404; it also dropped `homeModelEntry.maxInputTokens` from the models.dev limits feature, which left `internal/api` tests unbuildable). After every merge: (1) `go vet ./...` and `go test ./internal/api/ ./sdk/...` must at least BUILD - a test package that fails to compile hides every fork guard in it; (2) diff the route table against the previous fork tag: `for r in <prev_tag> HEAD; do git show $r:internal/api/server_routes.go $r:internal/api/server.go | grep -oE '[a-zA-Z0-9]+\.(GET|POST|PUT|PATCH|DELETE|Any)\("[^"]+"' | sort -u > /tmp/routes-$r; done; comm -23 /tmp/routes-<prev_tag> /tmp/routes-HEAD` must be empty unless the removal is intentional; (3) for every fork commit since the previous release (`git log --author=jc01rho --no-merges <prev_tag>..`), confirm its added identifiers still exist (`git show <sha> | grep '^+' ` keywords -> `git grep`). Every fork-only public route must be listed in `internal/api/server_fork_routes_test.go`; add new fork routes there and never delete an entry to make a merge pass.
-- **Post-merge local-feature check (MANDATORY)**: upstream merges restructure `sdk/cliproxy/auth/conductor.go` (split into `conductor_execution.go`/`conductor_models.go`/etc.) and repeatedly drop local-only features (provider failover budget, threshold routing/billing class, alias-pool session pinning, route fallback, failure logging, quota-backoff constants, OAuth alias bypass, cooldown symbols, Antigravity runtime handoff, weighted-robin global-cycle path). After every `git merge upstream/main`, run `go test ./sdk/cliproxy/auth/` — these tests encode the documented fork behavior (`README.md` ~lines 6-7). **BUT go test is necessary, not sufficient**: it only encodes TESTED behaviors, so untested local-only features (Antigravity handoff, weighted-robin conductor path, OAuth alias resolution, `effectiveProviderKey`, `seedModelStateKey`, `authDecisionLabel`) are dropped while tests stay green. Also run a symbol-level diff (`comm -23` of `git show 4ccff390:sdk/cliproxy/auth/conductor.go` func-names vs current func-names) and restore any genuinely-missing local-only function from known-good commit `4ccff390`; do NOT edit or delete the tests. Full feature list, the diff command, and the merge procedure live in the umbrella `~/git/cli-proxy/AGENTS.md` ("CLIProxyAPIPlus local-only 기능 보존").
-- **Antigravity: upstream verbatim except four fork scheduler features (2026-12-10 owner decision)**: every Antigravity file (executor, translator, `internal/auth/antigravity`, thinking provider, tests) follows upstream. The fork keeps exactly four scheduler-layer Antigravity features and they must survive every merge: primary/standby handoff (`PrimaryInfo`, `isAntigravityHandoffError`/`promoteNextAntigravityPrimary`/`shouldExcludeAntigravityNonPrimary`/`reconcileSoleAntigravityPrimaryLocked`, `primary-handoff`), the Claude/GPT account-move block (`antigravityClaudeOrGPTRoute`), the quota-429 whole-account block (`antigravityQuota429AccountBlock`, `quota-account-block`), and the fork credits gate (`shouldAttemptAntigravityCreditsFallbackForRoute`). Upstream Antigravity tests that assert the opposite default opt into upstream behavior (`SetAntigravityClaudeCreditsFallback(true)`, `quota-account-block: false`) instead of being deleted. The Gemini excess-response alignment was removed and stays removed.
-- **Provider-auth access-log guard (MANDATORY)**: after every conductor merge/split, verify `SetProviderAuthInContext` is consumed after auth selection in non-stream, count-token, stream, Home, and Antigravity credits fallback execution paths. `go test ./sdk/cliproxy/auth/ -run 'TestManagerSetsProviderAuthContextForMixedExecutionPaths|TestGinLoggerEndToEndIncludesSelectedProviderAuth'` must pass; otherwise access logs silently lose the upstream provider/auth label while requests still succeed.
-- Re-tagging: delete GitHub release assets first, then re-run goreleaser (otherwise `422 already_exists`).
-- **Every push requires a version bump.** When pushing code changes to any subdirectory repository, increment the tag suffix and create a new tag. No code should remain untagged on origin.
-- Latest tags: `CLIProxyAPIPlus: v7.1.28-1`, `Cli-Proxy-API-Management-Center: v1.14.0-9`, `cpa-usage-keeper: v1.8.6-1`. Re-check before tagging.
+- 루트 `git status`가 중첩 포인터의 기준이다. 파일 탐색이 루트에서 안 보이면 중첩 저장소 안에서 다시 찾는다.
+- 루트에 릴리스 태그를 만들지 않는다. 태그는 해당 하위 저장소에서만 만든다. **태그 규칙**: 1) `git fetch --tags upstream` 2) `git ls-remote --tags upstream | grep -E 'refs/tags/v[0-9]' | sed 's|.*refs/tags/||' | sort -V | tail -10`으로 최신 베이스 확인 3) 베이스 `v<upstream>-<seq>` (새 베이스는 seq 1부터). 후속 릴리스는 seq 증가. 태그 전 반드시 upstream 최신 태그를 재확인한다. **모든 push는 버전 범프+태그가 필요하다.** 최신 태그는 사용 전에 항상 재확인한다.
+- `git merge upstream/main` 뒤 README.md/README_CN.md/README_JA.md에서 Sponsor 섹션을 제거한다(`grep -n "## Sponsor"`가 비어야 한다). 머지 뒤 `server.go` 라우트 중복을 확인한다.
+- **Fork 보존(MANDATORY)**: 머지 후 (1) `go vet ./... && go test ./internal/api/ ./sdk/...`가 최소 빌드돼야 하고 (2) 직전 포크 태그와 라우트 테이블을 `comm -23`으로 대조해 의도치 않은 제거가 없어야 하며 (3) 포크 커밋의 신규 식별자가 살아 있는지 확인한다. 모든 포크 전용 공개 라우트는 internal/api/server_fork_routes_test.go에 등재한다. `sdk/cliproxy/auth/conductor_*` 분할 뒤에는 `go test ./sdk/cliproxy/auth/`와 심볼 diff를 모두 돌린다(테스트에 없는 로컬 기능인 Antigravity handoff, weighted-robin, OAuth alias, effectiveProviderKey, seedModelStateKey, authDecisionLabel 등). 삭제·수정된 테스트로 통과시키지 않는다.
+- **Antigravity(fork)**: upstream verbatim이 기본이고, 포크가 남기는 것은 scheduler 4가지뿐이다(primary/standby handoff, Claude/GPT account-move block, quota-429 whole-account block, credits gate). upstream 테스트가 반대 기본값을 말하면 테스트 쪽에서 upstream 동작을 명시적으로 켠다(삭제 금지). Gemini excess-response alignment는 제거된 채로 둔다.
+- **Provider-auth access-log guard(MANDATORY)**: conductor 머지·분할 뒤 비스트림·count-token·스트림·Home·크레딧 폴백에서 SetProviderAuthInContext가 인증 선택 뒤 소비되는지 확인한다. `TestManagerSetsProviderAuthContextForMixedExecutionPaths|TestGinLoggerEndToEndIncludesSelectedProviderAuth`가 통과해야 한다.
+- 재태깅 시 GitHub 릴리스 자산을 먼저 지운다(422 already_exists 방지).
+- Latest tags: `CLIProxyAPIPlus: v7.1.28-1`, `Cli-Proxy-API-Management-Center: v1.14.0-9`, `cpa-usage-keeper: v1.8.6-1` (태그 전 재확인).
 
 ## RECENT CHANGES
 
-- **CLIProxyAPIPlus v7.1.28-1**: Token usage logging, gpt-5.5 restore for codex free tier.
-- **CLIProxyAPIPlus v7.1.27-1**: Mistral base_url /v1 suffix stripping fix.
-- **CLIProxyAPIPlus v7.1.25-2**: Mistral standalone provider, management API key CRUD, TTFT tracking, service tier usage, cache token reporting.
-- **CLIProxyAPIPlus v7.1.23-8**: CommandCode null content block fix (400 BAD_REQUEST on tool-heavy conversations).
-- **Management Center v1.14.0-9**: UI updates through v1.14.0-4 (priority column, CommandCode provider integration).
-- **cpa-usage-keeper v1.8.6-1**: Usage keeper updates.
-- Previous: CommandCode synthesizer/diff/SDK/watcher integration, upstream merges (v7.1.24 TTFT, helps migration, claudeCredsForAuthLookup restoration), CommandCode management API handler, config API key, model registration. See git log for full history.
+- v7.1.28-1: 토큰 사용량 로깅, gpt-5.5 복원. v7.1.27-1: Mistral base_url `/v1` 접미사 fix. v7.1.25-2: Mistral 독립 provider, key CRUD, TTFT, service tier, cache token. v7.1.23-8: CommandCode null 블록 fix(400). Center v1.14.0-9, keeper v1.8.6-1.
 ## Code Conventions
-- Keep changes small and simple (KISS)
-- Comments in English only
-- If editing code that already contains non-English comments, translate them to English (don’t add new non-English comments)
-- For user-visible strings, keep the existing language used in that file/area
-- New Markdown docs should be in English unless the file is explicitly language-specific (e.g. `README_CN.md`)
-- As a rule, do not make standalone changes to `internal/translator/`. You may modify it only as part of broader changes elsewhere.
-- If a task requires changing only `internal/translator/`, run `gh repo view --json viewerPermission -q .viewerPermission` to confirm you have `WRITE`, `MAINTAIN`, or `ADMIN`. If you do, you may proceed; otherwise, file a GitHub issue including the goal, rationale, and the intended implementation code, then stop further work.
-- `internal/runtime/executor/` should contain executors and their unit tests only. Place any helper/supporting files under `internal/runtime/executor/helps/`.
-- Do not use `github.com/tidwall/gjson`, `github.com/tidwall/sjson`, Go's standard `encoding/json`, Go's standard `encoding/base64`, or Go's standard `regexp`. Always use `github.com/MoeForge/moego/json`, `github.com/MoeForge/moego/ojson`, `github.com/MoeForge/moego/base64`, and `github.com/MoeForge/moego/regexp` for all JSON, Base64, and regular expression operations. All JSON write operations (`Set`, `SetRaw`, `Delete`, etc.) MUST be performed on `*ojson.Doc` (`ojson.NewDoc` / `ojson.NewDocString`), passing `*ojson.Doc` across mutation stages and serializing only once at the final exit (`doc.Bytes()` / `doc.String()`), rather than mutating raw `[]byte` or `string` payloads directly.
-- Payload configuration MUST be the final semantic barrier before sending requests in every executor, including streaming, WebSocket, continuation, retry/fallback, image, and token-count paths where applicable. Complete all built-in payload translation, normalization, injection, and cleanup first, then evaluate and apply user payload rules exactly once to the final business payload. No subsequent logic may overwrite configured values or restore filtered fields. Only necessary transport framing, serialization, signature calculation, and read-only validation may follow without changing business payload semantics. Add regression tests when introducing or changing request-building paths to enforce this ordering.
-- Follow `gofmt`; keep imports goimports-style; wrap errors with context where helpful
-- Do not use `log.Fatal`/`log.Fatalf` (terminates the process); prefer returning errors and logging via logrus
-- Shadowed variables: use method suffix (`errStart := server.Start()`)
-- Wrap defer errors: `defer func() { if err := f.Close(); err != nil { log.Errorf(...) } }()`
-- Use logrus structured logging; avoid leaking secrets/tokens in logs
-- Avoid panics in HTTP handlers; prefer logged errors and meaningful HTTP status codes
-- Timeouts are allowed only during credential acquisition; after an upstream connection is established, do not set timeouts for any subsequent network behavior. Intentional exceptions that must remain allowed are the Codex websocket liveness deadlines in `internal/runtime/executor/codex_websockets_executor.go`, the wsrelay session deadlines in `internal/wsrelay/session.go`, the management APICall timeout in `internal/api/handlers/management/api_tools.go`, the `cmd/fetch_antigravity_models` utility timeouts, and the per-attempt remote model catalog fetch timeout in `internal/registry/catalog_sources.go`
-- Avoid wall-clock `time.Sleep` in TTL, expiration, ordering, or cache-eviction unit tests due to platform timer granularity (e.g. Windows default timer resolution of ~15.6ms) and CI jitter under load; prefer controllable clocks (`nowFunc` / mock clock), explicit timestamp manipulation, or deterministic synchronization primitives.
+
+- 변경은 작게, 단순하게(KISS). 주석은 영어로만(비영어 주석이 있으면 영어로 번역). 사용자 노출 문자열은 기존 파일 언어를 유지한다. 새 마크다운은 영어(언어 전용 파일 제외).
+- `internal/translator/` 단독 변경 금지. 더 넓은 변경의 일부로만 수정한다. 단독으로만 필요하면 `gh repo view --json viewerPermission -q .viewerPermission`으로 WRITE 이상을 확인한 뒤에만 진행하고, 아니면 이슈를 등록하고 멈춘다.
+- `internal/runtime/executor/`에는 executor와 그 단위 테스트만 둔다. 헬퍼는 `helps/` 아래에 둔다.
+- `tidwall/gjson·sjson`, 표준 `encoding/json`, 표준 `encoding/base64`, 표준 `regexp` 금지. 항상 `MoeForge/moego/json`, `ojson`, `base64`, `regexp`를 쓴다. JSON 쓰기는 `ojson.Doc`에서만 수행하고 마지막에 한 번만 직렬화한다.
+- Payload 설정은 모든 executor에서 요청 전 마지막 장벽으로, 정확히 한 번 적용한다. 그 뒤 설정값을 덮거나 필터를 복원하지 않는다.
+- `gofmt`·goimports 스타일을 따르고 에러는 맥락을 붙여 감싼다. log.Fatal 금지(에러 반환·logrus). 그림자 변수는 접미사(`errStart`). defer 에러를 감싼다. 비밀을 로그에 남기지 않는다. HTTP 핸들러에서 panic을 피한다.
+- 타임아웃은 자격증명 획득 중에만 허용한다. 상류 연결 뒤에는 설정하지 않는다(예외: Codex websocket, wsrelay, management APICall, fetch_antigravity_models, catalog fetch).
+- TTL·만료·순서·캐시 테스트에서 wall-clock `time.Sleep`을 피한다. 제어 가능한 clock이나 명시적 타임스탬프·동기화를 쓴다.
 
 ## Push / PR 규칙
 
-- forked upstream에는 절대 Pull Request를 생성하지 않는다. 모든 push는 `origin`(jc01rho) 브랜치에만 수행한다. upstream remote는 fetch/merge 전용이다.
+- forked upstream에는 절대 PR을 만들지 않는다. 모든 push는 `origin`(jc01rho) 브랜치에만 한다. upstream은 fetch/merge 전용이다.
 
 ## 커밋 신원
 
-- 모든 커밋은 **`jc01rho <rkjnice@gmail.com>`** 으로 작성한다. repo-local config(`user.name`/`user.email`)가 이 값으로 고정되어 있으며, 옛 신원 `whrho <whrho@sparrow.im>` 과 그 변형(`노우현 <whrho@sparrow.im>`, `whrho <jc01rho@gmail.com>`, `jc01rho <jc01rho@local>`, `Woohyun Rho <whrho@sparrowfasoo.com>`)은 사용하지 않는다.
-- 2026-09-14 에 이 저장소 이력이 이 신원으로 재작성되었다(upstream 계보는 해시까지 불변). 원격 반영에는 force-push 가 필요하고, 이 경우에도 위 태깅 규칙이 적용된다.
-- Note: if modifying features that involve CLIProxyAPIHome, check if corresponding updates are needed in the CLIProxyAPIHome repository.
-- Endpoints under the `/v0/management` base URL are deprecated and no longer maintained. For any feature changes, do not modify endpoints under `/v0/management` unless necessary to fix compilation errors.
+- 모든 커밋은 **`jc01rho <rkjnice@gmail.com>`** 으로 한다. 옛 신원(`whrho <whrho@sparrow.im>` 등)은 쓰지 않는다. CLIProxyAPIHome 관련 기능은 해당 저장소 업데이트 필요 여부도 확인한다. `/v0/management` 엔드포인트는 deprecated이며 컴파일 에러 수정 외에는 건드리지 않는다.
