@@ -1163,6 +1163,7 @@ func (m *Manager) availableAuthsForRouteModelForRequest(ctx context.Context, aut
 	unauthorizedCount := 0
 	var earliest time.Time
 	poolHasPrimary := antigravityPoolHasEnabledPrimary(auths)
+	var blockingReasons CredentialBlockingSummary
 	for _, candidate := range auths {
 		if m.shouldExcludeAntigravityNonPrimary(provider, candidate, poolHasPrimary) || soleAntigravityPrimaryExcluded(provider, auths, candidate) {
 			continue
@@ -1175,6 +1176,9 @@ func (m *Manager) availableAuthsForRouteModelForRequest(ctx context.Context, aut
 		}
 		if reason == blockReasonCooldown {
 			cooldownCount++
+		}
+		if reason != blockReasonDisabled {
+			blockingReasons.RecordCandidate(ctx, candidate, m.selectionModelForAuth(candidate, routeModel), now, clientHeaders...)
 		}
 		if reason != blockReasonDisabled && next.After(now) && (earliest.IsZero() || next.Before(earliest)) {
 			earliest = next
@@ -1215,7 +1219,7 @@ func (m *Manager) availableAuthsForRouteModelForRequest(ctx context.Context, aut
 				HTTPStatus: http.StatusServiceUnavailable,
 			}, terminalCause)
 		}
-		return nil, newAuthUnavailableErrorWithCause(earliest, now, lastCandidateErr)
+		return nil, newAuthUnavailableErrorWithCauseAndSummary(earliest, now, lastCandidateErr, blockingReasons.BlockingSummary())
 	}
 
 	return availableAuthsFromPriorityBuckets(availableByPriority, allPriorities), nil

@@ -23,7 +23,7 @@ func TestSynthesizeMistralKeysCarriesWire(t *testing.T) {
 	if len(out) != 1 {
 		t.Fatalf("out len = %d", len(out))
 	}
-	a := out[0]
+	a := out[0].Auth
 	if a.Attributes["wire"] != "vibe" {
 		t.Fatalf("attrs wire = %q, attrs=%v", a.Attributes["wire"], a.Attributes)
 	}
