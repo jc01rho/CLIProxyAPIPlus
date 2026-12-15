@@ -2582,7 +2582,7 @@ func applyCredentialResult(ctx context.Context, auth *Auth, result Result, model
 				// A disabled credential (operator action or terminal TOS) is
 				// terminal until explicitly re-enabled; a late failure must not
 				// overwrite its disabled state or arm a new cooldown.
-			} else if !shouldSkipCredentialCooldown(result.Error) {
+			} else if !shouldSkipCredentialCooldownState(result.Error, auth.Provider) {
 				disableCooling := policy.DisableCooling
 				if result.Error != nil && result.Error.Code == ErrorCodeForceCooldown {
 					disableCooling = false
@@ -4339,6 +4339,24 @@ func isImageGenerationDisabledResultError(err *Error) bool {
 func isImageGenerationDisabledError(err error) bool {
 	authErr, ok := errors.AsType[*Error](err)
 	return ok && isImageGenerationDisabledResultError(authErr)
+}
+
+// shouldSkipCredentialCooldownState reports whether a failure must not write
+// auth/model cooldown state. A pre-HTTP transport failure (no HTTP status, for
+// example an http2 response-header timeout) cools like any other transient
+// error. Still skipped: connection lifecycle closes (client cancel, EOF, http2
+// conn closed), configured TLS handshake timeouts (a proxy/path fault retried
+// on the same credential, issue 6615), Antigravity (upstream-verbatim
+// scheduling), and transient_transport failures that carry a status (Gemini
+// zero-output 502).
+func shouldSkipCredentialCooldownState(err *Error, provider string) bool {
+	if err != nil && statusCodeFromResult(err) == 0 && isTransientTransportResultError(err) &&
+		!isRequestScopedResultError(err) && !isConnectionLifecycleResultError(err) &&
+		!strings.Contains(strings.ToLower(err.Message), "tls handshake timeout") &&
+		!strings.EqualFold(strings.TrimSpace(provider), "antigravity") {
+		return false
+	}
+	return shouldSkipCredentialCooldown(err)
 }
 
 func shouldSkipCredentialCooldown(err *Error) bool {
@@ -6163,7 +6181,7 @@ func applyAuthFailureWithPolicy(auth *Auth, resultErr *Error, retryAfter *time.D
 	var ownAuthForceDeadline time.Time
 	var ownAuthNonQuotaDeadline time.Time
 	isForceAuth := isForceCooldownError(resultErr)
-	if !isTOSViolationResultError(resultErr) && shouldSkipCredentialCooldown(resultErr) {
+	if !isTOSViolationResultError(resultErr) && shouldSkipCredentialCooldownState(resultErr, auth.Provider) {
 		return time.Time{}, time.Time{}
 	}
 	defer func() {

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	internalconfig "github.com/router-for-me/CLIProxyAPI/v8/internal/config"
@@ -202,7 +203,41 @@ func TestConfiguredTLSHandshakeTimeoutIsRetryable(t *testing.T) {
 	}
 }
 
-func TestManager_MarkResult_PreHTTPTransportFailureDoesNotCooldown(t *testing.T) {
+// assertModelTransientCooldown checks that the model state carries the
+// configured transient cooldown (at most wantSeconds) after a transport failure.
+func assertModelTransientCooldown(t *testing.T, m *Manager, authID, model string, wantSeconds int) {
+	t.Helper()
+	updated, ok := m.GetByID(authID)
+	if !ok || updated == nil {
+		t.Fatalf("expected auth to be present")
+	}
+	state := updated.ModelStates[model]
+	if state == nil || !state.Unavailable {
+		t.Fatalf("expected model %s to be in transient cooldown, got %#v", model, state)
+	}
+	remaining := time.Until(state.NextRetryAfter)
+	want := time.Duration(wantSeconds) * time.Second
+	if remaining <= 0 || remaining > want {
+		t.Fatalf("model cooldown remaining = %v, want within (0, %v]", remaining, want)
+	}
+}
+
+func registerTransportTestAuths(t *testing.T, manager *Manager, provider, model, prefix string, count int) []string {
+	t.Helper()
+	ids := make([]string, 0, count)
+	for i := 0; i < count; i++ {
+		authID := fmt.Sprintf("%s-%d-%s", prefix, i, uuid.NewString())
+		registry.GetGlobalRegistry().RegisterClient(authID, provider, []*registry.ModelInfo{{ID: model}})
+		t.Cleanup(func() { registry.GetGlobalRegistry().UnregisterClient(authID) })
+		if _, errRegister := manager.Register(context.Background(), &Auth{ID: authID, Provider: provider}); errRegister != nil {
+			t.Fatalf("register auth: %v", errRegister)
+		}
+		ids = append(ids, authID)
+	}
+	return ids
+}
+
+func TestManager_MarkResult_PreHTTPTransportFailureCoolsLikeTransientError(t *testing.T) {
 	previous := quotaCooldownDisabled.Load()
 	quotaCooldownDisabled.Store(false)
 	t.Cleanup(func() { quotaCooldownDisabled.Store(previous) })
@@ -233,12 +268,12 @@ func TestManager_MarkResult_PreHTTPTransportFailureDoesNotCooldown(t *testing.T)
 				Success:  false,
 				Error:    tc.err,
 			})
-			assertNoCooldown(t, m, auth.ID, model)
+			assertModelTransientCooldown(t, m, auth.ID, model, 5)
 		})
 	}
 }
 
-func TestExecuteRetriesPreHTTPTransportFailureWithoutCooling(t *testing.T) {
+func TestExecuteRetriesPreHTTPTransportFailureOnNextCredential(t *testing.T) {
 	previous := quotaCooldownDisabled.Load()
 	quotaCooldownDisabled.Store(false)
 	t.Cleanup(func() { quotaCooldownDisabled.Store(previous) })
@@ -252,12 +287,7 @@ func TestExecuteRetriesPreHTTPTransportFailureWithoutCooling(t *testing.T) {
 	manager.RegisterExecutor(executor)
 
 	model := "gpt-6-astra-" + uuid.NewString()
-	authID := "codex-transport-" + uuid.NewString()
-	registry.GetGlobalRegistry().RegisterClient(authID, "codex", []*registry.ModelInfo{{ID: model}})
-	t.Cleanup(func() { registry.GetGlobalRegistry().UnregisterClient(authID) })
-	if _, errRegister := manager.Register(context.Background(), &Auth{ID: authID, Provider: "codex"}); errRegister != nil {
-		t.Fatalf("register auth: %v", errRegister)
-	}
+	authIDs := registerTransportTestAuths(t, manager, "codex", model, "codex-transport", 2)
 
 	resp, errExecute := manager.Execute(context.Background(), []string{"codex"}, cliproxyexecutor.Request{Model: model}, cliproxyexecutor.Options{})
 	if errExecute != nil {
@@ -269,7 +299,17 @@ func TestExecuteRetriesPreHTTPTransportFailureWithoutCooling(t *testing.T) {
 	if calls := executor.callCount(); calls != 2 {
 		t.Fatalf("executor calls = %d, want 2", calls)
 	}
-	assertNoCooldown(t, manager, authID, model)
+	cooled := 0
+	for _, authID := range authIDs {
+		if updated, ok := manager.GetByID(authID); ok && updated != nil {
+			if state := updated.ModelStates[model]; state != nil && state.Unavailable {
+				cooled++
+			}
+		}
+	}
+	if cooled != 1 {
+		t.Fatalf("cooled credentials = %d, want exactly the failed one", cooled)
+	}
 }
 
 func TestManager_HTTP2ClosedConnectionRespectsRequestRetry(t *testing.T) {
@@ -340,7 +380,7 @@ func TestManager_HTTP2ClosedConnectionRespectsRequestRetry(t *testing.T) {
 	}
 }
 
-func TestExecuteDoesNotPoisonCredentialOnPreHTTPTransportFailure(t *testing.T) {
+func TestExecuteCoolsOnlyFailedCredentialOnPreHTTPTransportFailure(t *testing.T) {
 	previous := quotaCooldownDisabled.Load()
 	quotaCooldownDisabled.Store(false)
 	t.Cleanup(func() { quotaCooldownDisabled.Store(previous) })
@@ -354,20 +394,26 @@ func TestExecuteDoesNotPoisonCredentialOnPreHTTPTransportFailure(t *testing.T) {
 	manager.RegisterExecutor(executor)
 
 	model := "gpt-6-astra-" + uuid.NewString()
-	authID := "codex-transport-poison-" + uuid.NewString()
-	registry.GetGlobalRegistry().RegisterClient(authID, "codex", []*registry.ModelInfo{{ID: model}})
-	t.Cleanup(func() { registry.GetGlobalRegistry().UnregisterClient(authID) })
-	if _, errRegister := manager.Register(context.Background(), &Auth{ID: authID, Provider: "codex"}); errRegister != nil {
-		t.Fatalf("register auth: %v", errRegister)
-	}
+	authIDs := registerTransportTestAuths(t, manager, "codex", model, "codex-transport-poison", 2)
 
 	req := cliproxyexecutor.Request{Model: model}
-	if _, errExecute := manager.Execute(context.Background(), []string{"codex"}, req, cliproxyexecutor.Options{}); errExecute == nil {
-		t.Fatal("first Execute() error = nil, want transport failure")
-	} else if shouldRetrySchedulerPick(errExecute) {
-		t.Fatalf("first Execute() = %v, want raw transport error rather than auth_unavailable", errExecute)
+	if _, errExecute := manager.Execute(context.Background(), []string{"codex"}, req, cliproxyexecutor.Options{}); errExecute != nil {
+		t.Fatalf("first Execute() error = %v, want failover to the second credential", errExecute)
 	}
-	assertNoCooldown(t, manager, authID, model)
+	failedCooled := 0
+	for _, authID := range authIDs {
+		if updated, ok := manager.GetByID(authID); ok && updated != nil {
+			if state := updated.ModelStates[model]; state != nil && state.Unavailable {
+				failedCooled++
+			}
+		}
+	}
+	if failedCooled != 1 {
+		t.Fatalf("cooled credentials after first failure = %d, want 1", failedCooled)
+	}
+	if calls := executor.callCount(); calls != 2 {
+		t.Fatalf("executor calls after first Execute = %d, want 2", calls)
+	}
 
 	resp, errExecute := manager.Execute(context.Background(), []string{"codex"}, req, cliproxyexecutor.Options{})
 	if errExecute != nil {
@@ -376,8 +422,49 @@ func TestExecuteDoesNotPoisonCredentialOnPreHTTPTransportFailure(t *testing.T) {
 	if string(resp.Payload) != "ok" {
 		t.Fatalf("second Execute() payload = %q, want %q", resp.Payload, "ok")
 	}
-	if calls := executor.callCount(); calls != 2 {
-		t.Fatalf("executor calls = %d, want 2", calls)
+	if calls := executor.callCount(); calls != 3 {
+		t.Fatalf("executor calls = %d, want 3", calls)
+	}
+}
+
+// http2ResponseHeaderTimeoutError mimics the x/net/http2 timeout surfaced when
+// an upstream accepts the connection but never sends response headers.
+type http2ResponseHeaderTimeoutError struct{}
+
+func (http2ResponseHeaderTimeoutError) Error() string {
+	return "http2: timeout awaiting response headers"
+}
+func (http2ResponseHeaderTimeoutError) Timeout() bool   { return true }
+func (http2ResponseHeaderTimeoutError) Temporary() bool { return true }
+
+// TestManager_MarkResult_HTTP2ResponseHeaderTimeoutUsesDefaultTransientCooldown
+// pins the default 60s transient cooldown for the pre-HTTP timeout that
+// production hit on an OpenAI-compatible provider.
+func TestManager_MarkResult_HTTP2ResponseHeaderTimeoutUsesDefaultTransientCooldown(t *testing.T) {
+	previous := quotaCooldownDisabled.Load()
+	quotaCooldownDisabled.Store(false)
+	t.Cleanup(func() { quotaCooldownDisabled.Store(previous) })
+	prevTransient := transientErrorCooldownSeconds.Load()
+	SetTransientErrorCooldownSeconds(0)
+	t.Cleanup(func() { transientErrorCooldownSeconds.Store(prevTransient) })
+
+	resultErr := resultErrorFromError(&url.Error{Op: "Post", URL: "https://upstream.example/v1/responses", Err: http2ResponseHeaderTimeoutError{}})
+	if resultErr.Code != transientTransportErrorCode {
+		t.Fatalf("result code = %q, want %q", resultErr.Code, transientTransportErrorCode)
+	}
+
+	model := "responses-model"
+	m := NewManager(nil, nil, nil)
+	auth := &Auth{ID: "auth-http2-header-timeout-" + uuid.NewString(), Provider: "openai-compatible-test"}
+	if _, errRegister := m.Register(context.Background(), auth); errRegister != nil {
+		t.Fatalf("register auth: %v", errRegister)
+	}
+	m.MarkResult(context.Background(), Result{AuthID: auth.ID, Provider: auth.Provider, Model: model, Error: resultErr})
+
+	assertModelTransientCooldown(t, m, auth.ID, model, int(transientErrorCooldown/time.Second))
+	updated, _ := m.GetByID(auth.ID)
+	if remaining := time.Until(updated.ModelStates[model].NextRetryAfter); remaining < 50*time.Second {
+		t.Fatalf("model cooldown remaining = %v, want about the 60s default", remaining)
 	}
 }
 
@@ -446,12 +533,7 @@ func TestExecuteRetriesConfiguredClaudeHandshakeTimeoutToConfiguredRounds(t *tes
 			manager.RegisterExecutor(executor)
 
 			model := "claude-handshake-retry-" + uuid.NewString()
-			authID := "claude-handshake-auth-" + uuid.NewString()
-			registry.GetGlobalRegistry().RegisterClient(authID, "claude", []*registry.ModelInfo{{ID: model}})
-			t.Cleanup(func() { registry.GetGlobalRegistry().UnregisterClient(authID) })
-			if _, errRegister := manager.Register(context.Background(), &Auth{ID: authID, Provider: "claude"}); errRegister != nil {
-				t.Fatalf("register auth: %v", errRegister)
-			}
+			authIDs := registerTransportTestAuths(t, manager, "claude", model, "claude-handshake-auth", 1)
 
 			_, errExecute := manager.Execute(context.Background(), []string{"claude"}, cliproxyexecutor.Request{Model: model}, cliproxyexecutor.Options{})
 			if errExecute == nil {
@@ -460,7 +542,7 @@ func TestExecuteRetriesConfiguredClaudeHandshakeTimeoutToConfiguredRounds(t *tes
 			if calls := executor.callCount(); calls != tt.wantCalls {
 				t.Fatalf("executor calls = %d, want %d", calls, tt.wantCalls)
 			}
-			assertNoCooldown(t, manager, authID, model)
+			assertNoCooldown(t, manager, authIDs[0], model)
 		})
 	}
 }
