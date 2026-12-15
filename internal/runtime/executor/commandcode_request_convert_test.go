@@ -1,10 +1,19 @@
 package executor
 
 import (
+	"context"
 	"encoding/json"
+	"io"
+	"net/http"
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	_ "github.com/router-for-me/CLIProxyAPI/v8/internal/translator"
+	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
+	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
+	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
 
 // commandCodeGenericEnvelope mirrors the wire envelope but keeps message
@@ -355,5 +364,191 @@ func TestCommandCodeReplaysAssistantReasoningContent(t *testing.T) {
 		if first.Type != want[0] || first.Text != want[1] {
 			t.Errorf("messages[%d] first block = %+v, want type %q text %q", idx, first, want[0], want[1])
 		}
+	}
+}
+
+// TestCommandCodeBackfillsMissingAssistantReasoning verifies that kept
+// assistant messages lacking non-empty reasoning receive a leading fallback
+// reasoning block across text, tool-call, whitespace-only, and inline-part
+// shapes without duplicating existing inline reasoning.
+func TestCommandCodeBackfillsMissingAssistantReasoning(t *testing.T) {
+	payload := []byte(`{
+		"model": "reflection/beam-contributor:free",
+		"messages": [
+			{"role":"user","content":"q1"},
+			{"role":"assistant","content":"plain answer"},
+			{"role":"user","content":"q2"},
+			{"role":"assistant","content":null,"tool_calls":[
+				{"id":"call_1","type":"function","function":{"name":"lookup","arguments":"{}"}}
+			]},
+			{"role":"tool","tool_call_id":"call_1","content":"ok"},
+			{"role":"assistant","content":"ws answer","reasoning_content":"   \n\t"},
+			{"role":"user","content":"q3"},
+			{"role":"assistant","content":[{"type":"reasoning","text":"inline thought"},{"type":"text","text":"part answer"}]},
+			{"role":"user","content":"q4"},
+			{"role":"assistant","content":[{"type":"reasoning","text":"  "},{"type":"text","text":"after empty reasoning part"}]}
+		]
+	}`)
+
+	out, err := buildCommandCodePayload(payload, "reflection/beam-contributor:free", false)
+	if err != nil {
+		t.Fatalf("buildCommandCodePayload returned error: %v", err)
+	}
+
+	var env commandCodeGenericEnvelope
+	if err := json.Unmarshal(out, &env); err != nil {
+		t.Fatalf("failed to unmarshal wire envelope: %v", err)
+	}
+
+	wantByIndex := map[int]struct {
+		wantLen   int
+		firstText string
+	}{
+		1: {wantLen: 2, firstText: commandCodeReasoningFallback},
+		3: {wantLen: 2, firstText: commandCodeReasoningFallback},
+		5: {wantLen: 2, firstText: commandCodeReasoningFallback},
+		7: {wantLen: 2, firstText: "inline thought"},
+		9: {wantLen: 2, firstText: commandCodeReasoningFallback},
+	}
+	for idx, want := range wantByIndex {
+		msg := env.Params.Messages[idx]
+		if msg.Role != "assistant" || len(msg.Content) != want.wantLen {
+			t.Fatalf("messages[%d] role=%q len=%d, want assistant len=%d", idx, msg.Role, len(msg.Content), want.wantLen)
+		}
+		var first struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		if err := json.Unmarshal(msg.Content[0], &first); err != nil {
+			t.Fatalf("messages[%d] first block: %v", idx, err)
+		}
+		if first.Type != "reasoning" || first.Text != want.firstText {
+			t.Errorf("messages[%d] first block = %+v, want type reasoning text %q", idx, first, want.firstText)
+		}
+	}
+}
+
+// TestCommandCodeSkipsEmptyReasoningOnlyAssistantMessage verifies that
+// whitespace-only reasoning_content or empty reasoning content parts do not
+// keep an otherwise empty assistant message alive on the wire.
+func TestCommandCodeSkipsEmptyReasoningOnlyAssistantMessage(t *testing.T) {
+	payload := []byte(`{
+		"model": "reflection/beam-contributor:free",
+		"messages": [
+			{"role":"user","content":"hi"},
+			{"role":"assistant","content":null,"reasoning_content":"   ","tool_calls":[
+				{"id":"tool_empty","type":"function","function":{"name":"","arguments":"{}"}}
+			]},
+			{"role":"assistant","content":[{"type":"reasoning","text":"\t "}]},
+			{"role":"assistant","content":"final"}
+		]
+	}`)
+
+	out, err := buildCommandCodePayload(payload, "reflection/beam-contributor:free", false)
+	if err != nil {
+		t.Fatalf("buildCommandCodePayload returned error: %v", err)
+	}
+
+	var env commandCodeGenericEnvelope
+	if err := json.Unmarshal(out, &env); err != nil {
+		t.Fatalf("failed to unmarshal wire envelope: %v", err)
+	}
+	if len(env.Params.Messages) != 2 {
+		t.Fatalf("len(messages) = %d, want 2 (user + final assistant)", len(env.Params.Messages))
+	}
+	if env.Params.Messages[0].Role != "user" || env.Params.Messages[1].Role != "assistant" {
+		t.Fatalf("unexpected roles: [%s, %s]", env.Params.Messages[0].Role, env.Params.Messages[1].Role)
+	}
+}
+
+// TestCommandCodeExecutorExecuteStream_OpenAIResponsesBackfillsMissingReasoning
+// verifies the full /v1/responses -> OpenAI -> CommandCode wire path when
+// earlier assistant turns lack reasoning items (for example, mixed-model pools).
+func TestCommandCodeExecutorExecuteStream_OpenAIResponsesBackfillsMissingReasoning(t *testing.T) {
+	var captured []byte
+	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", commandCodeRoundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		var errRead error
+		captured, errRead = io.ReadAll(req.Body)
+		if errRead != nil {
+			return nil, errRead
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/x-ndjson"}},
+			Body:       io.NopCloser(strings.NewReader("{\"type\":\"text-delta\",\"text\":\"ok\"}\n{\"type\":\"finish\",\"finishReason\":\"stop\"}\n")),
+		}, nil
+	}))
+
+	responsesPayload := []byte(`{
+		"model": "reflection/beam-contributor:free",
+		"stream": true,
+		"input": [
+			{"type":"message","role":"user","content":[{"type":"input_text","text":"turn 1"}]},
+			{"type":"message","role":"assistant","content":[{"type":"output_text","text":"from non-reasoning model"}]},
+			{"type":"message","role":"user","content":[{"type":"input_text","text":"turn 2"}]},
+			{"type":"function_call","call_id":"call_1","name":"lookup","arguments":"{}"},
+			{"type":"function_call_output","call_id":"call_1","output":"found"},
+			{"type":"reasoning","summary":[{"type":"summary_text","text":"real thought"}]},
+			{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]},
+			{"type":"message","role":"user","content":[{"type":"input_text","text":"turn 3"}]}
+		],
+		"tools": [
+			{"type":"function","name":"lookup","description":"d","parameters":{"type":"object"}}
+		]
+	}`)
+
+	executor := NewCommandCodeExecutor(&config.Config{})
+	auth := &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "user_test"}}
+	res, err := executor.ExecuteStream(ctx, auth, cliproxyexecutor.Request{
+		Model:   "reflection/beam-contributor:free",
+		Payload: responsesPayload,
+	}, cliproxyexecutor.Options{
+		SourceFormat:    sdktranslator.FormatOpenAIResponse,
+		OriginalRequest: responsesPayload,
+	})
+	if err != nil {
+		t.Fatalf("ExecuteStream() error = %v", err)
+	}
+	for chunk := range res.Chunks {
+		if chunk.Err != nil {
+			t.Fatalf("stream error chunk: %v", chunk.Err)
+		}
+	}
+
+	var env commandCodeGenericEnvelope
+	if err := json.Unmarshal(captured, &env); err != nil {
+		t.Fatalf("failed to unmarshal captured wire payload: %v", err)
+	}
+
+	wantReasoning := []string{
+		commandCodeReasoningFallback,
+		commandCodeReasoningFallback,
+		"real thought",
+	}
+	gotIdx := 0
+	for i, msg := range env.Params.Messages {
+		if msg.Role != "assistant" {
+			continue
+		}
+		if len(msg.Content) == 0 {
+			t.Fatalf("assistant message[%d] has empty content", i)
+		}
+		var first struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		if err := json.Unmarshal(msg.Content[0], &first); err != nil {
+			t.Fatalf("assistant message[%d] block 0: %v", i, err)
+		}
+		if gotIdx >= len(wantReasoning) {
+			t.Fatalf("unexpected extra assistant message[%d]", i)
+		}
+		if first.Type != "reasoning" || first.Text != wantReasoning[gotIdx] {
+			t.Errorf("assistant #%d (wire idx %d) block 0 = %+v, want reasoning %q", gotIdx, i, first, wantReasoning[gotIdx])
+		}
+		gotIdx++
+	}
+	if gotIdx != len(wantReasoning) {
+		t.Fatalf("assistant message count = %d, want %d", gotIdx, len(wantReasoning))
 	}
 }

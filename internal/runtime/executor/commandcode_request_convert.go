@@ -68,6 +68,12 @@ func commandCodeUserMessage(msg commandCodeOpenAIMessage) (commandCodeWireMessag
 	return commandCodeWireMessage{Role: "user", Content: blocks}, nil
 }
 
+// commandCodeReasoningFallback satisfies upstream reasoning models (such as
+// reflection/beam-contributor) that require a non-empty reasoning block on every
+// replayed assistant turn, including turns originating from non-reasoning models
+// or clients that omit reasoning_content.
+const commandCodeReasoningFallback = "[reasoning unavailable]"
+
 func commandCodeAssistantMessage(msg commandCodeOpenAIMessage) (commandCodeWireMessage, error) {
 	text, parts, err := commandCodeMessageContent(msg.Content)
 	if err != nil {
@@ -76,8 +82,10 @@ func commandCodeAssistantMessage(msg commandCodeOpenAIMessage) (commandCodeWireM
 	blocks := make([]commandCodeWireContentBlock, 0, len(parts)+len(msg.ToolCalls)+2)
 	// Replay the earlier turn's reasoning as a leading reasoning block, the same
 	// shape the official CLI sends for a thinking block.
-	if msg.ReasoningContent != "" {
+	hasReasoning := false
+	if strings.TrimSpace(msg.ReasoningContent) != "" {
 		blocks = append(blocks, commandCodeWireTextBlock{Type: "reasoning", Text: msg.ReasoningContent})
+		hasReasoning = true
 	}
 	if text != "" {
 		blocks = append(blocks, commandCodeWireTextBlock{Type: "text", Text: text})
@@ -87,7 +95,11 @@ func commandCodeAssistantMessage(msg commandCodeOpenAIMessage) (commandCodeWireM
 		case "text":
 			blocks = append(blocks, commandCodeWireTextBlock{Type: "text", Text: part.Text})
 		case "reasoning":
+			if strings.TrimSpace(part.Text) == "" {
+				continue
+			}
 			blocks = append(blocks, commandCodeWireTextBlock{Type: "reasoning", Text: part.Text})
+			hasReasoning = true
 		default:
 			return commandCodeWireMessage{}, fmt.Errorf("commandcode: unsupported assistant content part type %q", part.Type)
 		}
@@ -109,6 +121,14 @@ func commandCodeAssistantMessage(msg commandCodeOpenAIMessage) (commandCodeWireM
 			ToolName:   call.Function.Name,
 			Input:      input,
 		})
+	}
+	// Prepend the fallback only when at least one content/tool-call block
+	// survived, so fully empty assistant messages (e.g. only dropped empty-name
+	// tool calls) still produce zero blocks and get skipped by the caller.
+	if len(blocks) > 0 && !hasReasoning {
+		blocks = append([]commandCodeWireContentBlock{
+			commandCodeWireTextBlock{Type: "reasoning", Text: commandCodeReasoningFallback},
+		}, blocks...)
 	}
 	return commandCodeWireMessage{Role: "assistant", Content: blocks}, nil
 }
