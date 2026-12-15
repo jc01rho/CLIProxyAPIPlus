@@ -37,19 +37,22 @@ func newModelSubstitutionError(requested, served string) statusErr {
 }
 
 // openAICompatEmptyCompletionError marks a completed upstream response that carries no
-// output tokens and no usable output. It is a dead generation, so it must fail over to
-// another credential or fallback layer without cooling a credential that is otherwise healthy.
+// output tokens and no usable output. It is a dead generation, so the attempt fails and the
+// conductor moves on to another provider.
+//
+// The status is 503, not 502 and not a transient_transport code. The conductor keeps the
+// credential attempt budget (max-retry-credentials) only for 429, 503 and 504, so those
+// failures walk on to the next untried provider. A 502, or a transient_transport code that
+// skips cooling, spends the budget on the two top-priority credentials of the same provider
+// and then repeats them for every request-retry round, so one request kept calling an upstream
+// that answered empty each time (observed on 2026-12-15 with request-retry 60).
 type openAICompatEmptyCompletionError struct {
 	statusErr
 }
 
-func (openAICompatEmptyCompletionError) ErrorCode() string {
-	return cliproxyauth.ErrorCodeTransientTransport
-}
-
 func newOpenAICompatEmptyCompletionError(provider string) openAICompatEmptyCompletionError {
 	return openAICompatEmptyCompletionError{statusErr: statusErr{
-		code: http.StatusBadGateway,
+		code: http.StatusServiceUnavailable,
 		msg:  provider + " upstream returned an empty completion (0 output tokens)",
 	}}
 }

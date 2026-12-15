@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
@@ -71,12 +70,12 @@ func requireEmptyCompletionFailure(t *testing.T, payload string, err error) {
 		t.Fatalf("no frame may reach the client before the failure, got %q", payload)
 	}
 	var coded interface{ ErrorCode() string }
-	if !errors.As(err, &coded) || coded.ErrorCode() != cliproxyauth.ErrorCodeTransientTransport {
-		t.Fatalf("error %v must carry code %q so the conductor fails over without cooling", err, cliproxyauth.ErrorCodeTransientTransport)
+	if errors.As(err, &coded) && coded.ErrorCode() != "" {
+		t.Fatalf("error %v must not carry code %q: a code that skips cooling keeps the conductor on the same provider", err, coded.ErrorCode())
 	}
 	var withStatus interface{ StatusCode() int }
-	if !errors.As(err, &withStatus) || withStatus.StatusCode() != http.StatusBadGateway {
-		t.Fatalf("error %v must keep status 502", err)
+	if !errors.As(err, &withStatus) || withStatus.StatusCode() != http.StatusServiceUnavailable {
+		t.Fatalf("error %v must use status 503 so the conductor keeps its attempt budget and tries the next provider", err)
 	}
 }
 
