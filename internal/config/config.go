@@ -115,11 +115,12 @@ type Config struct {
 	TransientErrorCooldownSeconds int `yaml:"transient-error-cooldown-seconds" json:"transient-error-cooldown-seconds"`
 
 	// SlowResponseCooldownEnabled enables the fixed cooldown below for a provider+model
-	// whose successful response took longer than the threshold. Disabled by default.
+	// whose response took longer than the threshold. Disabled by default.
 	SlowResponseCooldownEnabled bool `yaml:"slow-response-cooldown-enabled" json:"slow-response-cooldown-enabled"`
 
 	// SlowResponseCooldownThresholdSeconds is the response time above which the
-	// provider+model is cooled. Defaults to 100 when unset or not positive.
+	// provider+model is cooled. Streamed executions measure the time to the first
+	// chunk. Defaults to 100 when unset or not positive.
 	SlowResponseCooldownThresholdSeconds int `yaml:"slow-response-cooldown-threshold-seconds" json:"slow-response-cooldown-threshold-seconds"`
 
 	// SlowResponseCooldownSeconds is the fixed cooldown applied to a slow provider+model.

@@ -145,7 +145,7 @@ func TestMarkResult_SlowResponseCooldownCoolsSoleCandidateWhenProtectionOff(t *t
 	}
 }
 
-func TestMarkResult_SlowResponseCooldownAppliedToCanceledResult(t *testing.T) {
+func TestMarkResult_SlowResponseCooldownPreservesUpstreamError(t *testing.T) {
 	manager, auths, model := slowResponseCooldownFixture(t, "slow-a", "slow-b")
 	SetSlowResponseCooldownConfig(true, 100, 60, true)
 
@@ -155,16 +155,55 @@ func TestMarkResult_SlowResponseCooldownAppliedToCanceledResult(t *testing.T) {
 		Model:    model,
 		Success:  false,
 		Duration: 130 * time.Second,
-		Error:    &Error{Code: "context_canceled", Message: "context canceled"},
+		Error:    &Error{Code: "upstream_error", Message: "upstream exploded", HTTPStatus: http.StatusBadGateway},
 	})
 
 	got := slowResponseState(t, manager, auths[0].ID, model)
-	if got == nil || !got.Unavailable || got.LastError == nil || got.LastError.Code != ErrorCodeSlowResponse {
-		t.Fatalf("expected canceled slow execution to be cooled, got %+v", got)
+	if got == nil || !got.Unavailable || got.NextRetryAfter.IsZero() {
+		t.Fatalf("expected slow failed execution to be cooled, got %+v", got)
+	}
+	if got.LastError == nil || got.LastError.Code == ErrorCodeSlowResponse {
+		t.Fatalf("expected the upstream error to survive the slow cooldown, got %+v", got.LastError)
+	}
+}
+
+func TestMarkResult_SlowResponseCooldownSkipsCountTokensResult(t *testing.T) {
+	manager, auths, model := slowResponseCooldownFixture(t, "slow-a", "slow-b")
+	SetSlowResponseCooldownConfig(true, 100, 60, true)
+
+	manager.MarkResult(context.Background(), Result{
+		AuthID:               auths[0].ID,
+		Provider:             "openai-compat",
+		Model:                model,
+		Success:              true,
+		Duration:             5 * time.Minute,
+		SkipQuotaObservation: true,
+	})
+
+	if got := slowResponseState(t, manager, auths[0].ID, model); got != nil && (got.Unavailable || !got.NextRetryAfter.IsZero()) {
+		t.Fatalf("expected count-token executions to be ignored, got %+v", got)
+	}
+}
+
+func TestMarkResult_SlowResponseCooldownIgnoresResponseAtThreshold(t *testing.T) {
+	manager, auths, model := slowResponseCooldownFixture(t, "slow-a", "slow-b")
+	SetSlowResponseCooldownConfig(true, 100, 60, true)
+
+	manager.MarkResult(context.Background(), Result{
+		AuthID:   auths[0].ID,
+		Provider: "openai-compat",
+		Model:    model,
+		Success:  true,
+		Duration: 100 * time.Second,
+	})
+
+	if got := slowResponseState(t, manager, auths[0].ID, model); got != nil && (got.Unavailable || !got.NextRetryAfter.IsZero()) {
+		t.Fatalf("expected a response at the threshold not to be cooled, got %+v", got)
 	}
 }
 
 func TestSlowResponseCooldownPolicyDefaults(t *testing.T) {
+	t.Cleanup(func() { SetSlowResponseCooldownConfig(false, 100, 60, true) })
 	SetSlowResponseCooldownConfig(false, 0, 0, true)
 	enabled, threshold, cooldown, skip := slowResponseCooldownPolicy()
 	if enabled {

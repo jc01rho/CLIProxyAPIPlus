@@ -2481,9 +2481,6 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 				}
 				continue
 			}
-			if errExec == nil {
-				result.Duration = durationExec
-			}
 			m.MarkResult(execCtx, result)
 			m.rememberSessionModelAffinityForKeys(affinityKeys, upstreamModel, pooled)
 			attemptAliasResult := resolveAttemptAliasResult(routing, auth, routeModel, upstreamModel, aliasResult)

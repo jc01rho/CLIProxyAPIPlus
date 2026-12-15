@@ -344,7 +344,8 @@ routing:
     # response took longer than slow-response-cooldown-threshold-seconds.
     # Disabled by default.
     slow-response-cooldown-enabled: false
-    # Response time in seconds above which the slow-response cooldown applies. Defaults to 100.
+    # Response time in seconds above which the slow-response cooldown applies.
+    # Streamed executions measure the time to the first chunk. Defaults to 100.
     slow-response-cooldown-threshold-seconds: 100
     # Fixed cooldown duration in seconds applied to a slow provider+model. Defaults to 60.
     slow-response-cooldown-seconds: 60

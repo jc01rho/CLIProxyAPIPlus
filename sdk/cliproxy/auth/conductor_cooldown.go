@@ -2416,12 +2416,12 @@ func (m *Manager) markResult(ctx context.Context, result Result) bool {
 			}
 		}
 		// Scheduler must see the cooling state before persist releases m.mu for I/O.
-		if m.scheduler != nil {
-			m.scheduler.upsertAuthResult(auth.Clone(), resultTargetModels(), resultCredentialScoped())
-		}
 		if slowCooldownApplied {
 			auth.Generation++
 			auth.UpdatedAt = now
+		}
+		if m.scheduler != nil {
+			m.scheduler.upsertAuthResult(auth.Clone(), resultTargetModels(), resultCredentialScoped())
 		}
 		_ = m.persistLocked(ctx, auth)
 		authSnapshot = auth.Clone()
@@ -3528,13 +3528,13 @@ func (m *Manager) applySlowResponseCooldownLocked(ctx context.Context, auth *Aut
 	state.Unavailable = true
 	state.UpdatedAt = now
 	state.cooldownRecordedSeq = m.currentExecutionSeq()
-	if state.LastError == nil || state.LastError.Code != ErrorCodeSlowResponse {
+	// Keep the real upstream error when the slow execution also failed; only a
+	// response without its own error gets the slow-response reason. The
+	// credential-level error is left untouched so a slow success never masks
+	// another credential's failure.
+	if state.LastError == nil {
 		state.LastError = &Error{Code: ErrorCodeSlowResponse, Message: "slow response cooldown", Retryable: true}
 		state.StatusMessage = state.LastError.Message
-	}
-	if auth.LastError == nil || auth.LastError.Code != ErrorCodeSlowResponse {
-		auth.LastError = cloneError(state.LastError)
-		auth.StatusMessage = state.StatusMessage
 	}
 	updateAggregatedAvailability(auth, now)
 	return true
@@ -3562,7 +3562,8 @@ func (m *Manager) hasOtherAvailableRouteModelCandidate(ctx context.Context, auth
 	if route == "" || provider == "" {
 		return true
 	}
-	// Called from markResult, which already holds m.mu.
+	// Callers hold m.mu for the whole decision, so the candidates are read
+	// directly; the helpers below read auth state without taking that lock.
 	others := make([]*Auth, 0, len(m.auths))
 	for id, candidate := range m.auths {
 		if candidate == nil || id == auth.ID || candidate.Disabled || candidate.Status == StatusDisabled {
@@ -3571,7 +3572,7 @@ func (m *Manager) hasOtherAvailableRouteModelCandidate(ctx context.Context, auth
 		if effectiveProviderKey(candidate) != provider {
 			continue
 		}
-		others = append(others, candidate.Clone())
+		others = append(others, candidate)
 	}
 	if len(others) == 0 {
 		return false
@@ -3580,7 +3581,6 @@ func (m *Manager) hasOtherAvailableRouteModelCandidate(ctx context.Context, auth
 		if !m.AuthSupportsRouteModel(candidate, route) {
 			continue
 		}
-		// Re-entrant lock: isAuthBlockedForRouteModel does not take m.mu.
 		blocked, _, _ := m.isAuthBlockedForRouteModel(ctx, candidate, route, now)
 		if !blocked {
 			return true
