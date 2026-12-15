@@ -1833,6 +1833,14 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 		if len(models) == 0 {
 			continue
 		}
+		providerSlot, errProviderSlot := m.acquireProviderSlot(execCtx, auth)
+		if errProviderSlot != nil {
+			lastErr = keepPreferredCandidateError(lastErr, errProviderSlot)
+			continue
+		}
+		// The attempt frees the slot as soon as it ends; the deferred release
+		// only covers early returns.
+		defer providerSlot.release()
 		affinityKeys, affinityLookupKeys := sessionModelAffinityKeySets(routeModel, opts)
 		models = m.applySessionModelAffinityForKeys(affinityLookupKeys, models)
 		if isCrossAccountFailoverAttempt(pickOpts.Metadata, attempted, requestRefusedAuthsFromContext(ctx), requestAttemptedAuthsFromContext(ctx), auth.ID) {
@@ -1850,6 +1858,7 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 		}
 		preparedAuth, errPrepare := m.prepareRequestAuth(execCtx, executor, auth)
 		if errPrepare != nil {
+			providerSlot.release()
 			if preparedAuth != nil {
 				auth = preparedAuth
 			}
@@ -2103,6 +2112,7 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 			}
 			return resp, nil
 		}
+		providerSlot.release()
 		countBudget, sameProviderRetry := m.shouldCountAttemptBudget(authErr, provider, providers, tried, routeModel, m.sameProviderRetryAllowed(false))
 		if countBudget {
 			attempted[auth.ID] = struct{}{}
@@ -2797,6 +2807,14 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 			}
 			continue
 		}
+		providerSlot, errProviderSlot := m.acquireProviderSlot(execCtx, auth)
+		if errProviderSlot != nil {
+			lastErr = keepPreferredCandidateError(lastErr, errProviderSlot)
+			continue
+		}
+		// A successful stream takes the slot over until it ends; the deferred
+		// release only covers exits before that hand-off.
+		defer providerSlot.release()
 		affinityKeys, affinityLookupKeys := sessionModelAffinityKeySets(routeModel, opts)
 		models = m.applySessionModelAffinityForKeys(affinityLookupKeys, models)
 		var crossAccountFailover bool
@@ -2831,6 +2849,7 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 			preparedAuth, errPrepare = m.prepareRequestAuth(execCtx, executor, auth)
 		}
 		if errPrepare != nil {
+			providerSlot.release()
 			if preparedAuth != nil {
 				auth = preparedAuth
 			}
@@ -3010,6 +3029,7 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 		}
 		streamResult, errStream := m.executeStreamWithModelPoolAndAttemptHook(execCtx, executor, auth, provider, execReq, execOpts, routeModel, streamExecutionModel, models, pooled, aliasResult, routing, !homeMode || selection != nil, selection != nil, onHomeStreamAttempt)
 		if errStream != nil {
+			providerSlot.release()
 			errStream = markAttemptProvider(errStream, provider)
 			if statusCodeFromError(errStream) == http.StatusPaymentRequired && auth != nil {
 				recordRequestRefusedAuth(ctx, auth.ID)
@@ -3108,6 +3128,7 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 			}
 			continue
 		}
+		streamResult = providerSlot.holdUntilStreamEnd(ctx, streamResult)
 		if selection != nil {
 			if m.retainHomeWebsocketSelection(ctx, opts, routeModel, selection) {
 				return wrapHomeStream(ctx, streamResult, nil, releaseAttempt), nil

@@ -332,6 +332,9 @@ type Manager struct {
 	// authLoadGate allows concurrent credential transactions, but excludes whole-store reloads.
 	// Mutations acquire one permit; Load acquires all permits before reading the store.
 	authLoadGate *semaphore.Weighted
+	// providerConcurrencyGate enforces per-provider config max-concurrency caps;
+	// nil (a Manager built without NewManager) disables them.
+	providerConcurrencyGate *providerConcurrencyGate
 }
 
 // NewManager constructs a manager with optional custom selector and hook.
@@ -343,22 +346,23 @@ func NewManager(store Store, selector Selector, hook Hook) *Manager {
 		hook = NoopHook{}
 	}
 	manager := &Manager{
-		inFlightTracker:       newInFlightTracker(),
-		store:                 store,
-		authLoadGate:          semaphore.NewWeighted(math.MaxInt64),
-		executors:             make(map[string]ProviderExecutor),
-		executorRevisions:     make(map[string]uint64),
-		selector:              selector,
-		hook:                  &hookChain{primary: hook},
-		auths:                 make(map[string]*Auth),
-		authEpochs:            make(map[string]uint64),
-		homeRuntimeAuths:      make(map[string]map[string]*Auth),
-		homeRuntimeAuthOwners: make(map[string]map[string]*HomeDispatchSelection),
-		homeSessionSelections: make(map[string]map[homeSessionSelectionKey]*HomeDispatchSelection),
-		homePrepareFlights:    make(map[string]*homeAuthPrepareFlight),
-		providerOffsets:       make(map[string]int),
-		modelPoolOffsets:      make(map[string]map[string]int),
-		sessionModelBindings:  make(map[string]sessionModelBinding),
+		inFlightTracker:         newInFlightTracker(),
+		providerConcurrencyGate: newProviderConcurrencyGate(),
+		store:                   store,
+		authLoadGate:            semaphore.NewWeighted(math.MaxInt64),
+		executors:               make(map[string]ProviderExecutor),
+		executorRevisions:       make(map[string]uint64),
+		selector:                selector,
+		hook:                    &hookChain{primary: hook},
+		auths:                   make(map[string]*Auth),
+		authEpochs:              make(map[string]uint64),
+		homeRuntimeAuths:        make(map[string]map[string]*Auth),
+		homeRuntimeAuthOwners:   make(map[string]map[string]*HomeDispatchSelection),
+		homeSessionSelections:   make(map[string]map[homeSessionSelectionKey]*HomeDispatchSelection),
+		homePrepareFlights:      make(map[string]*homeAuthPrepareFlight),
+		providerOffsets:         make(map[string]int),
+		modelPoolOffsets:        make(map[string]map[string]int),
+		sessionModelBindings:    make(map[string]sessionModelBinding),
 	}
 	manager.antigravitySuppressionOwner.Store(NextAntigravitySuppressionOwnerID())
 	// atomic.Value requires non-nil initial value.

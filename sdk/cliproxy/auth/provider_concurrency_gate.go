@@ -1,0 +1,124 @@
+package auth
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"strings"
+	"sync"
+
+	internalconfig "github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
+)
+
+// providerConcurrencyGate counts in-flight requests per configured provider
+// entry so max-concurrency can refuse an extra request instead of queueing it.
+type providerConcurrencyGate struct {
+	mu       sync.Mutex
+	inflight map[string]int64
+}
+
+func newProviderConcurrencyGate() *providerConcurrencyGate {
+	return &providerConcurrencyGate{inflight: make(map[string]int64)}
+}
+
+func (g *providerConcurrencyGate) tryAcquire(key string, limit int) bool {
+	if g == nil {
+		return true
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.inflight[key] >= int64(limit) {
+		return false
+	}
+	g.inflight[key]++
+	return true
+}
+
+func (g *providerConcurrencyGate) release(key string) {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.inflight[key]--
+	if g.inflight[key] <= 0 {
+		delete(g.inflight, key)
+	}
+}
+
+func (g *providerConcurrencyGate) inFlight(key string) int64 {
+	if g == nil {
+		return 0
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.inflight[key]
+}
+
+// providerSlot is one held max-concurrency slot. A nil slot holds nothing, so
+// callers release it unconditionally.
+type providerSlot struct {
+	gate      *providerConcurrencyGate
+	key       string
+	once      sync.Once
+	handedOff bool
+}
+
+// release frees the slot once, unless a stream took it over.
+func (s *providerSlot) release() {
+	if s == nil || s.handedOff {
+		return
+	}
+	s.free()
+}
+
+func (s *providerSlot) free() {
+	s.once.Do(func() { s.gate.release(s.key) })
+}
+
+// holdUntilStreamEnd hands the slot to the returned stream, which frees it when
+// the stream finishes or ctx is canceled; later release calls are no-ops.
+func (s *providerSlot) holdUntilStreamEnd(ctx context.Context, result *cliproxyexecutor.StreamResult) *cliproxyexecutor.StreamResult {
+	if s == nil {
+		return result
+	}
+	s.handedOff = true
+	return wrapStreamResultRelease(result, s.free, ctx)
+}
+
+// acquireProviderSlot takes a max-concurrency slot for the provider entry
+// behind auth. It returns a nil slot when the provider has no cap, and a busy
+// error without waiting when the provider is already at its cap.
+func (m *Manager) acquireProviderSlot(ctx context.Context, auth *Auth) (*providerSlot, error) {
+	name, limit := m.providerConcurrencyCap(auth)
+	if limit <= 0 {
+		return nil, nil
+	}
+	key := "compat:" + strings.ToLower(name)
+	if !m.providerConcurrencyGate.tryAcquire(key, limit) {
+		logEntryWithRequestID(ctx).Infof("provider %s reached max-concurrency %d, trying the next candidate", name, limit)
+		return nil, &Error{
+			Code:       "provider_concurrency_exceeded",
+			Message:    fmt.Sprintf("provider %s reached max-concurrency %d", name, limit),
+			Retryable:  true,
+			HTTPStatus: http.StatusTooManyRequests,
+		}
+	}
+	return &providerSlot{gate: m.providerConcurrencyGate, key: key}, nil
+}
+
+// providerConcurrencyCap returns the name and max-concurrency of the
+// config-backed openai-compatibility provider behind auth; 0 means no cap.
+// Home mode never caps here because Home owns credential concurrency.
+func (m *Manager) providerConcurrencyCap(auth *Auth) (string, int) {
+	if m == nil || auth == nil || m.HomeEnabled() || !isConfiguredOpenAICompatAuth(auth) {
+		return "", 0
+	}
+	cfg, _ := m.runtimeConfig.Load().(*internalconfig.Config)
+	entry := resolveOpenAICompatConfigForAuth(cfg, auth, strings.TrimSpace(auth.Attributes["provider_key"]), strings.TrimSpace(auth.Attributes["compat_name"]))
+	if entry == nil || entry.MaxConcurrency <= 0 {
+		return "", 0
+	}
+	return strings.TrimSpace(entry.Name), entry.MaxConcurrency
+}

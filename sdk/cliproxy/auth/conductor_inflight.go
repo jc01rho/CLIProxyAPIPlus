@@ -157,20 +157,30 @@ func (m *Manager) beginInFlight(provider string) *inFlightScope {
 // wrapInFlightStreamResult extends an in-flight scope until the returned
 // stream finishes or ctx is canceled, whichever comes first.
 func wrapInFlightStreamResult(result *cliproxyexecutor.StreamResult, scope *inFlightScope, ctx context.Context) *cliproxyexecutor.StreamResult {
-	if result == nil || scope == nil {
-		if scope != nil {
-			scope.end()
-		}
+	if scope == nil {
+		return result
+	}
+	return wrapStreamResultRelease(result, scope.end, ctx)
+}
+
+// wrapStreamResultRelease calls release when the returned stream finishes or
+// ctx is canceled, whichever comes first; a nil result is released at once.
+// release must tolerate being called more than once.
+func wrapStreamResultRelease(result *cliproxyexecutor.StreamResult, release func(), ctx context.Context) *cliproxyexecutor.StreamResult {
+	if result == nil {
+		release()
 		return result
 	}
 	out := make(chan cliproxyexecutor.StreamChunk)
 	go func() {
-		// Release the in-flight scope as soon as forwarding stops (stream end
-		// or cancellation). The output channel closes only after the inner
+		// Release as soon as forwarding stops (stream end or cancellation),
+		// always before out closes, so a consumer that saw the stream end also
+		// sees the release. The output channel closes only after the inner
 		// channel is fully drained so callers keep the original happens-before
 		// between stream end and upstream result bookkeeping.
-		defer scope.end()
+		defer release()
 		if result.Chunks == nil {
+			release()
 			close(out)
 			return
 		}
@@ -181,6 +191,7 @@ func wrapInFlightStreamResult(result *cliproxyexecutor.StreamResult, scope *inFl
 				forward = false
 			case chunk, ok := <-result.Chunks:
 				if !ok {
+					release()
 					close(out)
 					return
 				}
@@ -193,9 +204,9 @@ func wrapInFlightStreamResult(result *cliproxyexecutor.StreamResult, scope *inFl
 		}
 		// After cancellation, drain the inner channel on the same goroutine so
 		// the inner stream wrapper finishes its bookkeeping before out closes.
-		// The scope is released explicitly here before the drain can block;
-		// the deferred end above remains as the safety net for other exits.
-		scope.end()
+		// Release explicitly here before the drain can block; the deferred
+		// call above remains as the safety net for other exits.
+		release()
 		for range result.Chunks {
 		}
 		close(out)
