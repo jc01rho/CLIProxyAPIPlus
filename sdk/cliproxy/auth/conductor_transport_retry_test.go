@@ -217,8 +217,8 @@ func assertModelTransientCooldown(t *testing.T, m *Manager, authID, model string
 	}
 	remaining := time.Until(state.NextRetryAfter)
 	want := time.Duration(wantSeconds) * time.Second
-	if remaining <= 0 || remaining > want {
-		t.Fatalf("model cooldown remaining = %v, want within (0, %v]", remaining, want)
+	if remaining < want-2*time.Second || remaining > want {
+		t.Fatalf("model cooldown remaining = %v, want within [%v, %v]", remaining, want-2*time.Second, want)
 	}
 }
 
@@ -401,10 +401,12 @@ func TestExecuteCoolsOnlyFailedCredentialOnPreHTTPTransportFailure(t *testing.T)
 		t.Fatalf("first Execute() error = %v, want failover to the second credential", errExecute)
 	}
 	failedCooled := 0
+	cooledAuthID := ""
 	for _, authID := range authIDs {
 		if updated, ok := manager.GetByID(authID); ok && updated != nil {
 			if state := updated.ModelStates[model]; state != nil && state.Unavailable {
 				failedCooled++
+				cooledAuthID = authID
 			}
 		}
 	}
@@ -424,6 +426,75 @@ func TestExecuteCoolsOnlyFailedCredentialOnPreHTTPTransportFailure(t *testing.T)
 	}
 	if calls := executor.callCount(); calls != 3 {
 		t.Fatalf("executor calls = %d, want 3", calls)
+	}
+	if updated, ok := manager.GetByID(cooledAuthID); !ok || updated == nil || updated.ModelStates[model] == nil || !updated.ModelStates[model].Unavailable {
+		t.Fatalf("credential %s must stay cooled after the second Execute", cooledAuthID)
+	}
+}
+
+// TestMarkResult_PreHTTPTransportFailureCooldownScope pins which failures the
+// transient cooldown covers: generic providers cool at both model and auth
+// level, while Antigravity and status-bearing transient_transport errors
+// (Gemini zero-output 502) keep skipping cooldown.
+func TestMarkResult_PreHTTPTransportFailureCooldownScope(t *testing.T) {
+	previous := quotaCooldownDisabled.Load()
+	quotaCooldownDisabled.Store(false)
+	t.Cleanup(func() { quotaCooldownDisabled.Store(previous) })
+	prevTransient := transientErrorCooldownSeconds.Load()
+	SetTransientErrorCooldownSeconds(5)
+	t.Cleanup(func() { transientErrorCooldownSeconds.Store(prevTransient) })
+
+	headerTimeout := func() *Error {
+		return resultErrorFromError(&url.Error{Op: "Post", URL: "https://upstream.example/v1/responses", Err: http2ResponseHeaderTimeoutError{}})
+	}
+	zeroOutput502 := func() *Error {
+		return &Error{Code: transientTransportErrorCode, Message: "zero output", HTTPStatus: http.StatusBadGateway}
+	}
+	cases := []struct {
+		name     string
+		provider string
+		model    string
+		err      *Error
+		wantCool bool
+	}{
+		{name: "generic model level", provider: "openai-compatible-test", model: "m", err: headerTimeout(), wantCool: true},
+		{name: "generic auth level", provider: "openai-compatible-test", model: "", err: headerTimeout(), wantCool: true},
+		{name: "antigravity model level", provider: "antigravity", model: "m", err: headerTimeout()},
+		{name: "antigravity padded mixed case", provider: " Antigravity ", model: "m", err: headerTimeout()},
+		{name: "antigravity auth level", provider: "antigravity", model: "", err: headerTimeout()},
+		{name: "status bearing transient_transport model level", provider: "gemini", model: "m", err: zeroOutput502()},
+		{name: "status bearing transient_transport auth level", provider: "gemini", model: "", err: zeroOutput502()},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := NewManager(nil, nil, nil)
+			auth := &Auth{ID: "auth-scope-" + uuid.NewString(), Provider: tc.provider}
+			if _, errRegister := m.Register(context.Background(), auth); errRegister != nil {
+				t.Fatalf("register auth: %v", errRegister)
+			}
+			m.MarkResult(context.Background(), Result{AuthID: auth.ID, Provider: auth.Provider, Model: tc.model, Error: tc.err})
+			updated, ok := m.GetByID(auth.ID)
+			if !ok || updated == nil {
+				t.Fatal("expected auth to be present")
+			}
+			if tc.model != "" {
+				if tc.wantCool {
+					assertModelTransientCooldown(t, m, auth.ID, tc.model, 5)
+				} else {
+					assertNoCooldown(t, m, auth.ID, tc.model)
+				}
+				return
+			}
+			cooled := !updated.NextRetryAfter.IsZero()
+			if cooled != tc.wantCool {
+				t.Fatalf("auth-level cooled = %t (NextRetryAfter=%v), want %t", cooled, updated.NextRetryAfter, tc.wantCool)
+			}
+			if tc.wantCool {
+				if remaining := time.Until(updated.NextRetryAfter); remaining < 3*time.Second || remaining > 5*time.Second {
+					t.Fatalf("auth cooldown remaining = %v, want about 5s", remaining)
+				}
+			}
+		})
 	}
 }
 

@@ -4349,6 +4349,9 @@ func isImageGenerationDisabledError(err error) bool {
 // on the same credential, issue 6615), Antigravity (upstream-verbatim
 // scheduling), and transient_transport failures that carry a status (Gemini
 // zero-output 502).
+// Session-affinity rebinding, credential feedback and the other callers keep
+// shouldSkipCredentialCooldown: they decide binding and retry policy, not
+// cooldown state, and must still treat transport failures as non-credential faults.
 func shouldSkipCredentialCooldownState(err *Error, provider string) bool {
 	if err != nil && statusCodeFromResult(err) == 0 && isTransientTransportResultError(err) &&
 		!isRequestScopedResultError(err) && !isConnectionLifecycleResultError(err) &&
