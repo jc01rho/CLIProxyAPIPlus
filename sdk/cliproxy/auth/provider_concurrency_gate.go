@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -91,15 +92,14 @@ func (s *providerSlot) holdUntilStreamEnd(ctx context.Context, result *cliproxye
 // behind auth. It returns a nil slot when the provider has no cap, and a busy
 // error without waiting when the provider is already at its cap.
 func (m *Manager) acquireProviderSlot(ctx context.Context, auth *Auth) (*providerSlot, error) {
-	name, limit := m.providerConcurrencyCap(auth)
+	key, name, limit := m.providerConcurrencyCap(auth)
 	if limit <= 0 {
 		return nil, nil
 	}
-	key := "compat:" + strings.ToLower(name)
 	if !m.providerConcurrencyGate.tryAcquire(key, limit) {
 		logEntryWithRequestID(ctx).Infof("provider %s reached max-concurrency %d, trying the next candidate", name, limit)
 		return nil, &Error{
-			Code:       "provider_concurrency_exceeded",
+			Code:       providerConcurrencyExceededCode,
 			Message:    fmt.Sprintf("provider %s reached max-concurrency %d", name, limit),
 			Retryable:  true,
 			HTTPStatus: http.StatusTooManyRequests,
@@ -108,17 +108,41 @@ func (m *Manager) acquireProviderSlot(ctx context.Context, auth *Auth) (*provide
 	return &providerSlot{gate: m.providerConcurrencyGate, key: key}, nil
 }
 
-// providerConcurrencyCap returns the name and max-concurrency of the
-// config-backed openai-compatibility provider behind auth; 0 means no cap.
-// Home mode never caps here because Home owns credential concurrency.
-func (m *Manager) providerConcurrencyCap(auth *Auth) (string, int) {
+// providerConcurrencyCap returns the gate key, display name and max-concurrency
+// of the config-backed openai-compatibility provider behind auth; a limit of 0
+// means no cap. Home mode never caps here because Home owns credential
+// concurrency.
+func (m *Manager) providerConcurrencyCap(auth *Auth) (string, string, int) {
 	if m == nil || auth == nil || m.HomeEnabled() || !isConfiguredOpenAICompatAuth(auth) {
-		return "", 0
+		return "", "", 0
 	}
 	cfg, _ := m.runtimeConfig.Load().(*internalconfig.Config)
 	entry := resolveOpenAICompatConfigForAuth(cfg, auth, strings.TrimSpace(auth.Attributes["provider_key"]), strings.TrimSpace(auth.Attributes["compat_name"]))
 	if entry == nil || entry.MaxConcurrency <= 0 {
-		return "", 0
+		return "", "", 0
 	}
-	return strings.TrimSpace(entry.Name), entry.MaxConcurrency
+	return providerConcurrencyKey(entry), providerConcurrencyName(entry), entry.MaxConcurrency
+}
+
+// providerConcurrencyKey identifies a provider entry by name and base URL, not
+// by position, so entries sharing a display name (or having none) keep separate
+// slots and a config reload that reorders entries does not mix up in-flight counts.
+func providerConcurrencyKey(entry *internalconfig.OpenAICompatibility) string {
+	name := strings.ToLower(strings.TrimSpace(entry.Name))
+	baseURL := strings.ToLower(strings.TrimRight(strings.TrimSpace(entry.BaseURL), "/"))
+	return "compat:" + name + "|" + baseURL
+}
+
+func providerConcurrencyName(entry *internalconfig.OpenAICompatibility) string {
+	if name := strings.TrimSpace(entry.Name); name != "" {
+		return name
+	}
+	return "openai-compatibility"
+}
+
+const providerConcurrencyExceededCode = "provider_concurrency_exceeded"
+
+func isProviderConcurrencyBusyError(err error) bool {
+	var authErr *Error
+	return errors.As(err, &authErr) && authErr != nil && authErr.Code == providerConcurrencyExceededCode
 }

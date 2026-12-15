@@ -3,7 +3,9 @@ package auth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -11,9 +13,11 @@ import (
 	internalconfig "github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
+	log "github.com/sirupsen/logrus"
+	logtest "github.com/sirupsen/logrus/hooks/test"
 )
 
-const gateTestKey = "compat:pool"
+const gateTestKey = "compat:pool|"
 
 type gateTestExecutor struct {
 	entered     chan struct{}
@@ -89,15 +93,18 @@ func newGateTestManagerWithProviders(t *testing.T, executor ProviderExecutor, pr
 	m.SetConfig(&internalconfig.Config{OpenAICompatibility: providers})
 	m.RegisterExecutor(executor)
 	reg := registry.GetGlobalRegistry()
-	for _, provider := range providers {
+	for index, provider := range providers {
 		auth := &Auth{
-			ID:       "gate-auth-" + provider.Name + "-" + t.Name(),
+			ID:       fmt.Sprintf("gate-auth-%d-%s", index, t.Name()),
 			Provider: openAICompatPoolProviderKey,
 			Status:   StatusActive,
 			Attributes: map[string]string{
 				"api_key":      "test-key",
 				"compat_name":  provider.Name,
 				"provider_key": openAICompatPoolProviderKey,
+				"base_url":     provider.BaseURL,
+				"source":       fmt.Sprintf("config:%s[%d]", provider.Name, index),
+				"config_index": fmt.Sprintf("%d", index),
 			},
 		}
 		if _, err := m.Register(context.Background(), auth); err != nil {
@@ -156,7 +163,7 @@ func awaitRefused(t *testing.T, e *gateTestExecutor, done <-chan error, what str
 	select {
 	case err := <-done:
 		var gateErr *Error
-		if !errors.As(err, &gateErr) || gateErr.Code != "provider_concurrency_exceeded" || gateErr.HTTPStatus != http.StatusTooManyRequests {
+		if !errors.As(err, &gateErr) || gateErr.Code != providerConcurrencyExceededCode || gateErr.HTTPStatus != http.StatusTooManyRequests {
 			t.Fatalf("%s error = %v, want 429 provider_concurrency_exceeded", what, err)
 		}
 	case <-e.entered:
@@ -289,7 +296,7 @@ func TestProviderConcurrencyCapFailsOverToAnotherProvider(t *testing.T) {
 	if err := awaitGateResult(t, held, "held request"); err != nil {
 		t.Fatalf("held request error = %v", err)
 	}
-	if got := m.providerConcurrencyGate.inFlight("compat:capped"); got != 0 {
+	if got := m.providerConcurrencyGate.inFlight("compat:capped|"); got != 0 {
 		t.Fatalf("capped in-flight after release = %d, want 0", got)
 	}
 }
@@ -347,6 +354,95 @@ func TestProviderConcurrencyCapStreamCancelReleases(t *testing.T) {
 	}
 }
 
+func TestProviderConcurrencyCapKeepsSameNamedEntriesApart(t *testing.T) {
+	exec := newGateTestExecutor(t)
+	firstEntry := gateTestProvider("pool", 1)
+	firstEntry.BaseURL = "https://a.example/v1"
+	secondEntry := gateTestProvider("pool", 1)
+	secondEntry.BaseURL = "https://b.example/v1"
+	m := newGateTestManagerWithProviders(t, exec, firstEntry, secondEntry)
+
+	first := startGateTestRequest(m)
+	awaitUpstreamEntry(t, exec, first, "first request")
+	second := startGateTestRequest(m)
+	awaitUpstreamEntry(t, exec, second, "second request")
+	awaitRefused(t, exec, startGateTestRequest(m), "third request")
+
+	exec.unblock()
+	for _, done := range []<-chan error{first, second} {
+		if err := awaitGateResult(t, done, "request"); err != nil {
+			t.Fatalf("request error = %v", err)
+		}
+	}
+}
+
+func TestProviderConcurrencyCapRefusalDoesNotSpinRetryRounds(t *testing.T) {
+	previous := log.GetLevel()
+	log.SetLevel(log.InfoLevel)
+	hook := logtest.NewGlobal()
+	t.Cleanup(func() {
+		hook.Reset()
+		log.SetLevel(previous)
+	})
+	exec := newGateTestExecutor(t)
+	m := newGateTestManager(t, 1, exec)
+	m.SetRetryConfig(3, 0, 0)
+
+	first := startGateTestRequest(m)
+	awaitUpstreamEntry(t, exec, first, "first request")
+	hook.Reset()
+	awaitRefused(t, exec, startGateTestRequest(m), "second request")
+
+	refusals := 0
+	for _, entry := range hook.AllEntries() {
+		if strings.Contains(entry.Message, "reached max-concurrency") {
+			refusals++
+		}
+	}
+	if refusals != 1 {
+		t.Fatalf("refusals logged = %d, want 1: a saturated provider must not be retried in more rounds", refusals)
+	}
+	exec.unblock()
+	if err := awaitGateResult(t, first, "first request"); err != nil {
+		t.Fatalf("first request error = %v", err)
+	}
+}
+
+func TestProviderConcurrencyCapStreamRefusalDoesNotSpinRetryRounds(t *testing.T) {
+	previous := log.GetLevel()
+	log.SetLevel(log.InfoLevel)
+	hook := logtest.NewGlobal()
+	t.Cleanup(func() {
+		hook.Reset()
+		log.SetLevel(previous)
+	})
+	exec := newGateTestExecutor(t)
+	m := newGateTestManager(t, 1, exec)
+	m.SetRetryConfig(3, 0, 0)
+
+	first := startGateTestRequest(m)
+	awaitUpstreamEntry(t, exec, first, "first request")
+	hook.Reset()
+	res, err := m.ExecuteStream(context.Background(), []string{openAICompatPoolProviderKey}, cliproxyexecutor.Request{Model: "aa"}, cliproxyexecutor.Options{Stream: true})
+	if err == nil && res != nil {
+		drainGateTestStream(t, res.Chunks)
+	}
+
+	refusals := 0
+	for _, entry := range hook.AllEntries() {
+		if strings.Contains(entry.Message, "reached max-concurrency") {
+			refusals++
+		}
+	}
+	if refusals != 1 {
+		t.Fatalf("stream refusals logged = %d, want 1 (stream error %v)", refusals, err)
+	}
+	exec.unblock()
+	if errFirst := awaitGateResult(t, first, "first request"); errFirst != nil {
+		t.Fatalf("first request error = %v", errFirst)
+	}
+}
+
 func TestProviderConcurrencyCapResolution(t *testing.T) {
 	m := newGateTestManager(t, 3, newGateTestExecutor(t))
 	compat := &Auth{Provider: openAICompatPoolProviderKey, Attributes: map[string]string{
@@ -354,10 +450,10 @@ func TestProviderConcurrencyCapResolution(t *testing.T) {
 		"compat_name":  "pool",
 		"provider_key": openAICompatPoolProviderKey,
 	}}
-	if name, limit := m.providerConcurrencyCap(compat); name != "pool" || limit != 3 {
-		t.Fatalf("cap = (%q, %d), want (\"pool\", 3)", name, limit)
+	if key, name, limit := m.providerConcurrencyCap(compat); key != gateTestKey || name != "pool" || limit != 3 {
+		t.Fatalf("cap = (%q, %q, %d), want (%q, \"pool\", 3)", key, name, limit, gateTestKey)
 	}
-	if _, limit := m.providerConcurrencyCap(&Auth{Provider: "claude"}); limit != 0 {
+	if _, _, limit := m.providerConcurrencyCap(&Auth{Provider: "claude"}); limit != 0 {
 		t.Fatalf("non openai-compatibility cap = %d, want 0", limit)
 	}
 	other := &Auth{Provider: openAICompatPoolProviderKey, Attributes: map[string]string{
@@ -365,7 +461,7 @@ func TestProviderConcurrencyCapResolution(t *testing.T) {
 		"compat_name":  "unconfigured",
 		"provider_key": "unconfigured",
 	}}
-	if _, limit := m.providerConcurrencyCap(other); limit != 0 {
+	if _, _, limit := m.providerConcurrencyCap(other); limit != 0 {
 		t.Fatalf("unconfigured provider cap = %d, want 0", limit)
 	}
 }
