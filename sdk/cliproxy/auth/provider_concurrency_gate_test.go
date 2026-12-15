@@ -20,6 +20,11 @@ type gateTestExecutor struct {
 	released    chan struct{}
 	releaseOnce sync.Once
 	failWith    error
+	// immediate names a provider whose requests answer at once instead of
+	// blocking, so it can absorb failover while another provider is full.
+	immediate string
+	stream    chan cliproxyexecutor.StreamChunk
+	streamErr error
 }
 
 func newGateTestExecutor(t *testing.T) *gateTestExecutor {
@@ -33,7 +38,10 @@ func (e *gateTestExecutor) unblock() { e.releaseOnce.Do(func() { close(e.release
 
 func (e *gateTestExecutor) Identifier() string { return openAICompatPoolProviderKey }
 
-func (e *gateTestExecutor) Execute(_ context.Context, _ *Auth, req cliproxyexecutor.Request, _ cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
+func (e *gateTestExecutor) Execute(_ context.Context, auth *Auth, req cliproxyexecutor.Request, _ cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
+	if name := auth.Attributes["compat_name"]; e.immediate != "" && name == e.immediate {
+		return cliproxyexecutor.Response{Payload: []byte(name)}, nil
+	}
 	e.entered <- struct{}{}
 	if e.failWith != nil {
 		return cliproxyexecutor.Response{}, e.failWith
@@ -43,7 +51,13 @@ func (e *gateTestExecutor) Execute(_ context.Context, _ *Auth, req cliproxyexecu
 }
 
 func (e *gateTestExecutor) ExecuteStream(context.Context, *Auth, cliproxyexecutor.Request, cliproxyexecutor.Options) (*cliproxyexecutor.StreamResult, error) {
-	return nil, &Error{HTTPStatus: http.StatusNotImplemented, Message: "ExecuteStream not implemented"}
+	if e.streamErr != nil {
+		return nil, e.streamErr
+	}
+	if e.stream == nil {
+		return nil, &Error{HTTPStatus: http.StatusNotImplemented, Message: "ExecuteStream not implemented"}
+	}
+	return &cliproxyexecutor.StreamResult{Chunks: e.stream}, nil
 }
 
 func (e *gateTestExecutor) Refresh(_ context.Context, auth *Auth) (*Auth, error) { return auth, nil }
@@ -56,31 +70,42 @@ func (e *gateTestExecutor) HttpRequest(context.Context, *Auth, *http.Request) (*
 	return nil, &Error{HTTPStatus: http.StatusNotImplemented, Message: "HttpRequest not implemented"}
 }
 
+func gateTestProvider(name string, limit int) internalconfig.OpenAICompatibility {
+	return internalconfig.OpenAICompatibility{
+		Name:           name,
+		MaxConcurrency: limit,
+		Models:         []internalconfig.OpenAICompatibilityModel{{Name: "upstream-" + name, Alias: "aa"}},
+	}
+}
+
 func newGateTestManager(t *testing.T, limit int, executor ProviderExecutor) *Manager {
 	t.Helper()
+	return newGateTestManagerWithProviders(t, executor, gateTestProvider("pool", limit))
+}
+
+func newGateTestManagerWithProviders(t *testing.T, executor ProviderExecutor, providers ...internalconfig.OpenAICompatibility) *Manager {
+	t.Helper()
 	m := NewManager(nil, nil, nil)
-	m.SetConfig(&internalconfig.Config{OpenAICompatibility: []internalconfig.OpenAICompatibility{{
-		Name:           "pool",
-		MaxConcurrency: limit,
-		Models:         []internalconfig.OpenAICompatibilityModel{{Name: "upstream-model", Alias: "aa"}},
-	}}})
+	m.SetConfig(&internalconfig.Config{OpenAICompatibility: providers})
 	m.RegisterExecutor(executor)
-	auth := &Auth{
-		ID:       "gate-auth-" + t.Name(),
-		Provider: openAICompatPoolProviderKey,
-		Status:   StatusActive,
-		Attributes: map[string]string{
-			"api_key":      "test-key",
-			"compat_name":  "pool",
-			"provider_key": openAICompatPoolProviderKey,
-		},
-	}
-	if _, err := m.Register(context.Background(), auth); err != nil {
-		t.Fatalf("register auth: %v", err)
-	}
 	reg := registry.GetGlobalRegistry()
-	reg.RegisterClient(auth.ID, openAICompatPoolProviderKey, []*registry.ModelInfo{{ID: "aa"}})
-	t.Cleanup(func() { reg.UnregisterClient(auth.ID) })
+	for _, provider := range providers {
+		auth := &Auth{
+			ID:       "gate-auth-" + provider.Name + "-" + t.Name(),
+			Provider: openAICompatPoolProviderKey,
+			Status:   StatusActive,
+			Attributes: map[string]string{
+				"api_key":      "test-key",
+				"compat_name":  provider.Name,
+				"provider_key": openAICompatPoolProviderKey,
+			},
+		}
+		if _, err := m.Register(context.Background(), auth); err != nil {
+			t.Fatalf("register auth: %v", err)
+		}
+		reg.RegisterClient(auth.ID, openAICompatPoolProviderKey, []*registry.ModelInfo{{ID: "aa"}})
+		t.Cleanup(func() { reg.UnregisterClient(auth.ID) })
+	}
 	return m
 }
 
@@ -93,6 +118,15 @@ func startGateTestRequest(m *Manager) <-chan error {
 	done := make(chan error, 1)
 	go func() { done <- executeGateTestRequest(m) }()
 	return done
+}
+
+func executeGateTestStream(ctx context.Context, t *testing.T, m *Manager) *cliproxyexecutor.StreamResult {
+	t.Helper()
+	res, err := m.ExecuteStream(ctx, []string{openAICompatPoolProviderKey}, cliproxyexecutor.Request{Model: "aa"}, cliproxyexecutor.Options{Stream: true})
+	if err != nil {
+		t.Fatalf("ExecuteStream error = %v", err)
+	}
+	return res
 }
 
 func awaitUpstreamEntry(t *testing.T, e *gateTestExecutor, done <-chan error, what string) {
@@ -117,25 +151,55 @@ func awaitGateResult(t *testing.T, done <-chan error, what string) error {
 	}
 }
 
+func awaitRefused(t *testing.T, e *gateTestExecutor, done <-chan error, what string) {
+	t.Helper()
+	select {
+	case err := <-done:
+		var gateErr *Error
+		if !errors.As(err, &gateErr) || gateErr.Code != "provider_concurrency_exceeded" || gateErr.HTTPStatus != http.StatusTooManyRequests {
+			t.Fatalf("%s error = %v, want 429 provider_concurrency_exceeded", what, err)
+		}
+	case <-e.entered:
+		t.Fatalf("%s reached the upstream while the only slot was held", what)
+	case <-time.After(10 * time.Second):
+		t.Fatalf("%s was queued instead of refused", what)
+	}
+}
+
+func awaitStreamChunk(t *testing.T, chunks <-chan cliproxyexecutor.StreamChunk) {
+	t.Helper()
+	select {
+	case chunk, ok := <-chunks:
+		if !ok || chunk.Err != nil {
+			t.Fatalf("first stream chunk = %+v (open %t), want a payload", chunk, ok)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("stream produced no chunk")
+	}
+}
+
+func drainGateTestStream(t *testing.T, chunks <-chan cliproxyexecutor.StreamChunk) {
+	t.Helper()
+	timeout := time.After(10 * time.Second)
+	for {
+		select {
+		case _, ok := <-chunks:
+			if !ok {
+				return
+			}
+		case <-timeout:
+			t.Fatal("stream did not end")
+		}
+	}
+}
+
 func TestProviderConcurrencyCapRefusesWithoutQueueing(t *testing.T) {
 	exec := newGateTestExecutor(t)
 	m := newGateTestManager(t, 1, exec)
 
 	first := startGateTestRequest(m)
 	awaitUpstreamEntry(t, exec, first, "first request")
-
-	second := startGateTestRequest(m)
-	select {
-	case err := <-second:
-		var gateErr *Error
-		if !errors.As(err, &gateErr) || gateErr.Code != "provider_concurrency_exceeded" || gateErr.HTTPStatus != http.StatusTooManyRequests {
-			t.Fatalf("second request error = %v, want 429 provider_concurrency_exceeded", err)
-		}
-	case <-exec.entered:
-		t.Fatal("second request reached the upstream while the only slot was held")
-	case <-time.After(10 * time.Second):
-		t.Fatal("second request was queued instead of refused")
-	}
+	awaitRefused(t, exec, startGateTestRequest(m), "second request")
 	if got := m.providerConcurrencyGate.inFlight(gateTestKey); got != 1 {
 		t.Fatalf("in-flight while first request runs = %d, want 1", got)
 	}
@@ -180,6 +244,106 @@ func TestProviderConcurrencyCapFreesSlotAfterFailedAttempt(t *testing.T) {
 	}
 	if got := m.providerConcurrencyGate.inFlight(gateTestKey); got != 0 {
 		t.Fatalf("in-flight after a failed attempt = %d, want 0", got)
+	}
+}
+
+func TestProviderConcurrencyCapFailsOverToAnotherProvider(t *testing.T) {
+	exec := newGateTestExecutor(t)
+	exec.immediate = "spare"
+	m := newGateTestManagerWithProviders(t, exec, gateTestProvider("capped", 1), gateTestProvider("spare", 0))
+
+	// Selection order is the selector's business: send requests until one
+	// holds the capped provider's only slot.
+	var held <-chan error
+	for attempt := 0; held == nil; attempt++ {
+		if attempt == 10 {
+			t.Fatal("no request reached the capped provider")
+		}
+		done := startGateTestRequest(m)
+		select {
+		case <-exec.entered:
+			held = done
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("request served by the spare provider error = %v", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("request neither finished nor reached the capped provider")
+		}
+	}
+
+	for i := 0; i < 5; i++ {
+		select {
+		case err := <-startGateTestRequest(m):
+			if err != nil {
+				t.Fatalf("request %d while capped is full error = %v, want failover to spare", i, err)
+			}
+		case <-exec.entered:
+			t.Fatalf("request %d reached the capped provider while it was full", i)
+		case <-time.After(10 * time.Second):
+			t.Fatalf("request %d did not finish", i)
+		}
+	}
+
+	exec.unblock()
+	if err := awaitGateResult(t, held, "held request"); err != nil {
+		t.Fatalf("held request error = %v", err)
+	}
+	if got := m.providerConcurrencyGate.inFlight("compat:capped"); got != 0 {
+		t.Fatalf("capped in-flight after release = %d, want 0", got)
+	}
+}
+
+func TestProviderConcurrencyCapStreamHoldsSlotUntilEnd(t *testing.T) {
+	exec := newGateTestExecutor(t)
+	exec.stream = make(chan cliproxyexecutor.StreamChunk, 1)
+	exec.stream <- cliproxyexecutor.StreamChunk{Payload: []byte("first")}
+	m := newGateTestManager(t, 1, exec)
+
+	res := executeGateTestStream(context.Background(), t, m)
+	awaitStreamChunk(t, res.Chunks)
+	if got := m.providerConcurrencyGate.inFlight(gateTestKey); got != 1 {
+		t.Fatalf("in-flight while the stream is open = %d, want 1", got)
+	}
+	awaitRefused(t, exec, startGateTestRequest(m), "request during the stream")
+
+	close(exec.stream)
+	drainGateTestStream(t, res.Chunks)
+	if got := m.providerConcurrencyGate.inFlight(gateTestKey); got != 0 {
+		t.Fatalf("in-flight after the stream ended = %d, want 0", got)
+	}
+}
+
+func TestProviderConcurrencyCapStreamFailedAttemptReleases(t *testing.T) {
+	exec := newGateTestExecutor(t)
+	exec.streamErr = &Error{HTTPStatus: http.StatusBadGateway, Message: "upstream down"}
+	m := newGateTestManager(t, 1, exec)
+
+	res, err := m.ExecuteStream(context.Background(), []string{openAICompatPoolProviderKey}, cliproxyexecutor.Request{Model: "aa"}, cliproxyexecutor.Options{Stream: true})
+	if err == nil && res != nil {
+		drainGateTestStream(t, res.Chunks)
+	}
+	if got := m.providerConcurrencyGate.inFlight(gateTestKey); got != 0 {
+		t.Fatalf("in-flight after a failed stream attempt = %d, want 0", got)
+	}
+}
+
+func TestProviderConcurrencyCapStreamCancelReleases(t *testing.T) {
+	exec := newGateTestExecutor(t)
+	exec.stream = make(chan cliproxyexecutor.StreamChunk, 1)
+	exec.stream <- cliproxyexecutor.StreamChunk{Payload: []byte("first")}
+	m := newGateTestManager(t, 1, exec)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	res := executeGateTestStream(ctx, t, m)
+	awaitStreamChunk(t, res.Chunks)
+
+	cancel()
+	close(exec.stream)
+	drainGateTestStream(t, res.Chunks)
+	if got := m.providerConcurrencyGate.inFlight(gateTestKey); got != 0 {
+		t.Fatalf("in-flight after the client canceled = %d, want 0", got)
 	}
 }
 

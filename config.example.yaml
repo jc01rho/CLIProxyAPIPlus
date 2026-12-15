@@ -1168,6 +1168,7 @@ upstream:
 #       disable-cooling: false # optional provider override: true disables cooling, false enables it; omit to inherit global
 #       request-retry: 3 # optional per-provider override; 0 disables additional rounds; omit or set < 0 to inherit global
 #       quota-cooldown-seconds: 43200 # optional minimum cooldown after a quota (429) failure, applied from the first failure (43200 = 12h); omit or 0 keeps the default 5m exponential backoff
+#       max-concurrency: 4 # optional: cap on requests in flight to this provider at once (all keys share it; a stream counts until it ends). At the cap a request is not queued: it goes to another provider serving the same alias, or fails with 429 when none is free. Omit or 0 for no limit
 #       request-scoped-errors: # optional: custom rules to classify upstream errors by status and body patterns
 #         - status: 400
 #           match:
