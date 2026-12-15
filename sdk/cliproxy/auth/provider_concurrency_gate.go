@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 
@@ -16,14 +17,22 @@ import (
 // entry so max-concurrency can refuse an extra request instead of queueing it.
 type providerConcurrencyGate struct {
 	mu       sync.Mutex
-	inflight map[string]int64
+	inflight map[providerConcurrencyKey]int64
+}
+
+// providerConcurrencyKey identifies a provider entry by name and base URL, not
+// by position, so entries sharing a display name (or having none) keep separate
+// slots and a config reload that reorders entries does not mix up in-flight counts.
+type providerConcurrencyKey struct {
+	name    string
+	baseURL string
 }
 
 func newProviderConcurrencyGate() *providerConcurrencyGate {
-	return &providerConcurrencyGate{inflight: make(map[string]int64)}
+	return &providerConcurrencyGate{inflight: make(map[providerConcurrencyKey]int64)}
 }
 
-func (g *providerConcurrencyGate) tryAcquire(key string, limit int) bool {
+func (g *providerConcurrencyGate) tryAcquire(key providerConcurrencyKey, limit int) bool {
 	if g == nil {
 		return true
 	}
@@ -36,7 +45,7 @@ func (g *providerConcurrencyGate) tryAcquire(key string, limit int) bool {
 	return true
 }
 
-func (g *providerConcurrencyGate) release(key string) {
+func (g *providerConcurrencyGate) release(key providerConcurrencyKey) {
 	if g == nil {
 		return
 	}
@@ -48,7 +57,7 @@ func (g *providerConcurrencyGate) release(key string) {
 	}
 }
 
-func (g *providerConcurrencyGate) inFlight(key string) int64 {
+func (g *providerConcurrencyGate) inFlight(key providerConcurrencyKey) int64 {
 	if g == nil {
 		return 0
 	}
@@ -61,7 +70,7 @@ func (g *providerConcurrencyGate) inFlight(key string) int64 {
 // callers release it unconditionally.
 type providerSlot struct {
 	gate      *providerConcurrencyGate
-	key       string
+	key       providerConcurrencyKey
 	once      sync.Once
 	handedOff bool
 }
@@ -112,25 +121,28 @@ func (m *Manager) acquireProviderSlot(ctx context.Context, auth *Auth) (*provide
 // of the config-backed openai-compatibility provider behind auth; a limit of 0
 // means no cap. Home mode never caps here because Home owns credential
 // concurrency.
-func (m *Manager) providerConcurrencyCap(auth *Auth) (string, string, int) {
+func (m *Manager) providerConcurrencyCap(auth *Auth) (providerConcurrencyKey, string, int) {
 	if m == nil || auth == nil || m.HomeEnabled() || !isConfiguredOpenAICompatAuth(auth) {
-		return "", "", 0
+		return providerConcurrencyKey{}, "", 0
 	}
 	cfg, _ := m.runtimeConfig.Load().(*internalconfig.Config)
 	entry := resolveOpenAICompatConfigForAuth(cfg, auth, strings.TrimSpace(auth.Attributes["provider_key"]), strings.TrimSpace(auth.Attributes["compat_name"]))
 	if entry == nil || entry.MaxConcurrency <= 0 {
-		return "", "", 0
+		return providerConcurrencyKey{}, "", 0
 	}
-	return providerConcurrencyKey(entry), providerConcurrencyName(entry), entry.MaxConcurrency
+	return providerConcurrencyKeyFor(entry), providerConcurrencyName(entry), entry.MaxConcurrency
 }
 
-// providerConcurrencyKey identifies a provider entry by name and base URL, not
-// by position, so entries sharing a display name (or having none) keep separate
-// slots and a config reload that reorders entries does not mix up in-flight counts.
-func providerConcurrencyKey(entry *internalconfig.OpenAICompatibility) string {
-	name := strings.ToLower(strings.TrimSpace(entry.Name))
-	baseURL := strings.ToLower(strings.TrimRight(strings.TrimSpace(entry.BaseURL), "/"))
-	return "compat:" + name + "|" + baseURL
+// providerConcurrencyKeyFor folds case only where URLs are case-insensitive
+// (scheme and host), so paths that differ in case stay separate providers.
+func providerConcurrencyKeyFor(entry *internalconfig.OpenAICompatibility) providerConcurrencyKey {
+	baseURL := strings.TrimRight(strings.TrimSpace(entry.BaseURL), "/")
+	if parsed, errParse := url.Parse(baseURL); errParse == nil && parsed.Host != "" {
+		parsed.Scheme = strings.ToLower(parsed.Scheme)
+		parsed.Host = strings.ToLower(parsed.Host)
+		baseURL = parsed.String()
+	}
+	return providerConcurrencyKey{name: strings.ToLower(strings.TrimSpace(entry.Name)), baseURL: baseURL}
 }
 
 func providerConcurrencyName(entry *internalconfig.OpenAICompatibility) string {

@@ -1770,6 +1770,11 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 	lastAttemptedAuthID := ""
 	var lastErr error
 	var upstreamErr error
+	// heldProviderSlot is the current candidate's max-concurrency slot. Each
+	// attempt frees it as soon as it ends; the next candidate and the function
+	// exit free it on any path that did not.
+	var heldProviderSlot *providerSlot
+	defer func() { heldProviderSlot.release() }()
 	for {
 		if maxRetryCredentials > 0 && len(attempted) >= maxRetryCredentials {
 			if lastErr != nil {
@@ -1833,14 +1838,13 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 		if len(models) == 0 {
 			continue
 		}
+		heldProviderSlot.release()
 		providerSlot, errProviderSlot := m.acquireProviderSlot(execCtx, auth)
 		if errProviderSlot != nil {
 			lastErr = keepPreferredCandidateError(lastErr, errProviderSlot)
 			continue
 		}
-		// The attempt frees the slot as soon as it ends; the deferred release
-		// only covers early returns.
-		defer providerSlot.release()
+		heldProviderSlot = providerSlot
 		affinityKeys, affinityLookupKeys := sessionModelAffinityKeySets(routeModel, opts)
 		models = m.applySessionModelAffinityForKeys(affinityLookupKeys, models)
 		if isCrossAccountFailoverAttempt(pickOpts.Metadata, attempted, requestRefusedAuthsFromContext(ctx), requestAttemptedAuthsFromContext(ctx), auth.ID) {
@@ -2584,6 +2588,11 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 	var lastErr error
 	var upstreamErr error
 	var roundTiming homeRetryRoundTiming
+	// heldProviderSlot is the current candidate's max-concurrency slot. A
+	// successful stream takes it over; the next candidate and the function exit
+	// free it on any path that neither handed it off nor released it.
+	var heldProviderSlot *providerSlot
+	defer func() { heldProviderSlot.release() }()
 	for {
 		allowSameAuthRetry := homeMode && homeSameAuthRetryPending && lastHomeAuthID != "" && homeSameAuthRetries[lastHomeAuthID] == 0
 		if maxRetryCredentials > 0 && len(attempted) >= maxRetryCredentials && !allowSameAuthRetry {
@@ -2807,14 +2816,13 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 			}
 			continue
 		}
+		heldProviderSlot.release()
 		providerSlot, errProviderSlot := m.acquireProviderSlot(execCtx, auth)
 		if errProviderSlot != nil {
 			lastErr = keepPreferredCandidateError(lastErr, errProviderSlot)
 			continue
 		}
-		// A successful stream takes the slot over until it ends; the deferred
-		// release only covers exits before that hand-off.
-		defer providerSlot.release()
+		heldProviderSlot = providerSlot
 		affinityKeys, affinityLookupKeys := sessionModelAffinityKeySets(routeModel, opts)
 		models = m.applySessionModelAffinityForKeys(affinityLookupKeys, models)
 		var crossAccountFailover bool

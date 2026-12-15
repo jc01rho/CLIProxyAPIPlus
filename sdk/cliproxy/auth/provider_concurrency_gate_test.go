@@ -17,7 +17,7 @@ import (
 	logtest "github.com/sirupsen/logrus/hooks/test"
 )
 
-const gateTestKey = "compat:pool|"
+var gateTestKey = providerConcurrencyKey{name: "pool"}
 
 type gateTestExecutor struct {
 	entered     chan struct{}
@@ -379,7 +379,7 @@ func TestProviderConcurrencyCapFailsOverToAnotherProvider(t *testing.T) {
 	if err := awaitGateResult(t, held, "held request"); err != nil {
 		t.Fatalf("held request error = %v", err)
 	}
-	if got := m.providerConcurrencyGate.inFlight("compat:capped|"); got != 0 {
+	if got := m.providerConcurrencyGate.inFlight(providerConcurrencyKey{name: "capped"}); got != 0 {
 		t.Fatalf("capped in-flight after release = %d, want 0", got)
 	}
 }
@@ -511,24 +511,32 @@ func TestProviderConcurrencyCapMixedRoundReturnsUpstreamError(t *testing.T) {
 func TestProviderConcurrencyCapStreamFailsOverToAnotherProvider(t *testing.T) {
 	exec := newGateTestExecutor(t)
 	exec.immediate = "spare"
-	exec.stream = make(chan cliproxyexecutor.StreamChunk, 1)
-	exec.stream <- cliproxyexecutor.StreamChunk{Payload: []byte("first")}
 	exec.streamServed = make(chan string, 4)
 	m := newGateTestManagerWithProviders(t, exec, gateTestProvider("capped", 1), gateTestProvider("spare", 0))
 	held := holdCappedProvider(t, m, exec, func(err error) bool { return err == nil })
+	hook := captureGateRefusals(t)
 
-	res := executeGateTestStream(context.Background(), t, m)
-	select {
-	case served := <-exec.streamServed:
-		if served != "spare" {
-			t.Fatalf("stream served by %q while capped was full, want spare", served)
+	// Selection order is the selector's business: several streams make sure
+	// at least one picks the full capped provider first and fails over.
+	for i := 0; i < 5; i++ {
+		exec.stream = make(chan cliproxyexecutor.StreamChunk, 1)
+		exec.stream <- cliproxyexecutor.StreamChunk{Payload: []byte("first")}
+		res := executeGateTestStream(context.Background(), t, m)
+		select {
+		case served := <-exec.streamServed:
+			if served != "spare" {
+				t.Fatalf("stream %d served by %q while capped was full, want spare", i, served)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("stream %d reached no upstream", i)
 		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("stream reached no upstream")
+		awaitStreamChunk(t, res.Chunks)
+		close(exec.stream)
+		drainGateTestStream(t, res.Chunks)
 	}
-	awaitStreamChunk(t, res.Chunks)
-	close(exec.stream)
-	drainGateTestStream(t, res.Chunks)
+	if refusals := countGateRefusals(hook); refusals == 0 {
+		t.Fatal("no stream was refused by the full capped provider, so failover was never exercised")
+	}
 
 	exec.unblock()
 	if err := awaitGateResult(t, held, "held request"); err != nil {
@@ -607,7 +615,14 @@ func TestProviderConcurrencyCapResolution(t *testing.T) {
 		"provider_key": openAICompatPoolProviderKey,
 	}}
 	if key, name, limit := m.providerConcurrencyCap(compat); key != gateTestKey || name != "pool" || limit != 3 {
-		t.Fatalf("cap = (%q, %q, %d), want (%q, \"pool\", 3)", key, name, limit, gateTestKey)
+		t.Fatalf("cap = (%+v, %q, %d), want (%+v, \"pool\", 3)", key, name, limit, gateTestKey)
+	}
+	upper := providerConcurrencyKeyFor(&internalconfig.OpenAICompatibility{Name: "Pool", BaseURL: "HTTPS://API.Example/v1/TenantA/"})
+	if want := (providerConcurrencyKey{name: "pool", baseURL: "https://api.example/v1/TenantA"}); upper != want {
+		t.Fatalf("key = %+v, want %+v (scheme and host folded, path kept)", upper, want)
+	}
+	if lower := providerConcurrencyKeyFor(&internalconfig.OpenAICompatibility{Name: "pool", BaseURL: "https://api.example/v1/tenanta"}); lower == upper {
+		t.Fatal("base URLs that differ only in path case share one key")
 	}
 	if _, _, limit := m.providerConcurrencyCap(&Auth{Provider: "claude"}); limit != 0 {
 		t.Fatalf("non openai-compatibility cap = %d, want 0", limit)
