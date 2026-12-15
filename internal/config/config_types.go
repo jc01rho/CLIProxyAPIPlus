@@ -1935,6 +1935,12 @@ type OpenAICompatibility struct {
 	// Nil or a negative value means "use the global request-retry". 0 disables additional retry rounds.
 	RequestRetry *int `yaml:"request-retry,omitempty" json:"request-retry,omitempty"`
 
+	// MaxConcurrency caps how many requests may be in flight to this provider
+	// at once. Zero or negative means unlimited. When the cap is reached the
+	// request is not queued: selection moves on to another credential or
+	// provider serving the same model.
+	MaxConcurrency int `yaml:"max-concurrency,omitempty" json:"max-concurrency,omitempty"`
+
 	// QuotaCooldownSeconds sets the minimum cooldown applied after a quota (429) failure
 	// for this credential. Nil or zero keeps the default exponential backoff (5m start);
 	// a positive value makes the very first quota failure cool down for at least that long.
