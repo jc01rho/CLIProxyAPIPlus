@@ -1906,6 +1906,10 @@ func (m *Manager) aliasRegistryModelKeysForAuth(auth *Auth, routeModel, routeKey
 			if entry := resolveCommandCodeAPIKeyConfig(cfg, auth); entry != nil {
 				models = asModelAliasEntries(entry.Models)
 			}
+		case "opencode":
+			if entry := resolveOpenCodeAPIKeyConfig(cfg, auth); entry != nil {
+				models = asModelAliasEntries(entry.Models)
+			}
 		case "mistral":
 			if entry := resolveMistralAPIKeyConfig(cfg, auth); entry != nil {
 				models = asModelAliasEntries(entry.Models)

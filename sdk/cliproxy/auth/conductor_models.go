@@ -951,6 +951,10 @@ func configuredModelAliasEntries(cfg *internalconfig.Config, auth *Auth) []model
 		if entry := resolveCommandCodeAPIKeyConfig(cfg, auth); entry != nil {
 			return ModelAliasEntries(entry.Models)
 		}
+	case "opencode":
+		if entry := resolveOpenCodeAPIKeyConfig(cfg, auth); entry != nil {
+			return ModelAliasEntries(entry.Models)
+		}
 	case "mistral":
 		if entry := resolveMistralAPIKeyConfig(cfg, auth); entry != nil {
 			return ModelAliasEntries(entry.Models)
@@ -1101,6 +1105,10 @@ func (m *Manager) rebuildAPIKeyModelAliasLocked(cfg *internalconfig.Config) {
 			}
 		case "commandcode":
 			if entry := resolveCommandCodeAPIKeyConfig(cfg, auth); entry != nil {
+				compileAPIKeyModelAliasForModels(byAlias, entry.Models)
+			}
+		case "opencode":
+			if entry := resolveOpenCodeAPIKeyConfig(cfg, auth); entry != nil {
 				compileAPIKeyModelAliasForModels(byAlias, entry.Models)
 			}
 		case "mistral":
@@ -1272,7 +1280,29 @@ func resolveVertexAPIKeyConfig(cfg *internalconfig.Config, auth *Auth) *internal
 }
 
 func resolveCommandCodeAPIKeyConfig(cfg *internalconfig.Config, auth *Auth) *internalconfig.CommandCodeKey {
-	if cfg == nil || auth == nil {
+	if cfg == nil {
+		return nil
+	}
+	return resolveNestedCredentialKeyConfig(cfg.CommandCodeKey, auth)
+}
+
+func resolveOpenCodeAPIKeyConfig(cfg *internalconfig.Config, auth *Auth) *internalconfig.OpenCodeKey {
+	if cfg == nil {
+		return nil
+	}
+	return resolveNestedCredentialKeyConfig(cfg.OpenCodeKey, auth)
+}
+
+// nestedCredentialKeyConfig is a config entry whose credential may live in the
+// top-level api-key or in api-key-entries; the synthesized auth carries the
+// matched credential, so the generic top-level-only resolver cannot be used.
+type nestedCredentialKeyConfig interface {
+	MatchesCredential(apiKey, proxyURL string) bool
+	GetBaseURL() string
+}
+
+func resolveNestedCredentialKeyConfig[T nestedCredentialKeyConfig](entries []T, auth *Auth) *T {
+	if auth == nil {
 		return nil
 	}
 	attrKey, attrBase := "", ""
@@ -1280,12 +1310,12 @@ func resolveCommandCodeAPIKeyConfig(cfg *internalconfig.Config, auth *Auth) *int
 		attrKey = strings.TrimSpace(auth.Attributes[AttributeAPIKey])
 		attrBase = strings.TrimSpace(auth.Attributes["base_url"])
 	}
-	for i := range cfg.CommandCodeKey {
-		entry := &cfg.CommandCodeKey[i]
-		if !entry.MatchesCredential(attrKey, auth.ProxyURL) {
+	for i := range entries {
+		entry := &entries[i]
+		if !(*entry).MatchesCredential(attrKey, auth.ProxyURL) {
 			continue
 		}
-		if attrBase == "" || strings.EqualFold(strings.TrimSpace(entry.BaseURL), attrBase) {
+		if attrBase == "" || strings.EqualFold(strings.TrimSpace((*entry).GetBaseURL()), attrBase) {
 			return entry
 		}
 	}
