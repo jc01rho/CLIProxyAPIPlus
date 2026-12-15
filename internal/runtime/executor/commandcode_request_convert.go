@@ -73,7 +73,12 @@ func commandCodeAssistantMessage(msg commandCodeOpenAIMessage) (commandCodeWireM
 	if err != nil {
 		return commandCodeWireMessage{}, err
 	}
-	blocks := make([]commandCodeWireContentBlock, 0, len(parts)+len(msg.ToolCalls)+1)
+	blocks := make([]commandCodeWireContentBlock, 0, len(parts)+len(msg.ToolCalls)+2)
+	// Replay the earlier turn's reasoning as a leading reasoning block, the same
+	// shape the official CLI sends for a thinking block.
+	if msg.ReasoningContent != "" {
+		blocks = append(blocks, commandCodeWireTextBlock{Type: "reasoning", Text: msg.ReasoningContent})
+	}
 	if text != "" {
 		blocks = append(blocks, commandCodeWireTextBlock{Type: "text", Text: text})
 	}

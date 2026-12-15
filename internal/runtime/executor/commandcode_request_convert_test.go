@@ -307,3 +307,53 @@ func TestCommandCodeFlattensTopLevelCombinatorToolSchema(t *testing.T) {
 		})
 	}
 }
+
+// TestCommandCodeReplaysAssistantReasoningContent verifies that the
+// reasoning_content of an earlier assistant turn is sent upstream as a leading
+// reasoning block. Reasoning models reject a replayed history without it:
+// "Missing required parameter: 'messages[2].reasoning_content'".
+func TestCommandCodeReplaysAssistantReasoningContent(t *testing.T) {
+	payload := []byte(`{
+		"model": "reflection/beam-contributor:free",
+		"messages": [
+			{"role":"user","content":"hi"},
+			{"role":"assistant","content":"answer","reasoning_content":"thought it through"},
+			{"role":"user","content":"again"},
+			{"role":"assistant","content":null,"reasoning_content":"need a tool","tool_calls":[
+				{"id":"call_1","type":"function","function":{"name":"lookup","arguments":"{}"}}
+			]},
+			{"role":"tool","tool_call_id":"call_1","content":"ok"}
+		]
+	}`)
+
+	out, err := buildCommandCodePayload(payload, "reflection/beam-contributor:free", false)
+	if err != nil {
+		t.Fatalf("buildCommandCodePayload returned error: %v", err)
+	}
+
+	var env commandCodeGenericEnvelope
+	if err := json.Unmarshal(out, &env); err != nil {
+		t.Fatalf("failed to unmarshal wire envelope: %v", err)
+	}
+
+	wantFirst := map[int][2]string{
+		1: {"reasoning", "thought it through"},
+		3: {"reasoning", "need a tool"},
+	}
+	for idx, want := range wantFirst {
+		msg := env.Params.Messages[idx]
+		if msg.Role != "assistant" || len(msg.Content) == 0 {
+			t.Fatalf("messages[%d] = %+v, want assistant with content", idx, msg)
+		}
+		var first struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		if err := json.Unmarshal(msg.Content[0], &first); err != nil {
+			t.Fatalf("messages[%d] first block: %v", idx, err)
+		}
+		if first.Type != want[0] || first.Text != want[1] {
+			t.Errorf("messages[%d] first block = %+v, want type %q text %q", idx, first, want[0], want[1])
+		}
+	}
+}
