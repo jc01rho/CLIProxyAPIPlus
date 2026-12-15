@@ -114,6 +114,22 @@ type Config struct {
 	// 0 keeps the legacy default cooldown. Negative values disable these cooldowns.
 	TransientErrorCooldownSeconds int `yaml:"transient-error-cooldown-seconds" json:"transient-error-cooldown-seconds"`
 
+	// SlowResponseCooldownEnabled enables the fixed cooldown below for a provider+model
+	// whose successful response took longer than the threshold. Disabled by default.
+	SlowResponseCooldownEnabled bool `yaml:"slow-response-cooldown-enabled" json:"slow-response-cooldown-enabled"`
+
+	// SlowResponseCooldownThresholdSeconds is the response time above which the
+	// provider+model is cooled. Defaults to 100 when unset or not positive.
+	SlowResponseCooldownThresholdSeconds int `yaml:"slow-response-cooldown-threshold-seconds" json:"slow-response-cooldown-threshold-seconds"`
+
+	// SlowResponseCooldownSeconds is the fixed cooldown applied to a slow provider+model.
+	// Defaults to 60 when unset or not positive.
+	SlowResponseCooldownSeconds int `yaml:"slow-response-cooldown-seconds" json:"slow-response-cooldown-seconds"`
+
+	// SlowResponseCooldownSkipSingleCandidate skips the slow-response cooldown when the
+	// provider+model has no other available candidate to serve the next request.
+	SlowResponseCooldownSkipSingleCandidate bool `yaml:"slow-response-cooldown-skip-single-candidate" json:"slow-response-cooldown-skip-single-candidate"`
+
 	// AuthAutoRefreshWorkers overrides the size of the core auth auto-refresh and manual refresh-all worker pool.
 	// When <= 0, the default worker count is used.
 	AuthAutoRefreshWorkers int `yaml:"auth-auto-refresh-workers" json:"auth-auto-refresh-workers"`

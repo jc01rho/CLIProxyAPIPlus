@@ -34,6 +34,9 @@ const transientTransportErrorCode = ErrorCodeTransientTransport
 // ErrorCodeForceCooldown marks failures that must enforce credential cooldown.
 const ErrorCodeForceCooldown = "force_cooldown"
 
+// ErrorCodeSlowResponse marks a provider+model cooled for a slow response.
+const ErrorCodeSlowResponse = "slow_response"
+
 // ErrorCodeStreamTruncated marks locally synthesized failures for accepted
 // upstream streams that ended without a terminal frame. The public status
 // stays 502, but the credential must not cool and the generation must not be

@@ -79,6 +79,18 @@ func BuildConfigChangeDetails(oldCfg, newCfg *config.Config) []string {
 	if oldCfg.TransientErrorCooldownSeconds != newCfg.TransientErrorCooldownSeconds {
 		changes = append(changes, fmt.Sprintf("transient-error-cooldown-seconds: %d -> %d", oldCfg.TransientErrorCooldownSeconds, newCfg.TransientErrorCooldownSeconds))
 	}
+	if oldCfg.SlowResponseCooldownEnabled != newCfg.SlowResponseCooldownEnabled {
+		changes = append(changes, fmt.Sprintf("slow-response-cooldown-enabled: %t -> %t", oldCfg.SlowResponseCooldownEnabled, newCfg.SlowResponseCooldownEnabled))
+	}
+	if oldCfg.SlowResponseCooldownThresholdSeconds != newCfg.SlowResponseCooldownThresholdSeconds {
+		changes = append(changes, fmt.Sprintf("slow-response-cooldown-threshold-seconds: %d -> %d", oldCfg.SlowResponseCooldownThresholdSeconds, newCfg.SlowResponseCooldownThresholdSeconds))
+	}
+	if oldCfg.SlowResponseCooldownSeconds != newCfg.SlowResponseCooldownSeconds {
+		changes = append(changes, fmt.Sprintf("slow-response-cooldown-seconds: %d -> %d", oldCfg.SlowResponseCooldownSeconds, newCfg.SlowResponseCooldownSeconds))
+	}
+	if oldCfg.SlowResponseCooldownSkipSingleCandidate != newCfg.SlowResponseCooldownSkipSingleCandidate {
+		changes = append(changes, fmt.Sprintf("slow-response-cooldown-skip-single-candidate: %t -> %t", oldCfg.SlowResponseCooldownSkipSingleCandidate, newCfg.SlowResponseCooldownSkipSingleCandidate))
+	}
 	if oldCfg.DisableClaudeCloakMode != newCfg.DisableClaudeCloakMode {
 		changes = append(changes, fmt.Sprintf("disable-claude-cloak-mode: %t -> %t", oldCfg.DisableClaudeCloakMode, newCfg.DisableClaudeCloakMode))
 	}

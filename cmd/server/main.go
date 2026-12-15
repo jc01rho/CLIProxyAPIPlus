@@ -679,6 +679,7 @@ func run() (exitStatus int) {
 	redisqueue.SetRetentionSeconds(cfg.RedisUsageQueueRetentionSeconds)
 	coreauth.SetQuotaCooldownDisabled(cfg.DisableCooling)
 	coreauth.SetTransientErrorCooldownSeconds(cfg.TransientErrorCooldownSeconds)
+	coreauth.SetSlowResponseCooldownConfig(cfg.SlowResponseCooldownEnabled, cfg.SlowResponseCooldownThresholdSeconds, cfg.SlowResponseCooldownSeconds, cfg.SlowResponseCooldownSkipSingleCandidate)
 
 	if err = logging.ConfigureLogOutput(cfg); err != nil {
 		log.Errorf("failed to configure log output: %v", err)

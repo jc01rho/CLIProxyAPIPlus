@@ -340,6 +340,18 @@ routing:
     # Set to 0 to keep the legacy 60-second cooldown; set to -1 to disable transient error cooldowns.
     transient-error-cooldown-seconds: 0
 
+    # When true, cool a provider+model for a fixed duration when a recorded
+    # response took longer than slow-response-cooldown-threshold-seconds.
+    # Disabled by default.
+    slow-response-cooldown-enabled: false
+    # Response time in seconds above which the slow-response cooldown applies. Defaults to 100.
+    slow-response-cooldown-threshold-seconds: 100
+    # Fixed cooldown duration in seconds applied to a slow provider+model. Defaults to 60.
+    slow-response-cooldown-seconds: 60
+    # When true, skip the slow-response cooldown if the provider+model has no other
+    # available candidate to serve the next request. Defaults to true.
+    slow-response-cooldown-skip-single-candidate: true
+
 # Shared request/response behavior.
 requests:
   # Proxy URL. Supports socks5/http/https protocols. Example: socks5://user:pass@192.168.1.1:1080/

@@ -101,6 +101,13 @@ func validateStartupConfigWith(data []byte, optional bool, configFile string, lo
 	cfg.DisableCooling = false
 	cfg.SaveCooldownStatus = false
 	cfg.TransientErrorCooldownSeconds = 0
+	// Slow-response cooldown defaults: disabled, cool a provider+model for 60s
+	// when its response took longer than 100s, only when another candidate can
+	// still serve the route.
+	cfg.SlowResponseCooldownEnabled = false
+	cfg.SlowResponseCooldownThresholdSeconds = 100
+	cfg.SlowResponseCooldownSeconds = 60
+	cfg.SlowResponseCooldownSkipSingleCandidate = true
 	cfg.DisableImageGeneration = DisableImageGenerationOff
 	cfg.WebsocketAuth = true
 	cfg.Pprof.Enable = false

@@ -128,6 +128,9 @@ type Result struct {
 	RegistrationEpoch uint64
 	// StartedAt identifies the dispatch that produced timestamped feedback.
 	StartedAt time.Time
+	// Duration is the upstream execution time reported by the caller, used by
+	// the slow-response cooldown. Zero means unknown.
+	Duration time.Duration
 	// ObservedAt is the original feedback time if supplied by a remote executor.
 	ObservedAt time.Time
 	// ExecutionSeq is the manager-local monotonic sequence assigned when the
