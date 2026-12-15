@@ -102,3 +102,114 @@ func TestGinLoggerEndToEndIncludesSelectedProviderAuth(t *testing.T) {
 		t.Fatalf("expected end-to-end provider auth segment %q in log, got: %s", want, logOutput)
 	}
 }
+
+type opencodeAliasLogExecutor struct {
+	providerAuthIntegrationExecutor
+	err       error
+	gotModels []string
+}
+
+func (e *opencodeAliasLogExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
+	e.gotModels = append(e.gotModels, req.Model)
+	if e.err != nil {
+		return cliproxyexecutor.Response{}, e.err
+	}
+	return e.providerAuthIntegrationExecutor.Execute(ctx, auth, req, opts)
+}
+
+// OpenCode aliases must be resolved by the conductor like CommandCode ones, so
+// the access log shows "upstream (alias)" and failure logs name the upstream
+// model instead of the client-facing alias.
+func TestGinLoggerEndToEndShowsOpenCodeAliasAndUpstreamModel(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	const (
+		alias    = "higher-coding"
+		upstream = "muse-ember-1.1"
+		authID   = "opencode:apikey:test"
+	)
+
+	for _, tc := range []struct {
+		name       string
+		err        error
+		wantStatus int
+		wantLogs   []string
+	}{
+		{
+			name:       "success access log",
+			wantStatus: http.StatusOK,
+			wantLogs:   []string{upstream + " (" + alias + ") | opencode:opencode-apikey"},
+		},
+		{
+			name:       "failure warn log",
+			err:        &cliproxyauth.Error{HTTPStatus: http.StatusServiceUnavailable, Message: "upstream unavailable"},
+			wantStatus: http.StatusBadGateway,
+			wantLogs: []string{
+				"upstream execution failed: provider=opencode model=" + upstream + " ",
+				upstream + " (" + alias + ") | opencode:opencode-apikey",
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logger := log.StandardLogger()
+			previousOutput := logger.Out
+			previousLevel := logger.Level
+			var logBuffer bytes.Buffer
+			log.SetOutput(&logBuffer)
+			log.SetLevel(log.InfoLevel)
+			t.Cleanup(func() {
+				log.SetOutput(previousOutput)
+				log.SetLevel(previousLevel)
+			})
+
+			manager := cliproxyauth.NewManager(nil, &cliproxyauth.FillFirstSelector{}, nil)
+			manager.SetConfig(&config.Config{OpenCodeKey: []config.OpenCodeKey{{
+				APIKey: "oc-key",
+				Models: []config.OpenCodeModel{{Name: upstream, Alias: alias}},
+			}}})
+			exec := &opencodeAliasLogExecutor{providerAuthIntegrationExecutor: providerAuthIntegrationExecutor{id: "opencode"}, err: tc.err}
+			manager.RegisterExecutor(exec)
+			if _, err := manager.Register(context.Background(), &cliproxyauth.Auth{
+				ID:         authID,
+				Provider:   "opencode",
+				Label:      "opencode-apikey",
+				Status:     cliproxyauth.StatusActive,
+				Attributes: map[string]string{"api_key": "oc-key"},
+			}); err != nil {
+				t.Fatalf("register auth: %v", err)
+			}
+
+			modelRegistry := registry.GetGlobalRegistry()
+			modelRegistry.RegisterClient(authID, "opencode", []*registry.ModelInfo{{ID: alias}})
+			t.Cleanup(func() { modelRegistry.UnregisterClient(authID) })
+
+			engine := gin.New()
+			engine.Use(internallogging.GinLogrusLogger(&config.Config{}))
+			engine.POST("/v1/chat/completions", func(c *gin.Context) {
+				if _, err := manager.Execute(c.Request.Context(), []string{"opencode"}, cliproxyexecutor.Request{Model: alias}, cliproxyexecutor.Options{}); err != nil {
+					c.AbortWithStatusJSON(http.StatusBadGateway, gin.H{"error": err.Error()})
+					return
+				}
+				c.JSON(http.StatusOK, gin.H{"status": "ok"})
+			})
+
+			req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader([]byte(`{"model":"`+alias+`"}`)))
+			req.Header.Set("Content-Type", "application/json")
+			recorder := httptest.NewRecorder()
+			engine.ServeHTTP(recorder, req)
+
+			if recorder.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d; body=%s", recorder.Code, tc.wantStatus, recorder.Body.String())
+			}
+			if len(exec.gotModels) == 0 || exec.gotModels[0] != upstream {
+				t.Fatalf("executor models = %v, want first %q", exec.gotModels, upstream)
+			}
+			logOutput := logBuffer.String()
+			for _, want := range tc.wantLogs {
+				if !strings.Contains(logOutput, want) {
+					t.Fatalf("expected log to contain %q, got: %s", want, logOutput)
+				}
+			}
+		})
+	}
+}

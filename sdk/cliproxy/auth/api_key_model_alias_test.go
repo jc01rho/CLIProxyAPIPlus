@@ -147,6 +147,16 @@ func TestAPIKeyModelAlias_MultipleProviders(t *testing.T) {
 			},
 		},
 		MistralKey: []internalconfig.MistralKey{{APIKey: "mistral-key", Models: []internalconfig.MistralModel{{Name: "mistral-medium-latest", Alias: "mistral-medium"}}}},
+		OpenCodeKey: []internalconfig.OpenCodeKey{
+			{
+				APIKey: "opencode-key",
+				Models: []internalconfig.OpenCodeModel{{Name: "muse-ember-1.1", Alias: "higher-coding"}},
+			},
+			{
+				APIKeyEntries: []internalconfig.OpenAICompatibilityAPIKey{{APIKey: "opencode-nested-key"}},
+				Models:        []internalconfig.OpenCodeModel{{Name: "opencode-nested-upstream", Alias: "opencode-nested"}},
+			},
+		},
 	}
 
 	mgr := NewManager(nil, nil, nil)
@@ -160,6 +170,8 @@ func TestAPIKeyModelAlias_MultipleProviders(t *testing.T) {
 	_, _ = mgr.Register(ctx, &Auth{ID: "commandcode-auth", Provider: "commandcode", Attributes: map[string]string{"api_key": "commandcode-key"}})
 	_, _ = mgr.Register(ctx, &Auth{ID: "commandcode-nested-auth", Provider: "commandcode", Attributes: map[string]string{"api_key": "commandcode-nested-key"}})
 	_, _ = mgr.Register(ctx, &Auth{ID: "mistral-auth", Provider: "mistral", Attributes: map[string]string{"api_key": "mistral-key"}})
+	_, _ = mgr.Register(ctx, &Auth{ID: "opencode-auth", Provider: "opencode", Attributes: map[string]string{"api_key": "opencode-key"}})
+	_, _ = mgr.Register(ctx, &Auth{ID: "opencode-nested-auth", Provider: "opencode", Attributes: map[string]string{"api_key": "opencode-nested-key"}})
 
 	tests := []struct {
 		authID, input, want string
@@ -171,6 +183,8 @@ func TestAPIKeyModelAlias_MultipleProviders(t *testing.T) {
 		{"commandcode-auth", "commandcode-latest", "qwen3-coder"},
 		{"commandcode-nested-auth", "commandcode-nested", "nested-upstream"},
 		{"mistral-auth", "mistral-medium", "mistral-medium-latest"},
+		{"opencode-auth", "higher-coding", "muse-ember-1.1"},
+		{"opencode-nested-auth", "opencode-nested", "opencode-nested-upstream"},
 	}
 
 	for _, tt := range tests {
