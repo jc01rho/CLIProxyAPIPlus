@@ -20,16 +20,16 @@ import (
 // soft whoami (team orgId scoping) and subscription-scoped spend for creditsUsd.
 const (
 	commandCodeQuotaBaseURL      = "https://api.commandcode.ai"
-	commandCodeQuotaWhoamiPath   = "/alpha/whoami"
-	commandCodeQuotaCreditsPath  = "/alpha/billing/credits"
-	commandCodeQuotaSubsPath     = "/alpha/billing/subscriptions"
-	commandCodeQuotaUsagePath    = "/alpha/usage/summary"
+	commandCodeQuotaWhoamiPath   = "/v1/whoami"
+	commandCodeQuotaCreditsPath  = "/v1/billing/credits"
+	commandCodeQuotaSubsPath     = "/v1/billing/subscriptions"
+	commandCodeQuotaUsagePath    = "/v1/usage/summary"
 	commandCodeQuotaHTTPTimeout  = 15 * time.Second
 	commandCodeQuotaMaxBodyBytes = 1 << 20
 )
 
 // commandCodeQuotaWindow is a single normalized Command Code rolling window
-// (cap/used off /alpha/billing/credits), expressed as a used percentage.
+// (cap/used off /v1/billing/credits), expressed as a used percentage.
 type commandCodeQuotaWindow struct {
 	Name             string     `json:"name"`
 	UsedPercent      float64    `json:"used_percent"`
@@ -176,7 +176,7 @@ func commandCodeQuotaBaseURLForAuth(auth *coreauth.Auth) string {
 }
 
 // fetchCommandCodeQuota performs the authenticated Command Code quota probe:
-// whoami (orgId scoping) + /alpha/billing/credits, then subscription-scoped
+// whoami (orgId scoping) + /v1/billing/credits, then subscription-scoped
 // spend for creditsUsd. Every upstream failure soft-fails to an error.
 func (h *Handler) fetchCommandCodeQuota(ctx context.Context, auth *coreauth.Auth, apiKey string) (*commandCodeQuotaResponse, error) {
 	ctx, cancel := context.WithTimeout(ctx, commandCodeQuotaHTTPTimeout)

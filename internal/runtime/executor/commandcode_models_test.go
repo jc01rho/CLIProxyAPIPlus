@@ -157,12 +157,12 @@ func TestFetchCommandCodeModelsFallsBackOnMalformedBody(t *testing.T) {
 	}
 }
 
-func TestCommandCodeGenerateURLStillUsesAlphaGenerate(t *testing.T) {
+func TestCommandCodeGenerateURLUsesV1Generate(t *testing.T) {
 	// The models endpoint change must not rewrite the generate URL. The
-	// executor still posts to /alpha/generate even when the catalog lives
-	// under /provider/v1/models.
+	// executor posts to /v1/generate while the catalog lives under
+	// /provider/v1/models.
 	defaultAuth := &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "user_default"}}
-	if got := commandCodeGenerateURL(defaultAuth); got != "https://api.commandcode.ai/alpha/generate" {
+	if got := commandCodeGenerateURL(defaultAuth); got != "https://api.commandcode.ai/v1/generate" {
 		t.Fatalf("default generate URL = %q", got)
 	}
 	if !strings.HasSuffix(commandCodeBuildModelsURL(""), "/provider/v1/models") {

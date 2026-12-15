@@ -35,7 +35,7 @@ func TestManagerMarkResultLogsFailureRequestDetails(t *testing.T) {
 	}
 	ctx = contextWithRequestedModelAlias(ctx, opts, "higher-coding")
 	requestmeta.RecordLatestUpstreamRequest(ctx, requestmeta.UpstreamRequestSummary{
-		URL:      "https://api.commandcode.ai/alpha/generate",
+		URL:      "https://api.commandcode.ai/v1/generate",
 		Method:   http.MethodPost,
 		Provider: "commandcode",
 		AuthID:   auth.ID,
@@ -66,7 +66,7 @@ func TestManagerMarkResultLogsFailureRequestDetails(t *testing.T) {
 		"request_path=/v1/chat/completions",
 		"upstream_url=",
 		"endpoint=",
-		"https://api.commandcode.ai/alpha/generate",
+		"https://api.commandcode.ai/v1/generate",
 		"upstream_method=POST",
 	} {
 		if !strings.Contains(got, want) {
@@ -97,7 +97,7 @@ func TestManagerMarkResultLogsResolvedUpstreamModelWhenRequestedModelIsAlias(t *
 	}
 	ctx = contextWithRequestedModelAlias(ctx, opts, "higher-coding")
 	requestmeta.RecordLatestUpstreamRequest(ctx, requestmeta.UpstreamRequestSummary{
-		URL:      "https://api.commandcode.ai/alpha/generate",
+		URL:      "https://api.commandcode.ai/v1/generate",
 		Method:   http.MethodPost,
 		Provider: "commandcode",
 		AuthID:   auth.ID,

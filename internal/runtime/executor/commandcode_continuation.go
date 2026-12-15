@@ -1,6 +1,6 @@
 // commandcode_continuation.go holds the shared HTTP attempt and pause_turn
 // continuation orchestration used by both Execute and ExecuteStream. The
-// installed command-code@1.12.0 client (createModelClient.complete) re-posts
+// installed command-code@1.96.2 client (createModelClient.complete) re-posts
 // the same request up to commandCodeMaxContinuations additional times when the
 // upstream stream finishes with the raw reason pause_turn, accumulating the
 // visible content and usage across all completion sessions into one logical
@@ -35,7 +35,7 @@ func newCommandCodeSessionID() string {
 	return uuid.NewString()
 }
 
-// commandCodeAttemptResult is the outcome of a single /alpha/generate POST and
+// commandCodeAttemptResult is the outcome of a single /v1/generate POST and
 // NDJSON scan: the parsed accumulator and the raw body lines observed (kept
 // only for legacy envelope recovery on the first session).
 type commandCodeAttemptResult struct {
@@ -43,7 +43,7 @@ type commandCodeAttemptResult struct {
 	rawLines [][]byte
 }
 
-// commandCodePostOne sends one /alpha/generate request and scans its NDJSON
+// commandCodePostOne sends one /v1/generate request and scans its NDJSON
 // body into a fresh accumulator. It returns the accumulator (terminated by a
 // finish/abort/error event or by EOF) and the observed raw lines. The caller
 // owns response-body closure on every path except the successful 2xx path,

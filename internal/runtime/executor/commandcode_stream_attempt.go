@@ -2,7 +2,7 @@
 // chunk emission helper used by CommandCodeExecutor.ExecuteStream. The pause_turn
 // continuation loop in commandcode_executor.go re-invokes the helper up to
 // commandCodeMaxContinuations additional times, mirroring the installed
-// command-code@1.12.0 client createModelClient.complete behavior.
+// command-code@1.96.2 client createModelClient.complete behavior.
 
 package executor
 
@@ -44,7 +44,7 @@ type commandCodeAttemptContext struct {
 	sessionID      string
 }
 
-// commandCodeStreamOneAttempt posts one /alpha/generate request and scans its
+// commandCodeStreamOneAttempt posts one /v1/generate request and scans its
 // NDJSON into OpenAI-shape stream chunks. The returned accumulator is
 // terminated; the caller decides whether to continue based on IsPauseTurn().
 // On a terminal stream error it pushes exactly one error chunk and returns the

@@ -12,7 +12,7 @@
 executor/
 ├── {provider}_executor.go
 ├── mistral_executor.go        # standalone: OpenAI-compat /v1/chat/completions, reasoning_effort, base_url /v1 stripping
-├── commandcode_executor.go    # standalone: custom /alpha/generate, tools/message conversion, SSE streaming
+├── commandcode_executor.go    # standalone: custom /v1/generate, tools/message conversion, SSE streaming
 ├── openai_compat_executor.go
 ├── codex_websockets_executor.go
 ├── ollama_executor.go
@@ -27,7 +27,7 @@ executor/
 | Provider execution | `{provider}_executor.go` | Auth injection + upstream request/response. |
 | OpenAI-compatible providers | `openai_compat_executor.go` | Payload config and thinking order matters. |
 | Mistral | `mistral_executor.go` | Standalone: OpenAI-compat `/v1/chat/completions`, reasoning_effort support. `base_url`에서 중복 /v1 제거 주의. |
-| CommandCode | `commandcode_executor.go`, `commandcode_models.go` | Standalone: custom `/alpha/generate` for inference, live catalog from `/provider/v1/models` (static fallback in `registry/commandcode_models.go`). `base_url`이 `/v1` 또는 `/provider/v1/models`여도 호스트만 사용. |
+| CommandCode | `commandcode_executor.go`, `commandcode_models.go` | Standalone: custom `/v1/generate` for inference, live catalog from `/provider/v1/models` (static fallback in `registry/commandcode_models.go`). `base_url`이 `/v1` 또는 `/provider/v1/models`여도 호스트만 사용. |
 | Copilot logging/routing | `github_copilot_executor.go` | Log requested/resolved/upstream model on errors. |
 | TTFT tracking | executor implementations | Time-to-first-token tracking and reporting for performance metrics. |
 | Ollama Cloud | `ollama_executor.go` | `/v1/tags` for Ollama Cloud, `/tags` for self-hosted; `/api/chat`; non-OpenAI shape. |

@@ -67,7 +67,7 @@ func commandCodeBaseURLForAuth(auth *cliproxyauth.Auth) string {
 }
 
 // commandCodeBuildModelsURL resolves the OpenAI-style /provider/v1/models URL
-// against the same host selection the executor uses for /alpha/generate.
+// against the same host selection the executor uses for /v1/generate.
 func commandCodeBuildModelsURL(baseURL string) string {
 	return commandCodeNormalizeHost(baseURL) + commandCodeLiveModelsEndpointPath
 }

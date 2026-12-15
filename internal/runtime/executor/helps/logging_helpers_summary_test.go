@@ -15,7 +15,7 @@ func TestRecordAPIRequestStoresUpstreamSummaryWhenRequestLogDisabled(t *testing.
 	ctx := context.WithValue(context.Background(), "gin", ginCtx)
 
 	RecordAPIRequest(ctx, nil, UpstreamRequestLog{
-		URL:      "https://api.commandcode.ai/alpha/generate",
+		URL:      "https://api.commandcode.ai/v1/generate",
 		Method:   http.MethodPost,
 		Provider: "commandcode",
 		AuthID:   "auth-commandcode",
@@ -26,7 +26,7 @@ func TestRecordAPIRequestStoresUpstreamSummaryWhenRequestLogDisabled(t *testing.
 	if !ok {
 		t.Fatalf("expected latest upstream request summary")
 	}
-	if got.URL != "https://api.commandcode.ai/alpha/generate" ||
+	if got.URL != "https://api.commandcode.ai/v1/generate" ||
 		got.Method != http.MethodPost ||
 		got.Provider != "commandcode" ||
 		got.AuthID != "auth-commandcode" ||
