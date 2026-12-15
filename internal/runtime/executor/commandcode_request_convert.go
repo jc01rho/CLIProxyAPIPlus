@@ -74,32 +74,40 @@ func commandCodeUserMessage(msg commandCodeOpenAIMessage) (commandCodeWireMessag
 // or clients that omit reasoning_content.
 const commandCodeReasoningFallback = "[reasoning unavailable]"
 
-func commandCodeAssistantMessage(msg commandCodeOpenAIMessage) (commandCodeWireMessage, error) {
+// commandCodeRequiresAssistantReasoning reports whether the resolved upstream
+// model rejects replayed assistant messages that omit a non-empty reasoning
+// block. Models outside this family (including Claude, GPT, Gemini, and other
+// CommandCode free/paid models) accept assistant history without synthetic
+// reasoning blocks.
+func commandCodeRequiresAssistantReasoning(model string) bool {
+	lower := strings.ToLower(strings.TrimSpace(model))
+	return strings.HasPrefix(lower, "reflection/")
+}
+
+func commandCodeAssistantMessage(msg commandCodeOpenAIMessage, backfillReasoning bool) (commandCodeWireMessage, error) {
 	text, parts, err := commandCodeMessageContent(msg.Content)
 	if err != nil {
 		return commandCodeWireMessage{}, err
 	}
-	blocks := make([]commandCodeWireContentBlock, 0, len(parts)+len(msg.ToolCalls)+2)
-	// Replay the earlier turn's reasoning as a leading reasoning block, the same
-	// shape the official CLI sends for a thinking block.
-	hasReasoning := false
+	// Collect reasoning blocks separately so both replayed reasoning_content and
+	// inline reasoning parts always lead the assistant turn, matching the CLI.
+	reasoningBlocks := make([]commandCodeWireContentBlock, 0, 2)
 	if strings.TrimSpace(msg.ReasoningContent) != "" {
-		blocks = append(blocks, commandCodeWireTextBlock{Type: "reasoning", Text: msg.ReasoningContent})
-		hasReasoning = true
+		reasoningBlocks = append(reasoningBlocks, commandCodeWireTextBlock{Type: "reasoning", Text: msg.ReasoningContent})
 	}
+	otherBlocks := make([]commandCodeWireContentBlock, 0, len(parts)+len(msg.ToolCalls)+1)
 	if text != "" {
-		blocks = append(blocks, commandCodeWireTextBlock{Type: "text", Text: text})
+		otherBlocks = append(otherBlocks, commandCodeWireTextBlock{Type: "text", Text: text})
 	}
 	for _, part := range parts {
 		switch part.Type {
 		case "text":
-			blocks = append(blocks, commandCodeWireTextBlock{Type: "text", Text: part.Text})
+			otherBlocks = append(otherBlocks, commandCodeWireTextBlock{Type: "text", Text: part.Text})
 		case "reasoning":
 			if strings.TrimSpace(part.Text) == "" {
 				continue
 			}
-			blocks = append(blocks, commandCodeWireTextBlock{Type: "reasoning", Text: part.Text})
-			hasReasoning = true
+			reasoningBlocks = append(reasoningBlocks, commandCodeWireTextBlock{Type: "reasoning", Text: part.Text})
 		default:
 			return commandCodeWireMessage{}, fmt.Errorf("commandcode: unsupported assistant content part type %q", part.Type)
 		}
@@ -115,21 +123,22 @@ func commandCodeAssistantMessage(msg commandCodeOpenAIMessage) (commandCodeWireM
 		if err != nil {
 			return commandCodeWireMessage{}, err
 		}
-		blocks = append(blocks, commandCodeWireToolCallBlock{
+		otherBlocks = append(otherBlocks, commandCodeWireToolCallBlock{
 			Type:       "tool-call",
 			ToolCallID: commandCodeNormalizeCallID(call.ID),
 			ToolName:   call.Function.Name,
 			Input:      input,
 		})
 	}
-	// Prepend the fallback only when at least one content/tool-call block
-	// survived, so fully empty assistant messages (e.g. only dropped empty-name
-	// tool calls) still produce zero blocks and get skipped by the caller.
-	if len(blocks) > 0 && !hasReasoning {
-		blocks = append([]commandCodeWireContentBlock{
-			commandCodeWireTextBlock{Type: "reasoning", Text: commandCodeReasoningFallback},
-		}, blocks...)
+	// Prepend the fallback only for reasoning-required models and only when at
+	// least one content/tool-call block survived, so fully empty assistant
+	// messages still produce zero blocks and get skipped by the caller.
+	if backfillReasoning && len(reasoningBlocks) == 0 && len(otherBlocks) > 0 {
+		reasoningBlocks = append(reasoningBlocks, commandCodeWireTextBlock{Type: "reasoning", Text: commandCodeReasoningFallback})
 	}
+	blocks := make([]commandCodeWireContentBlock, 0, len(reasoningBlocks)+len(otherBlocks))
+	blocks = append(blocks, reasoningBlocks...)
+	blocks = append(blocks, otherBlocks...)
 	return commandCodeWireMessage{Role: "assistant", Content: blocks}, nil
 }
 

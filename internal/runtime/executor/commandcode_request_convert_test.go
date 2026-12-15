@@ -386,11 +386,13 @@ func TestCommandCodeBackfillsMissingAssistantReasoning(t *testing.T) {
 			{"role":"user","content":"q3"},
 			{"role":"assistant","content":[{"type":"reasoning","text":"inline thought"},{"type":"text","text":"part answer"}]},
 			{"role":"user","content":"q4"},
-			{"role":"assistant","content":[{"type":"reasoning","text":"  "},{"type":"text","text":"after empty reasoning part"}]}
+			{"role":"assistant","content":[{"type":"reasoning","text":"  "},{"type":"text","text":"after empty reasoning part"}]},
+			{"role":"user","content":"q5"},
+			{"role":"assistant","content":[{"type":"text","text":"before reasoning"},{"type":"reasoning","text":"reordered thought"}]}
 		]
 	}`)
 
-	out, err := buildCommandCodePayload(payload, "reflection/beam-contributor:free", false)
+	out, err := buildCommandCodePayload(payload, "REFLECTION/beam-contributor:free", false)
 	if err != nil {
 		t.Fatalf("buildCommandCodePayload returned error: %v", err)
 	}
@@ -404,11 +406,12 @@ func TestCommandCodeBackfillsMissingAssistantReasoning(t *testing.T) {
 		wantLen   int
 		firstText string
 	}{
-		1: {wantLen: 2, firstText: commandCodeReasoningFallback},
-		3: {wantLen: 2, firstText: commandCodeReasoningFallback},
-		5: {wantLen: 2, firstText: commandCodeReasoningFallback},
-		7: {wantLen: 2, firstText: "inline thought"},
-		9: {wantLen: 2, firstText: commandCodeReasoningFallback},
+		1:  {wantLen: 2, firstText: commandCodeReasoningFallback},
+		3:  {wantLen: 2, firstText: commandCodeReasoningFallback},
+		5:  {wantLen: 2, firstText: commandCodeReasoningFallback},
+		7:  {wantLen: 2, firstText: "inline thought"},
+		9:  {wantLen: 2, firstText: commandCodeReasoningFallback},
+		11: {wantLen: 2, firstText: "reordered thought"},
 	}
 	for idx, want := range wantByIndex {
 		msg := env.Params.Messages[idx]
@@ -550,5 +553,73 @@ func TestCommandCodeExecutorExecuteStream_OpenAIResponsesBackfillsMissingReasoni
 	}
 	if gotIdx != len(wantReasoning) {
 		t.Fatalf("assistant message count = %d, want %d", gotIdx, len(wantReasoning))
+	}
+}
+
+// TestCommandCodeSkipsFallbackForNonReasoningRequiredModels verifies that
+// models outside the reasoning-required family do not receive synthetic
+// fallback reasoning blocks when reasoning_content is absent or whitespace-only,
+// while explicit non-empty reasoning_content is still preserved.
+func TestCommandCodeSkipsFallbackForNonReasoningRequiredModels(t *testing.T) {
+	models := []string{
+		"claude-sonnet-4-6",
+		"gpt-5.4",
+		"stealth/crux-alpha:free",
+		"deepseek/deepseek-v4.1-flash",
+		"nvidia/nemotron-3-ultra-550b-a55b",
+	}
+	payload := []byte(`{
+		"messages": [
+			{"role":"user","content":"q1"},
+			{"role":"assistant","content":"plain answer"},
+			{"role":"user","content":"q2"},
+			{"role":"assistant","content":"ws answer","reasoning_content":"   "},
+			{"role":"user","content":"q3"},
+			{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"lookup","arguments":"{}"}}]},
+			{"role":"tool","tool_call_id":"call_1","content":"ok"},
+			{"role":"assistant","content":"with reasoning","reasoning_content":"explicit"}
+		]
+	}`)
+
+	for _, model := range models {
+		t.Run(model, func(t *testing.T) {
+			out, err := buildCommandCodePayload(payload, model, false)
+			if err != nil {
+				t.Fatalf("buildCommandCodePayload(%q) error = %v", model, err)
+			}
+			var env commandCodeGenericEnvelope
+			if err := json.Unmarshal(out, &env); err != nil {
+				t.Fatalf("unmarshal wire envelope: %v", err)
+			}
+			for _, idx := range []int{1, 3, 5} {
+				msg := env.Params.Messages[idx]
+				if len(msg.Content) != 1 {
+					t.Fatalf("messages[%d] len=%d, want 1 (no synthetic reasoning)", idx, len(msg.Content))
+				}
+				var blk struct {
+					Type string `json:"type"`
+				}
+				if err := json.Unmarshal(msg.Content[0], &blk); err != nil {
+					t.Fatalf("messages[%d] block 0: %v", idx, err)
+				}
+				if blk.Type == "reasoning" {
+					t.Fatalf("messages[%d] unexpectedly received reasoning block", idx)
+				}
+			}
+			explicitMsg := env.Params.Messages[7]
+			if len(explicitMsg.Content) != 2 {
+				t.Fatalf("messages[7] len=%d, want 2", len(explicitMsg.Content))
+			}
+			var first struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			}
+			if err := json.Unmarshal(explicitMsg.Content[0], &first); err != nil {
+				t.Fatalf("messages[7] block 0: %v", err)
+			}
+			if first.Type != "reasoning" || first.Text != "explicit" {
+				t.Fatalf("messages[7] block 0 = %+v, want reasoning explicit", first)
+			}
+		})
 	}
 }
