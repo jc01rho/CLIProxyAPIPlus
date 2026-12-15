@@ -93,7 +93,7 @@ func (s *providerSlot) holdUntilStreamEnd(ctx context.Context, result *cliproxye
 // error without waiting when the provider is already at its cap.
 func (m *Manager) acquireProviderSlot(ctx context.Context, auth *Auth) (*providerSlot, error) {
 	key, name, limit := m.providerConcurrencyCap(auth)
-	if limit <= 0 {
+	if limit <= 0 || m.providerConcurrencyGate == nil {
 		return nil, nil
 	}
 	if !m.providerConcurrencyGate.tryAcquire(key, limit) {
