@@ -31,6 +31,13 @@ func TestResponsesResponseIsEmpty(t *testing.T) {
 		{"incomplete that names its reason is delivered", `{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[],"usage":{"input_tokens":3}}`, false},
 		{"no usage object means tokens were never counted", `{"status":"completed","output":[]}`, false},
 		{"empty usage object", `{"status":"completed","output":[],"usage":{}}`, true},
+		{"incomplete reason without a status", `{"incomplete_details":{"reason":"content_filter"},"output":[],"usage":{"output_tokens":0}}`, false},
+		{"unknown status", `{"status":"requires_action","output":[],"usage":{"output_tokens":0}}`, false},
+		{"completion tokens counted", `{"status":"completed","output":[],"usage":{"completion_tokens":5}}`, false},
+		{"hidden reasoning tokens counted", `{"status":"completed","output":[],"usage":{"output_tokens":0,"output_tokens_details":{"reasoning_tokens":7}}}`, false},
+		{"plain string message content", `{"status":"completed","output":[{"type":"message","content":["ok"]}],"usage":{"output_tokens":0}}`, false},
+		{"message content as one string", `{"status":"completed","output":[{"type":"message","content":"ok"}],"usage":{"output_tokens":0}}`, false},
+		{"reasoning summary as strings", `{"status":"completed","output":[{"type":"reasoning","summary":["thought"]}],"usage":{"output_tokens":0}}`, false},
 		{"nothing to judge by", `{"status":"completed"}`, false},
 		{"not an object", `"x"`, false},
 	}

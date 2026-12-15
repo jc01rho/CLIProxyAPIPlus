@@ -120,9 +120,31 @@ func TestNativeResponsesKeepsAnswersThatAreNotEmpty(t *testing.T) {
 	})
 	t.Run("stream opaque item with an empty terminal echo", func(t *testing.T) {
 		item := `{"type":"response.output_item.added","item":{"type":"web_search_call","id":"ws"}}`
-		_, err := runEmptyCompletion(t, true, emptyCompletionStream(emptyCompletionResponse, item))
-		if err != nil {
-			t.Fatalf("a response that produced a server-side tool item is not empty: %v", err)
+		payload, err := runEmptyCompletion(t, true, emptyCompletionStream(emptyCompletionResponse, item))
+		if err != nil || !strings.Contains(payload, "web_search_call") {
+			t.Fatalf("a response that produced a server-side tool item is not empty: payload %q err %v", payload, err)
+		}
+	})
+	t.Run("stream unnamed tool call with an empty terminal echo is still empty", func(t *testing.T) {
+		item := `{"type":"response.output_item.added","item":{"type":"function_call","id":"fc","call_id":"c","name":"","arguments":""}}`
+		payload, err := runEmptyCompletion(t, true, emptyCompletionStream(emptyCompletionResponse, item))
+		requireEmptyCompletionFailure(t, payload, err)
+	})
+}
+
+func TestNativeResponsesIncompleteStream(t *testing.T) {
+	incomplete := func(details string) string {
+		response := `{"id":"r","status":"incomplete","model":"upstream","output":[],` + details + `"usage":{"input_tokens":3,"output_tokens":0}}`
+		return strings.Replace(emptyCompletionStream(response), "response.completed", "response.incomplete", 1)
+	}
+	t.Run("without a reason it is an empty completion", func(t *testing.T) {
+		payload, err := runEmptyCompletion(t, true, incomplete(""))
+		requireEmptyCompletionFailure(t, payload, err)
+	})
+	t.Run("with a reason it is delivered", func(t *testing.T) {
+		payload, err := runEmptyCompletion(t, true, incomplete(`"incomplete_details":{"reason":"max_output_tokens"},`))
+		if err != nil || !strings.Contains(payload, "response.incomplete") {
+			t.Fatalf("incomplete with a reason lost: payload %q err %v", payload, err)
 		}
 	})
 }

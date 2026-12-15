@@ -338,7 +338,7 @@ func (e *OpenAICompatExecutor) executeNativeResponsesStream(ctx context.Context,
 		var buffered []frameEntry
 		bufferedBytes := 0
 		var meaningful bool
-		var sawOpaqueItem bool
+		var sawSubstantiveItem bool
 		emit := func(event string, data []byte) bool {
 			compact := new(bytes.Buffer)
 			if errCompact := json.Compact(compact, data); errCompact != nil {
@@ -404,7 +404,7 @@ func (e *OpenAICompatExecutor) executeNativeResponsesStream(ctx context.Context,
 					usage = helps.StreamUsageBuffer{}
 					buffered = nil
 					bufferedBytes = 0
-					sawOpaqueItem = false
+					sawSubstantiveItem = false
 					continue
 				}
 			}
@@ -435,7 +435,7 @@ func (e *OpenAICompatExecutor) executeNativeResponsesStream(ctx context.Context,
 					usage = helps.StreamUsageBuffer{}
 					buffered = nil
 					bufferedBytes = 0
-					sawOpaqueItem = false
+					sawSubstantiveItem = false
 					continue
 				}
 				fail(errEvent)
@@ -443,16 +443,17 @@ func (e *OpenAICompatExecutor) executeNativeResponsesStream(ctx context.Context,
 			}
 			terminal := event == "response.completed" || event == "response.incomplete"
 
-			// An item kind this bootstrap cannot judge (tool call, server-side tool, image)
-			// means the terminal event is not an empty completion, even if it echoes no output.
+			// An item that carries content this bootstrap does not treat as meaningful output
+			// (a server-side tool, an image part, encrypted reasoning) means the terminal event
+			// is not an empty completion, even if it echoes no output.
 			if event == "response.output_item.added" || event == "response.output_item.done" {
-				if itemType := gjson.GetBytes(data, "item.type").String(); itemType != "message" && itemType != "reasoning" {
-					sawOpaqueItem = true
+				if helps.ResponsesOutputItemHasSubstance(gjson.GetBytes(data, "item")) {
+					sawSubstantiveItem = true
 				}
 			}
 			// Nothing has been emitted yet, so a completion without output tokens or output
 			// can still fail before the client sees any frame and let the conductor fail over.
-			if terminal && !meaningful && !sawOpaqueItem && helps.ResponsesResponseIsEmpty(gjson.GetBytes(data, "response")) {
+			if terminal && !meaningful && !sawSubstantiveItem && helps.ResponsesResponseIsEmpty(gjson.GetBytes(data, "response")) {
 				logEmptyCompletion(ctx, e.provider, baseModel)
 				fail(newOpenAICompatEmptyCompletionError(e.provider))
 				return
