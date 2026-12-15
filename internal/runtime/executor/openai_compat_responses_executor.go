@@ -36,6 +36,28 @@ func newModelSubstitutionError(requested, served string) statusErr {
 	return statusErr{code: http.StatusBadGateway, msg: fmt.Sprintf("upstream served model %q for requested model %q", served, requested)}
 }
 
+// openAICompatEmptyCompletionError marks a completed upstream response that carries no
+// output tokens and no usable output. It is a dead generation, so it must fail over to
+// another credential or fallback layer without cooling a credential that is otherwise healthy.
+type openAICompatEmptyCompletionError struct {
+	statusErr
+}
+
+func (openAICompatEmptyCompletionError) ErrorCode() string {
+	return cliproxyauth.ErrorCodeTransientTransport
+}
+
+func newOpenAICompatEmptyCompletionError(provider string) openAICompatEmptyCompletionError {
+	return openAICompatEmptyCompletionError{statusErr: statusErr{
+		code: http.StatusBadGateway,
+		msg:  provider + " upstream returned an empty completion (0 output tokens)",
+	}}
+}
+
+func logEmptyCompletion(ctx context.Context, provider, model string) {
+	helps.LogWithRequestID(ctx).Warnf("%s: upstream returned an empty completion for model %q; failing the attempt so another credential can answer", provider, model)
+}
+
 func logModelSubstitutionRetry(ctx context.Context, provider, requested, served string, attempt int) {
 	helps.LogWithRequestID(ctx).Warnf("%s: upstream served model %q for requested model %q; discarding response (attempt %d/%d)", provider, served, requested, attempt, openAICompatModelSubstitutionRetries+1)
 }
@@ -212,6 +234,13 @@ func (e *OpenAICompatExecutor) executeNativeResponses(ctx context.Context, auth 
 			reporter.PublishFailureWithDetail(ctx, helps.ParseOpenAIUsage(data), err)
 			return cliproxyexecutor.Response{}, err
 		}
+		if helps.ResponsesResponseIsEmpty(gjson.ParseBytes(data)) {
+			logEmptyCompletion(ctx, e.provider, baseModel)
+			err = newOpenAICompatEmptyCompletionError(e.provider)
+			reporter.ObserveResponseModel(data)
+			reporter.PublishFailureWithDetail(ctx, helps.ParseOpenAIUsage(data), err)
+			return cliproxyexecutor.Response{}, err
+		}
 		if rejectSubstitution {
 			if served := helps.ServedModelFromPayload(data, ""); served != "" && helps.IsMaterialModelSubstitution(baseModel, served) {
 				substitutions++
@@ -309,6 +338,7 @@ func (e *OpenAICompatExecutor) executeNativeResponsesStream(ctx context.Context,
 		var buffered []frameEntry
 		bufferedBytes := 0
 		var meaningful bool
+		var sawSubstantiveItem bool
 		emit := func(event string, data []byte) bool {
 			compact := new(bytes.Buffer)
 			if errCompact := json.Compact(compact, data); errCompact != nil {
@@ -374,6 +404,7 @@ func (e *OpenAICompatExecutor) executeNativeResponsesStream(ctx context.Context,
 					usage = helps.StreamUsageBuffer{}
 					buffered = nil
 					bufferedBytes = 0
+					sawSubstantiveItem = false
 					continue
 				}
 			}
@@ -404,12 +435,29 @@ func (e *OpenAICompatExecutor) executeNativeResponsesStream(ctx context.Context,
 					usage = helps.StreamUsageBuffer{}
 					buffered = nil
 					bufferedBytes = 0
+					sawSubstantiveItem = false
 					continue
 				}
 				fail(errEvent)
 				return
 			}
 			terminal := event == "response.completed" || event == "response.incomplete"
+
+			// An item that carries content this bootstrap does not treat as meaningful output
+			// (a server-side tool, an image part, encrypted reasoning) means the terminal event
+			// is not an empty completion, even if it echoes no output.
+			if event == "response.output_item.added" || event == "response.output_item.done" {
+				if helps.ResponsesOutputItemHasSubstance(gjson.GetBytes(data, "item")) {
+					sawSubstantiveItem = true
+				}
+			}
+			// Nothing has been emitted yet, so a completion without output tokens or output
+			// can still fail before the client sees any frame and let the conductor fail over.
+			if terminal && !meaningful && !sawSubstantiveItem && helps.ResponsesResponseIsEmpty(gjson.GetBytes(data, "response")) {
+				logEmptyCompletion(ctx, e.provider, baseModel)
+				fail(newOpenAICompatEmptyCompletionError(e.provider))
+				return
+			}
 
 			frameBytes := len(event) + len(data) + 32
 			if !meaningful && (terminal || helps.IsResponsesMeaningfulOutputEvent(event, data) || bufferedBytes+frameBytes > bootstrapByteCap) {
