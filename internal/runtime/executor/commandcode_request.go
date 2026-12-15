@@ -72,6 +72,9 @@ type commandCodeOpenAIMessage struct {
 	Content    json.RawMessage             `json:"content"`
 	ToolCalls  []commandCodeOpenAIToolCall `json:"tool_calls"`
 	ToolCallID string                      `json:"tool_call_id"`
+	// ReasoningContent is the reasoning returned with an earlier assistant turn;
+	// reasoning models reject a replayed history that omits it.
+	ReasoningContent string `json:"reasoning_content"`
 }
 
 type commandCodeOpenAIContentPart struct {
