@@ -42,10 +42,13 @@ func newModelSubstitutionError(requested, served string) statusErr {
 //
 // The status is 503, not 502 and not a transient_transport code. The conductor keeps the
 // credential attempt budget (max-retry-credentials) only for 429, 503 and 504, so those
-// failures walk on to the next untried provider. A 502, or a transient_transport code that
-// skips cooling, spends the budget on the two top-priority credentials of the same provider
-// and then repeats them for every request-retry round, so one request kept calling an upstream
-// that answered empty each time (observed on 2026-12-15 with request-retry 60).
+// failures walk on to the next untried provider. A 502 consumes the budget even while other
+// providers remain: the two top-priority credentials of the failing provider use it up, and
+// that provider's own request-retry then repeats them every round (one request kept calling an
+// upstream that answered empty each time, observed on 2026-12-15 with request-retry 60). A
+// transient_transport code additionally skips credential cooling, which keeps those keys
+// eligible for those rounds. A 503 cools the credential like any transient upstream error;
+// that is intended: a key that answers empty is unhealthy for a short while.
 type openAICompatEmptyCompletionError struct {
 	statusErr
 }
