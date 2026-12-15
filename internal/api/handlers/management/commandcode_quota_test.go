@@ -8,7 +8,7 @@ import (
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
-// commandCodeQuotaFixture mirrors the realistic upstream /alpha/billing/credits
+// commandCodeQuotaFixture mirrors the realistic upstream /v1/billing/credits
 // payload shape (data.credits + data.windowLimits).
 const commandCodeQuotaFixture = `{
   "data": {

@@ -10,7 +10,7 @@ import (
 )
 
 // commandCodeWireFixture is the shared OpenAI chat-completions payload that
-// exercises every request wire element of the installed command-code@1.12.0
+// exercises every request wire element of the installed command-code@1.96.2
 // contract: typed user content (text + image data URL), assistant text plus
 // tool_calls with original IDs and JSON arguments, a tool role result that
 // references the same ID, an OpenAI tools definition, and reasoning_effort

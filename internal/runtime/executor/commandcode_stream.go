@@ -12,7 +12,7 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-// commandCodeEventKind tags every NDJSON event the installed command-code@1.12.0
+// commandCodeEventKind tags every NDJSON event the installed command-code@1.96.2
 // consumeStream parser recognizes, plus unknown and malformed fallbacks.
 type commandCodeEventKind int
 
@@ -157,7 +157,7 @@ func decodeCommandCodeStreamEvent(line []byte) commandCodeStreamEvent {
 }
 
 // decodeCommandCodeWireError unwraps the wire error payload, mirroring the
-// installed command-code@1.12.0 readStreamErrorEvent: a non-empty quoted
+// installed command-code@1.96.2 readStreamErrorEvent: a non-empty quoted
 // string payload becomes the message with no explicit status; an object
 // payload contributes message, statusCode, and isRetryable; anything missing
 // or unusable falls back to the generic "Stream error" message with no
@@ -410,7 +410,7 @@ func (a *commandCodeStreamAccumulator) adoptLegacyText(text string) {
 }
 
 // IsPauseTurn reports whether the accumulator terminated on an upstream
-// pause_turn finish reason, which the installed command-code@1.12.0 client
+// pause_turn finish reason, which the installed command-code@1.96.2 client
 // answers with a bounded continuation request instead of a final stop.
 func (a *commandCodeStreamAccumulator) IsPauseTurn() bool {
 	return a.terminal == commandCodeTerminalFinish && a.rawFinishReason == "pause_turn"

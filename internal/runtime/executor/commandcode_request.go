@@ -1,5 +1,5 @@
 // commandcode_request.go converts a normalized OpenAI chat-completions payload
-// into the CommandCode /alpha/generate wire envelope of command-code@1.12.0.
+// into the CommandCode /v1/generate wire envelope of command-code@1.96.2.
 // The payload is parsed once into typed values at this boundary; conversion
 // never passes map[string]any across it, and unsupported shapes fail instead
 // of being silently flattened.
@@ -25,11 +25,11 @@ import (
 const (
 	// commandCodeDefaultMaxTokens mirrors the npm default output token limit (64e3).
 	commandCodeDefaultMaxTokens = 64000
-	// commandCodeMaxTokensLimit is the largest params.max_tokens /alpha/generate accepts;
+	// commandCodeMaxTokensLimit is the largest params.max_tokens /v1/generate accepts;
 	// a bigger value is rejected with BAD_REQUEST ("Too big: expected number to be <=200000").
 	commandCodeMaxTokensLimit = 200000
 	commandCodePermissionMode = "standard"
-	// commandCodeMode mirrors the run mode the CLI sends on the /alpha/generate
+	// commandCodeMode mirrors the run mode the CLI sends on the /v1/generate
 	// wire (opencodex and the installed CLI both send "agent").
 	commandCodeMode = "agent"
 	// commandCodeFallbackWorkingDir is the last-resort workspace path when the
@@ -180,7 +180,7 @@ type commandCodeWireEnvelope struct {
 	Taste          json.RawMessage       `json:"taste"`
 	Skills         json.RawMessage       `json:"skills"`
 	PermissionMode string                `json:"permissionMode"`
-	// Mode mirrors the agent run mode the CLI sends on every /alpha/generate
+	// Mode mirrors the agent run mode the CLI sends on every /v1/generate
 	// request; requests without it are flagged as non-CLI traffic by upstream.
 	Mode   string                `json:"mode"`
 	Params commandCodeWireParams `json:"params"`

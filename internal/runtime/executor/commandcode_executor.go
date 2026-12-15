@@ -21,7 +21,7 @@ import (
 
 const (
 	commandCodeBaseURL = "https://api.commandcode.ai"
-	commandCodeVersion = "1.53.1"
+	commandCodeVersion = "1.96.2"
 	// commandCodeUserAgent mirrors the official CLI's literal User-Agent value.
 	commandCodeUserAgent = "cli"
 	// commandCodeProject matches the workspace slug shape the CLI derives from
@@ -29,7 +29,7 @@ const (
 	commandCodeProject = "workspace"
 )
 
-// CommandCodeExecutor handles requests to CommandCode API (/alpha/generate).
+// CommandCodeExecutor handles requests to CommandCode API (/v1/generate).
 type CommandCodeExecutor struct {
 	provider string
 	cfg      *config.Config
@@ -87,7 +87,7 @@ func (e *CommandCodeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Au
 		return resp, fmt.Errorf("commandcode: build payload: %w", err)
 	}
 
-	// Run the pause_turn continuation chain: the installed command-code@1.12.0
+	// Run the pause_turn continuation chain: the installed command-code@1.96.2
 	// client re-posts on a pause_turn finish reason up to a bounded number of
 	// times; the proxy mirrors that so long generations are not truncated.
 	// Request construction, header application, and request logging happen
@@ -161,7 +161,7 @@ func (e *CommandCodeExecutor) ExecuteStream(ctx context.Context, auth *cliproxya
 	if err != nil {
 		return nil, fmt.Errorf("commandcode: build payload: %w", err)
 	}
-	// Streaming pause_turn continuation chain: the installed command-code@1.12.0
+	// Streaming pause_turn continuation chain: the installed command-code@1.96.2
 	// client re-posts on a pause_turn finish reason. The goroutine below calls
 	// commandCodeStreamOneAttempt (which owns its own request lifecycle and
 	// logs) and loops while IsPauseTurn() is true.
@@ -242,12 +242,12 @@ func commandCodeAPIKey(auth *cliproxyauth.Auth) string {
 }
 
 func commandCodeGenerateURL(auth *cliproxyauth.Auth) string {
-	return commandCodeBaseURLForAuth(auth) + "/alpha/generate"
+	return commandCodeBaseURLForAuth(auth) + "/v1/generate"
 }
 
 // applyCommandCodeHeaders sets the required CommandCode request headers. The
 // sessionID parameter is forwarded into the x-session-id header (matches the
-// installed command-code@1.12.0 client format sess_<16hex>) so the upstream
+// installed command-code@1.96.2 client UUID format) so the upstream
 // API can associate pause_turn continuation posts with the originating
 // session. Pass an empty string to omit the header.
 func applyCommandCodeHeaders(req *http.Request, apiKey string, sessionID string) {
