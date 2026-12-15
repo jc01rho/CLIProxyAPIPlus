@@ -335,6 +335,7 @@ func buildCommandCodePayload(openAIPayload []byte, model string, stream bool) ([
 		}
 	}
 
+	requireAssistantReasoning := commandCodeRequiresAssistantReasoning(model)
 	messages := make([]commandCodeWireMessage, 0, len(request.Messages))
 	var systemParts []string
 	for _, msg := range request.Messages {
@@ -354,7 +355,7 @@ func buildCommandCodePayload(openAIPayload []byte, model string, stream bool) ([
 			}
 			messages = append(messages, wire)
 		case "assistant":
-			wire, err := commandCodeAssistantMessage(msg)
+			wire, err := commandCodeAssistantMessage(msg, requireAssistantReasoning)
 			if err != nil {
 				return nil, err
 			}
