@@ -120,6 +120,13 @@ func (s *Server) UpdateClientsContext(ctx context.Context, cfg *config.Config) b
 	if oldCfg == nil || oldCfg.TransientErrorCooldownSeconds != cfg.TransientErrorCooldownSeconds {
 		auth.SetTransientErrorCooldownSeconds(cfg.TransientErrorCooldownSeconds)
 	}
+	if oldCfg == nil ||
+		oldCfg.SlowResponseCooldownEnabled != cfg.SlowResponseCooldownEnabled ||
+		oldCfg.SlowResponseCooldownThresholdSeconds != cfg.SlowResponseCooldownThresholdSeconds ||
+		oldCfg.SlowResponseCooldownSeconds != cfg.SlowResponseCooldownSeconds ||
+		oldCfg.SlowResponseCooldownSkipSingleCandidate != cfg.SlowResponseCooldownSkipSingleCandidate {
+		auth.SetSlowResponseCooldownConfig(cfg.SlowResponseCooldownEnabled, cfg.SlowResponseCooldownThresholdSeconds, cfg.SlowResponseCooldownSeconds, cfg.SlowResponseCooldownSkipSingleCandidate)
+	}
 
 	if oldCfg != nil && oldCfg.DisableImageGeneration != cfg.DisableImageGeneration {
 		log.Infof("disable-image-generation updated: %v -> %v", oldCfg.DisableImageGeneration, cfg.DisableImageGeneration)

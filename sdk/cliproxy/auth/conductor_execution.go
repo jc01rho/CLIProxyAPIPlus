@@ -2031,6 +2031,7 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 			if errExec != nil {
 				recordAntigravityAttemptedModelFromAttempt(ctx, execCtx, provider, auth.ID, resultModel, errExec)
 				result.Error = resultErrorFromError(errExec)
+				result.Duration = durationExec
 				if ra := retryAfterFromError(errExec); ra != nil {
 					result.RetryAfter = ra
 				}
@@ -2086,6 +2087,9 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 					break
 				}
 				continue
+			}
+			if errExec == nil {
+				result.Duration = durationExec
 			}
 			m.MarkResult(execCtx, result)
 			m.rememberSessionModelAffinityForKeys(affinityKeys, upstreamModel, pooled)

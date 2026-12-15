@@ -2369,6 +2369,10 @@ func (m *Manager) markResult(ctx context.Context, result Result) bool {
 		releasedCredentialQuota, appliedVerification = effect.releasedCredentialQuota, effect.appliedVerification
 		recheckRefresh = effect.recheckRefresh
 		result.CredentialScope = effect.credentialScope
+		slowCooldownApplied := false
+		if !policy.DisableCooling {
+			slowCooldownApplied = m.applySlowResponseCooldownLocked(ctx, auth, result, modelKey, now)
+		}
 		if terminalAntigravityGrant {
 			m.notifyAuthChangeLocked(auth.ID)
 		}
@@ -2412,6 +2416,10 @@ func (m *Manager) markResult(ctx context.Context, result Result) bool {
 			}
 		}
 		// Scheduler must see the cooling state before persist releases m.mu for I/O.
+		if slowCooldownApplied {
+			auth.Generation++
+			auth.UpdatedAt = now
+		}
 		if m.scheduler != nil {
 			m.scheduler.upsertAuthResult(auth.Clone(), resultTargetModels(), resultCredentialScoped())
 		}
@@ -3468,6 +3476,117 @@ func (m *Manager) recordAvailabilityNeutralResult(ctx context.Context, result Re
 
 	m.hook.OnResult(ctx, result)
 	m.publishErrorEvent(result, authSnapshot)
+}
+
+// applySlowResponseCooldownLocked cools a provider+model for a fixed duration
+// when the configured slow-response cooldown is enabled and the execution took
+// longer than the threshold. It runs after applyCredentialResult has handled
+// the ordinary outcome so the slow cooldown layers on top without touching the
+// failure counters or exponential backoff. It returns true when it changed the
+// cooldown state. Callers must hold m.mu.
+func (m *Manager) applySlowResponseCooldownLocked(ctx context.Context, auth *Auth, result Result, modelKey string, now time.Time) bool {
+	if m == nil || auth == nil || result.stateOnly || modelKey == "" {
+		return false
+	}
+	enabled, threshold, cooldown, skipSingleCandidate := slowResponseCooldownPolicy()
+	if !enabled || result.Duration <= threshold {
+		return false
+	}
+	if auth.Disabled || auth.Status == StatusDisabled {
+		return false
+	}
+	if result.SkipQuotaObservation {
+		// Count-tokens executions are not generation traffic.
+		return false
+	}
+	if skipSingleCandidate && !m.hasOtherAvailableRouteModelCandidate(ctx, auth, result.RouteModel, result.Model, modelKey, now) {
+		return false
+	}
+	state := ensureModelState(auth, modelKey)
+	if state == nil {
+		return false
+	}
+	until := now.Add(cooldown)
+	if until.After(state.NextRetryAfter) {
+		state.NextRetryAfter = until
+	}
+	if until.After(state.nonQuotaCooldownUntil) {
+		state.nonQuotaCooldownUntil = until
+	}
+	if until.After(state.nonCapacityCooldownUntil) {
+		state.nonCapacityCooldownUntil = until
+	}
+	if until.After(state.nonAuthNonQuotaCooldownUntil) {
+		state.nonAuthNonQuotaCooldownUntil = until
+	}
+	if until.After(state.nonAuthNonCapacityCooldownUntil) {
+		state.nonAuthNonCapacityCooldownUntil = until
+	}
+	if state.Status != StatusDisabled {
+		state.Status = StatusError
+	}
+	state.Unavailable = true
+	state.UpdatedAt = now
+	state.cooldownRecordedSeq = m.currentExecutionSeq()
+	// Keep the real upstream error when the slow execution also failed; only a
+	// response without its own error gets the slow-response reason. The
+	// credential-level error is left untouched so a slow success never masks
+	// another credential's failure.
+	if state.LastError == nil {
+		state.LastError = &Error{Code: ErrorCodeSlowResponse, Message: "slow response cooldown", Retryable: true}
+		state.StatusMessage = state.LastError.Message
+	}
+	updateAggregatedAvailability(auth, now)
+	return true
+}
+
+// hasOtherAvailableRouteModelCandidate reports whether another auth can serve
+// the same provider+model after this result. It is used to protect a provider
+// whose only candidate would otherwise be cooled and leave the route without
+// any usable credential.
+func (m *Manager) hasOtherAvailableRouteModelCandidate(ctx context.Context, auth *Auth, routeModel, resultModel, modelKey string, now time.Time) bool {
+	if m == nil || auth == nil {
+		return true
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	route := strings.TrimSpace(routeModel)
+	if route == "" {
+		route = strings.TrimSpace(resultModel)
+	}
+	if route == "" {
+		route = strings.TrimSpace(modelKey)
+	}
+	provider := effectiveProviderKey(auth)
+	if route == "" || provider == "" {
+		return true
+	}
+	// Callers hold m.mu for the whole decision, so the candidates are read
+	// directly; the helpers below read auth state without taking that lock.
+	others := make([]*Auth, 0, len(m.auths))
+	for id, candidate := range m.auths {
+		if candidate == nil || id == auth.ID || candidate.Disabled || candidate.Status == StatusDisabled {
+			continue
+		}
+		if effectiveProviderKey(candidate) != provider {
+			continue
+		}
+		others = append(others, candidate)
+	}
+	if len(others) == 0 {
+		return false
+	}
+	for _, candidate := range others {
+		if !m.AuthSupportsRouteModel(candidate, route) {
+			continue
+		}
+		blocked, _, _ := m.isAuthBlockedForRouteModel(ctx, candidate, route, now)
+		if !blocked {
+			return true
+		}
+	}
+	return false
 }
 
 func modelStateKey(auth *Auth, model string) string {

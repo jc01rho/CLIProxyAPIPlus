@@ -416,19 +416,23 @@ func TestBuildConfigChangeDetails_FlagsAndKeys(t *testing.T) {
 	oldPoolEnabled := false
 	newPoolEnabled := true
 	oldCfg := &config.Config{
-		Port:                          1000,
-		AuthDir:                       "/old",
-		Debug:                         false,
-		LoggingToFile:                 false,
-		UsageStatisticsEnabled:        false,
-		DisableCooling:                false,
-		SaveCooldownStatus:            false,
-		TransientErrorCooldownSeconds: 0,
-		RequestRetry:                  1,
-		MaxRetryCredentials:           1,
-		MaxRetryInterval:              1,
-		WebsocketAuth:                 false,
-		QuotaExceeded:                 config.QuotaExceeded{SwitchProject: false, SwitchPreviewModel: false, AntigravityCredits: false},
+		Port:                                    1000,
+		AuthDir:                                 "/old",
+		Debug:                                   false,
+		LoggingToFile:                           false,
+		UsageStatisticsEnabled:                  false,
+		DisableCooling:                          false,
+		SaveCooldownStatus:                      false,
+		TransientErrorCooldownSeconds:           0,
+		SlowResponseCooldownEnabled:             false,
+		SlowResponseCooldownThresholdSeconds:    100,
+		SlowResponseCooldownSeconds:             60,
+		SlowResponseCooldownSkipSingleCandidate: true,
+		RequestRetry:                            1,
+		MaxRetryCredentials:                     1,
+		MaxRetryInterval:                        1,
+		WebsocketAuth:                           false,
+		QuotaExceeded:                           config.QuotaExceeded{SwitchProject: false, SwitchPreviewModel: false, AntigravityCredits: false},
 		Antigravity: config.AntigravityConfig{
 			SensitiveWords: []string{"old-word"},
 			ConnectionPool: config.AntigravityConnectionPoolConfig{
@@ -448,19 +452,23 @@ func TestBuildConfigChangeDetails_FlagsAndKeys(t *testing.T) {
 		},
 	}
 	newCfg := &config.Config{
-		Port:                          2000,
-		AuthDir:                       "/new",
-		Debug:                         true,
-		LoggingToFile:                 true,
-		UsageStatisticsEnabled:        true,
-		DisableCooling:                true,
-		SaveCooldownStatus:            true,
-		TransientErrorCooldownSeconds: -1,
-		RequestRetry:                  2,
-		MaxRetryCredentials:           3,
-		MaxRetryInterval:              3,
-		WebsocketAuth:                 true,
-		QuotaExceeded:                 config.QuotaExceeded{SwitchProject: true, SwitchPreviewModel: true, AntigravityCredits: true},
+		Port:                                    2000,
+		AuthDir:                                 "/new",
+		Debug:                                   true,
+		LoggingToFile:                           true,
+		UsageStatisticsEnabled:                  true,
+		DisableCooling:                          true,
+		SaveCooldownStatus:                      true,
+		TransientErrorCooldownSeconds:           -1,
+		SlowResponseCooldownEnabled:             true,
+		SlowResponseCooldownThresholdSeconds:    30,
+		SlowResponseCooldownSeconds:             15,
+		SlowResponseCooldownSkipSingleCandidate: false,
+		RequestRetry:                            2,
+		MaxRetryCredentials:                     3,
+		MaxRetryInterval:                        3,
+		WebsocketAuth:                           true,
+		QuotaExceeded:                           config.QuotaExceeded{SwitchProject: true, SwitchPreviewModel: true, AntigravityCredits: true},
 		Antigravity: config.AntigravityConfig{
 			SensitiveWords: []string{"new-word-1", "new-word-2"},
 			ConnectionPool: config.AntigravityConnectionPoolConfig{
@@ -500,6 +508,10 @@ func TestBuildConfigChangeDetails_FlagsAndKeys(t *testing.T) {
 	details := BuildConfigChangeDetails(oldCfg, newCfg)
 	expectContains(t, details, "debug: false -> true")
 	expectContains(t, details, "logging-to-file: false -> true")
+	expectContains(t, details, "slow-response-cooldown-enabled: false -> true")
+	expectContains(t, details, "slow-response-cooldown-threshold-seconds: 100 -> 30")
+	expectContains(t, details, "slow-response-cooldown-seconds: 60 -> 15")
+	expectContains(t, details, "slow-response-cooldown-skip-single-candidate: true -> false")
 	expectContains(t, details, "usage-statistics-enabled: false -> true")
 	expectContains(t, details, "disable-cooling: false -> true")
 	expectContains(t, details, "save-cooldown-status: false -> true")
@@ -534,19 +546,23 @@ func TestBuildConfigChangeDetails_FlagsAndKeys(t *testing.T) {
 
 func TestBuildConfigChangeDetails_AllBranches(t *testing.T) {
 	oldCfg := &config.Config{
-		Port:                          1,
-		AuthDir:                       "/a",
-		Debug:                         false,
-		LoggingToFile:                 false,
-		UsageStatisticsEnabled:        false,
-		DisableCooling:                false,
-		SaveCooldownStatus:            false,
-		TransientErrorCooldownSeconds: 0,
-		RequestRetry:                  1,
-		MaxRetryCredentials:           1,
-		MaxRetryInterval:              1,
-		WebsocketAuth:                 false,
-		QuotaExceeded:                 config.QuotaExceeded{SwitchProject: false, SwitchPreviewModel: false, AntigravityCredits: false},
+		Port:                                    1,
+		AuthDir:                                 "/a",
+		Debug:                                   false,
+		LoggingToFile:                           false,
+		UsageStatisticsEnabled:                  false,
+		DisableCooling:                          false,
+		SaveCooldownStatus:                      false,
+		TransientErrorCooldownSeconds:           0,
+		SlowResponseCooldownEnabled:             false,
+		SlowResponseCooldownThresholdSeconds:    100,
+		SlowResponseCooldownSeconds:             60,
+		SlowResponseCooldownSkipSingleCandidate: true,
+		RequestRetry:                            1,
+		MaxRetryCredentials:                     1,
+		MaxRetryInterval:                        1,
+		WebsocketAuth:                           false,
+		QuotaExceeded:                           config.QuotaExceeded{SwitchProject: false, SwitchPreviewModel: false, AntigravityCredits: false},
 		GeminiKey: []config.GeminiKey{
 			{APIKey: "g-old", BaseURL: "http://g-old", ProxyURL: "http://gp-old", Headers: map[string]string{"A": "1"}},
 		},
@@ -583,19 +599,23 @@ func TestBuildConfigChangeDetails_AllBranches(t *testing.T) {
 		},
 	}
 	newCfg := &config.Config{
-		Port:                          2,
-		AuthDir:                       "/b",
-		Debug:                         true,
-		LoggingToFile:                 true,
-		UsageStatisticsEnabled:        true,
-		DisableCooling:                true,
-		SaveCooldownStatus:            true,
-		TransientErrorCooldownSeconds: -1,
-		RequestRetry:                  2,
-		MaxRetryCredentials:           3,
-		MaxRetryInterval:              3,
-		WebsocketAuth:                 true,
-		QuotaExceeded:                 config.QuotaExceeded{SwitchProject: true, SwitchPreviewModel: true, AntigravityCredits: true},
+		Port:                                    2,
+		AuthDir:                                 "/b",
+		Debug:                                   true,
+		LoggingToFile:                           true,
+		UsageStatisticsEnabled:                  true,
+		DisableCooling:                          true,
+		SaveCooldownStatus:                      true,
+		TransientErrorCooldownSeconds:           -1,
+		SlowResponseCooldownEnabled:             true,
+		SlowResponseCooldownThresholdSeconds:    30,
+		SlowResponseCooldownSeconds:             15,
+		SlowResponseCooldownSkipSingleCandidate: false,
+		RequestRetry:                            2,
+		MaxRetryCredentials:                     3,
+		MaxRetryInterval:                        3,
+		WebsocketAuth:                           true,
+		QuotaExceeded:                           config.QuotaExceeded{SwitchProject: true, SwitchPreviewModel: true, AntigravityCredits: true},
 		GeminiKey: []config.GeminiKey{
 			{APIKey: "g-new", BaseURL: "http://g-new", ProxyURL: "http://gp-new", Headers: map[string]string{"A": "2"}, ExcludedModels: []string{"x", "y"}},
 		},
