@@ -11,6 +11,8 @@
 
 English | [中文](README_CN.md) | [日本語](README_JA.md) | [한국어](README_KO.md)
 
+**Sponsored by [howtofix.id](https://howtofix.id)**
+
 </div>
 
 ## Why this fork
