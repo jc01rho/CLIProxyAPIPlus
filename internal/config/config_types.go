@@ -1935,8 +1935,8 @@ type OpenAICompatibility struct {
 	// Nil or a negative value means "use the global request-retry". 0 disables additional retry rounds.
 	RequestRetry *int `yaml:"request-retry,omitempty" json:"request-retry,omitempty"`
 
-	// MaxConcurrency caps how many requests may be in flight to this provider
-	// at once. Zero or negative means unlimited. When the cap is reached the
+	// MaxConcurrency caps how many requests may be in flight at once through each
+	// API key of this provider; every key has its own count. Zero or negative means unlimited. When the cap is reached the
 	// request is not queued: selection moves on to another credential or
 	// provider serving the same model.
 	MaxConcurrency int `yaml:"max-concurrency,omitempty" json:"max-concurrency,omitempty"`

@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
@@ -20,12 +21,15 @@ type providerConcurrencyGate struct {
 	inflight map[providerConcurrencyKey]int64
 }
 
-// providerConcurrencyKey identifies a provider entry by name and base URL, not
-// by position, so entries sharing a display name (or having none) keep separate
-// slots and a config reload that reorders entries does not mix up in-flight counts.
+// providerConcurrencyKey identifies one API key of a provider entry. The entry
+// is matched by name and base URL, not by position, so entries sharing a display
+// name (or having none) keep separate slots and a config reload that reorders
+// entries does not mix up in-flight counts. Each API key gets its own count; the
+// key is stored only as a hash.
 type providerConcurrencyKey struct {
-	name    string
-	baseURL string
+	name       string
+	baseURL    string
+	apiKeyHash [sha256.Size]byte
 }
 
 func newProviderConcurrencyGate() *providerConcurrencyGate {
@@ -130,7 +134,9 @@ func (m *Manager) providerConcurrencyCap(auth *Auth) (providerConcurrencyKey, st
 	if entry == nil || entry.MaxConcurrency <= 0 {
 		return providerConcurrencyKey{}, "", 0
 	}
-	return providerConcurrencyKeyFor(entry), providerConcurrencyName(entry), entry.MaxConcurrency
+	key := providerConcurrencyKeyFor(entry)
+	key.apiKeyHash = sha256.Sum256([]byte(strings.TrimSpace(auth.Attributes["api_key"])))
+	return key, providerConcurrencyName(entry), entry.MaxConcurrency
 }
 
 // providerConcurrencyKeyFor folds case only where URLs are case-insensitive

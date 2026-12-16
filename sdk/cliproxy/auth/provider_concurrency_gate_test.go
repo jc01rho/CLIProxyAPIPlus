@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
@@ -17,7 +18,7 @@ import (
 	logtest "github.com/sirupsen/logrus/hooks/test"
 )
 
-var gateTestKey = providerConcurrencyKey{name: "pool"}
+var gateTestKey = providerConcurrencyKey{name: "pool", apiKeyHash: sha256.Sum256([]byte("test-key"))}
 
 type gateTestExecutor struct {
 	entered     chan struct{}
@@ -379,7 +380,7 @@ func TestProviderConcurrencyCapFailsOverToAnotherProvider(t *testing.T) {
 	if err := awaitGateResult(t, held, "held request"); err != nil {
 		t.Fatalf("held request error = %v", err)
 	}
-	if got := m.providerConcurrencyGate.inFlight(providerConcurrencyKey{name: "capped"}); got != 0 {
+	if got := m.providerConcurrencyGate.inFlight(providerConcurrencyKey{name: "capped", apiKeyHash: sha256.Sum256([]byte("test-key"))}); got != 0 {
 		t.Fatalf("capped in-flight after release = %d, want 0", got)
 	}
 }
@@ -458,19 +459,25 @@ func TestWrapStreamResultReleaseFreesOnCancelBeforeUpstreamEnds(t *testing.T) {
 	drainGateTestStream(t, out.Chunks)
 }
 
-func TestProviderConcurrencyCapSharedAcrossKeysOfOneProvider(t *testing.T) {
+func TestProviderConcurrencyCapCountsEachKeySeparately(t *testing.T) {
 	exec := newGateTestExecutor(t)
 	provider := gateTestProvider("pool", 1)
 	m := newGateTestManagerWithProviders(t, exec, provider)
 	registerGateTestKey(t, m, 0, provider, "second-key")
 
+	// A cap of 1 per key lets one request run on each of the two keys; a
+	// request landing on the full key fails over to the other one.
 	first := startGateTestRequest(m)
 	awaitUpstreamEntry(t, exec, first, "first request")
-	awaitRefused(t, exec, startGateTestRequest(m), "request on the other key")
+	second := startGateTestRequest(m)
+	awaitUpstreamEntry(t, exec, second, "request on the other key")
+	awaitRefused(t, exec, startGateTestRequest(m), "request with both keys full")
 
 	exec.unblock()
-	if err := awaitGateResult(t, first, "first request"); err != nil {
-		t.Fatalf("first request error = %v", err)
+	for name, done := range map[string]<-chan error{"first request": first, "second request": second} {
+		if err := awaitGateResult(t, done, name); err != nil {
+			t.Fatalf("%s error = %v", name, err)
+		}
 	}
 }
 
