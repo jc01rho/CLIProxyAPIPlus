@@ -55,6 +55,10 @@ CLIProxyAPIPlus/AGENTS.md · CLIProxyAPIPlus/internal/AGENTS.md · CLIProxyAPIPl
 
 - **CLIProxyAPIPlus v7.1.28-1**: Token usage logging, gpt-5.5 restore for codex free tier. **v7.1.27-1**: Mistral base_url /v1 suffix stripping fix. **v7.1.25-2**: Mistral standalone provider, management API key CRUD, TTFT tracking, service tier usage, cache token reporting. **v7.1.23-8**: CommandCode null content block fix (400 BAD_REQUEST on tool-heavy conversations). **Management Center v1.14.0-9**, **cpa-usage-keeper v1.8.6-1**.
 
+## Shared Credential Logic
+- Implement shared credential rules once in CLIProxyAPI and expose them through its public SDK. CLIProxyAPIHome must call the SDK directly and keep only project-specific logic, such as persistence and cluster scheduling.
+- Verify that CLIProxyAPIHome inherits compatible rule changes for existing providers by updating only the CLIProxyAPI dependency in `go.mod`.
+
 ## Code Conventions
 
 - Keep changes small and simple (KISS). Comments in English only; if editing code that already has non-English comments, translate them to English. For user-visible strings, keep the existing language. New Markdown docs should be in English unless the file is explicitly language-specific.

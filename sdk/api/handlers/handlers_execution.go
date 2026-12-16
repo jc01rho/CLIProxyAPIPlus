@@ -66,7 +66,7 @@ func (h *BaseAPIHandler) executeWithAuthManagerFormats(ctx context.Context, entr
 		routeDecision = h.applyModelRouter(ctx, entryProtocol, modelName, rawJSON, false, alt, execOptions)
 	}
 	responseProtocol := modelExecutionResponseProtocol(entryProtocol, exitProtocol)
-	if errMsg := validateNativeInteractionsExecution(entryProtocol, execOptions, routeDecision); errMsg != nil {
+	if errMsg := validateForcedProviderRoute(entryProtocol, execOptions, routeDecision); errMsg != nil {
 		return nil, nil, errMsg
 	}
 	if routeDecision.ExecutorPluginID != "" {
@@ -138,7 +138,7 @@ func (h *BaseAPIHandler) executeWithAuthManagerFormats(ctx context.Context, entr
 		return nil, nil, errGrant
 	}
 	if grant != nil {
-		if errMsg := validateNativeInteractionsExecution(entryProtocol, execOptions, modelRouteDecision{ExecutorPluginID: grant.Plugin}); errMsg != nil {
+		if errMsg := validateForcedProviderRoute(entryProtocol, execOptions, modelRouteDecision{ExecutorPluginID: grant.Plugin}); errMsg != nil {
 			lifecycle.completeError(ctx, errMsg)
 			return nil, nil, errMsg
 		}
