@@ -39,3 +39,18 @@ func TestGuardNotTrippedByDoneInjection(t *testing.T) {
 		t.Fatalf("terminal event missing:\n%s", body)
 	}
 }
+
+func TestGuardSyntheticFailureUsesNextSequence(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	guard := &responsesTerminalGuard{strict: true}
+	guard.write(c, [][]byte{[]byte("event: response.in_progress\ndata: {\"type\":\"response.in_progress\",\"sequence_number\":3}\n\n")})
+
+	guard.ensure(c, "upstream closed")
+
+	_, failure, found := strings.Cut(rec.Body.String(), "event: response.failed\ndata: ")
+	if !found || !strings.Contains(strings.SplitN(failure, "\n", 2)[0], `"sequence_number":4`) {
+		t.Fatalf("synthetic failure did not use the next sequence: %q", rec.Body.String())
+	}
+}
