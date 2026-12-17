@@ -68,19 +68,27 @@ func (g *responsesTerminalGuard) ensure(c *gin.Context, reason string) {
 }
 
 // responsesOutputIsTerminal reports whether converter output carries a
-// terminal response event.
+// terminal response event. Only the SSE event name or the payload type
+// counts; the same words inside assistant text must not.
 func responsesOutputIsTerminal(out []byte) bool {
-	for _, name := range [][]byte{
-		[]byte("response.completed"),
-		[]byte("response.incomplete"),
-		[]byte("response.failed"),
-		[]byte("response.error"),
-	} {
-		if bytes.Contains(out, name) {
+	if bytes.HasPrefix(out, []byte("event: error")) {
+		return true
+	}
+	for _, line := range bytes.Split(out, []byte("\n")) {
+		if name, ok := bytes.CutPrefix(line, []byte("event:")); ok {
+			switch string(bytes.TrimSpace(name)) {
+			case "response.completed", "response.incomplete", "response.failed", "response.error":
+				return true
+			}
+		}
+	}
+	if _, payload, ok := bytes.Cut(out, []byte("\ndata: ")); ok {
+		switch ojson.GetBytes(bytes.TrimSpace(payload), "type").String() {
+		case "response.completed", "response.incomplete", "response.failed", "response.error", "error":
 			return true
 		}
 	}
-	return bytes.HasPrefix(out, []byte("event: error"))
+	return false
 }
 
 // handlersBuildResponsesErrorBody renders the error payload body.

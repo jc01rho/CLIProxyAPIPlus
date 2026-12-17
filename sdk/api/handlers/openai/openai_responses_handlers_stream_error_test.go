@@ -887,7 +887,7 @@ func TestForwardChatAsResponsesStreamPreservesStrictClientSequence(t *testing.T)
 	}
 }
 
-func TestForwardChatAsResponsesStreamDoesNotFailAfterCompleted(t *testing.T) {
+func TestForwardChatAsResponsesStreamFailsAfterNonTerminalOutput(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	h := NewOpenAIResponsesAPIHandler(handlers.NewBaseAPIHandlers(&sdkconfig.SDKConfig{}, nil))
 	recorder := httptest.NewRecorder()
@@ -895,7 +895,7 @@ func TestForwardChatAsResponsesStreamDoesNotFailAfterCompleted(t *testing.T) {
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 	c.Request.Header.Set("User-Agent", "omo/1.0")
 	guard := newResponsesTerminalGuard(c)
-	guard.write(c, [][]byte{[]byte("event: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":1}\n\n")})
+	guard.write(c, [][]byte{[]byte("event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"sequence_number\":1,\"delta\":\"The event is response.completed\"}\n\n")})
 	data := make(chan []byte)
 	errs := make(chan *interfaces.ErrorMessage, 1)
 	errs <- &interfaces.ErrorMessage{Error: errors.New("late upstream failure")}
@@ -904,8 +904,8 @@ func TestForwardChatAsResponsesStreamDoesNotFailAfterCompleted(t *testing.T) {
 
 	h.forwardChatAsResponsesStream(c, c.Writer.(http.Flusher), func(error) {}, data, errs, context.Background(), "model", nil, &param, guard)
 
-	if strings.Contains(recorder.Body.String(), "event: response.failed") {
-		t.Fatalf("terminal failure followed completion: %q", recorder.Body.String())
+	if !strings.Contains(recorder.Body.String(), "event: response.failed") {
+		t.Fatalf("terminal failure missing after non-terminal output mentioning response.completed: %q", recorder.Body.String())
 	}
 }
 
