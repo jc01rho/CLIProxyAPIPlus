@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
 )
 
@@ -16,7 +17,8 @@ import (
 // closes before the converter starts, would leave the stream unterminated.
 // Clients then report that the stream ended before a terminal response event.
 type responsesTerminalGuard struct {
-	emitted bool
+	emitted      bool
+	nextSequence int
 	// strict selects a response.failed terminal event over a bare error event.
 	// The Responses API defines response.completed, response.incomplete and
 	// response.failed as the terminal events; a plain error event is an
@@ -25,8 +27,8 @@ type responsesTerminalGuard struct {
 }
 
 // newResponsesTerminalGuard builds a guard tuned to the calling client.
-func newResponsesTerminalGuard(c *gin.Context) *responsesTerminalGuard {
-	return &responsesTerminalGuard{strict: isOmoClientRequest(c)}
+func newResponsesTerminalGuard(c *gin.Context, extraUserAgents ...string) *responsesTerminalGuard {
+	return &responsesTerminalGuard{strict: isOmoClientRequest(c) || isCodexResponsesClientRequest(c, extraUserAgents...)}
 }
 
 // write forwards converter output and records any terminal event it carries.
@@ -37,6 +39,11 @@ func (g *responsesTerminalGuard) write(c *gin.Context, outputs [][]byte) {
 		}
 		if responsesOutputIsTerminal(out) {
 			g.emitted = true
+		}
+		if _, payload, ok := bytes.Cut(out, []byte("\ndata: ")); ok {
+			if seq := ojson.GetBytes(bytes.TrimSpace(payload), "sequence_number"); seq.Exists() {
+				g.nextSequence = int(seq.Int()) + 1
+			}
 		}
 		if bytes.HasPrefix(out, []byte("event:")) {
 			_, _ = c.Writer.Write([]byte("\n"))
@@ -54,36 +61,44 @@ func (g *responsesTerminalGuard) ensure(c *gin.Context, reason string) {
 	}
 	g.emitted = true
 	if g.strict {
-		_, _ = fmt.Fprintf(c.Writer, "\nevent: response.failed\ndata: %s\n\n", buildResponsesFailedBody(reason))
+		_, _ = fmt.Fprintf(c.Writer, "\nevent: response.failed\ndata: %s\n\n", buildResponsesFailedBody(reason, g.nextSequence))
 		return
 	}
-	_, _ = fmt.Fprintf(c.Writer, "\nevent: error\ndata: %s\n\n", handlersBuildResponsesErrorBody(reason))
+	_, _ = fmt.Fprintf(c.Writer, "\nevent: error\ndata: %s\n\n", handlersBuildResponsesErrorBody(reason, g.nextSequence))
 }
 
 // responsesOutputIsTerminal reports whether converter output carries a
-// terminal response event.
+// terminal response event. Only the SSE event name or the payload type
+// counts; the same words inside assistant text must not.
 func responsesOutputIsTerminal(out []byte) bool {
-	for _, name := range [][]byte{
-		[]byte("response.completed"),
-		[]byte("response.incomplete"),
-		[]byte("response.failed"),
-		[]byte("response.error"),
-	} {
-		if bytes.Contains(out, name) {
+	if bytes.HasPrefix(out, []byte("event: error")) {
+		return true
+	}
+	for _, line := range bytes.Split(out, []byte("\n")) {
+		if name, ok := bytes.CutPrefix(line, []byte("event:")); ok {
+			switch string(bytes.TrimSpace(name)) {
+			case "response.completed", "response.incomplete", "response.failed", "response.error":
+				return true
+			}
+		}
+	}
+	if _, payload, ok := bytes.Cut(out, []byte("\ndata: ")); ok {
+		switch ojson.GetBytes(bytes.TrimSpace(payload), "type").String() {
+		case "response.completed", "response.incomplete", "response.failed", "response.error", "error":
 			return true
 		}
 	}
-	return bytes.HasPrefix(out, []byte("event: error"))
+	return false
 }
 
 // handlersBuildResponsesErrorBody renders the error payload body.
-func handlersBuildResponsesErrorBody(reason string) string {
-	return fmt.Sprintf(`{"type":"error","sequence_number":0,"code":%d,"message":%q}`, http.StatusBadGateway, reason)
+func handlersBuildResponsesErrorBody(reason string, sequence int) string {
+	return fmt.Sprintf(`{"type":"error","sequence_number":%d,"code":%d,"message":%q}`, sequence, http.StatusBadGateway, reason)
 }
 
 // buildResponsesFailedBody renders a response.failed payload.
-func buildResponsesFailedBody(reason string) string {
+func buildResponsesFailedBody(reason string, sequence int) string {
 	return fmt.Sprintf(
-		`{"type":"response.failed","sequence_number":0,"response":{"object":"response","status":"failed","error":{"code":"upstream_error","message":%q}}}`,
-		reason)
+		`{"type":"response.failed","sequence_number":%d,"response":{"object":"response","status":"failed","error":{"code":"upstream_error","message":%q}}}`,
+		sequence, reason)
 }

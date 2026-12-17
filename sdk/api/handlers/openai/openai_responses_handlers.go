@@ -22,6 +22,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/client/codex/optimize-multi-agent-v2"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/clienterror"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/codexvideo"
+	internalconfig "github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	. "github.com/router-for-me/CLIProxyAPI/v8/internal/constant"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/httpwire"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/interfaces"
@@ -30,6 +31,7 @@ import (
 	responsesconverter "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/openai/openai/responses"
 	sdkaccess "github.com/router-for-me/CLIProxyAPI/v8/sdk/access"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
+	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
 )
 
@@ -932,6 +934,7 @@ func (h *OpenAIResponsesAPIHandler) prepareCodexMultiAgentV2ToolsDoc(c *gin.Cont
 		requestHeaders,
 		cfg.Client.Codex.OptimizeMultiAgentV2,
 		homeEnabled,
+		cfg.Client.Codex.ExtraUserAgents...,
 	)
 	if prepared && c != nil {
 		c.Set(multiagentv2.CodexMultiAgentV2ToolsPreparedContextKey, true)
@@ -1212,7 +1215,7 @@ func (h *OpenAIResponsesAPIHandler) handleStreamingResponse(c *gin.Context, rawJ
 	waitKeepAliveC, canWriteWaitKeepAlive, stopWaitKeepAlive := h.StartContinuityWaitKeepAliveForPeek(c, keepAliveC)
 	defer stopWaitKeepAlive()
 
-	isCodexClient := isCodexResponsesClientRequest(c)
+	isCodexClient := isCodexResponsesClientRequest(c, coreauth.CodexExtraUserAgentsFromContext(cliCtx)...)
 	failureEvent := "error"
 	if isCodexClient {
 		failureEvent = "response.failed"
@@ -1377,7 +1380,7 @@ func (h *OpenAIResponsesAPIHandler) handleStreamingResponseViaChat(c *gin.Contex
 	cliCtx, cliCancel := h.GetContextWithCancel(h, c, context.Background())
 	dataChan, upstreamHeaders, errChan := h.ExecuteStreamWithAuthManager(cliCtx, OpenAI, modelName, chatJSON, "")
 	var param any
-	guard := newResponsesTerminalGuard(c)
+	guard := newResponsesTerminalGuard(c, coreauth.CodexExtraUserAgentsFromContext(cliCtx)...)
 
 	setSSEHeaders := func() {
 		c.Header("Content-Type", "text/event-stream")
@@ -1438,7 +1441,7 @@ func (h *OpenAIResponsesAPIHandler) forwardChatAsResponsesStream(c *gin.Context,
 			guard.write(c, responsesconverter.ConvertOpenAIChatCompletionsResponseToOpenAIResponses(ctx, modelName, originalResponsesJSON, originalResponsesJSON, chunk, param))
 		},
 		WriteTerminalError: func(errMsg *interfaces.ErrorMessage) {
-			if errMsg == nil {
+			if errMsg == nil || guard.emitted {
 				return
 			}
 			status := http.StatusInternalServerError
@@ -1449,8 +1452,18 @@ func (h *OpenAIResponsesAPIHandler) forwardChatAsResponsesStream(c *gin.Context,
 			if errMsg.Error != nil && errMsg.Error.Error() != "" {
 				errText = errMsg.Error.Error()
 			}
-			body := handlers.BuildErrorResponseBody(status, errText)
-			_, _ = fmt.Fprintf(c.Writer, "\nevent: error\ndata: %s\n\n", string(body))
+			if guard.strict {
+				if ojson.Valid(errText) {
+					errorDoc := ojson.NewDocString(errText)
+					_ = errorDoc.Delete("sequence_number")
+					errText = errorDoc.String()
+				}
+				body := handlers.BuildOpenAIResponsesStreamFailedChunk(status, errText, guard.nextSequence)
+				_, _ = fmt.Fprintf(c.Writer, "\nevent: response.failed\ndata: %s\n\n", string(body))
+			} else {
+				body := handlers.BuildErrorResponseBody(status, errText)
+				_, _ = fmt.Fprintf(c.Writer, "\nevent: error\ndata: %s\n\n", string(body))
+			}
 			guard.emitted = true
 		},
 		WriteDone: func() {
@@ -1474,13 +1487,24 @@ func (h *OpenAIResponsesAPIHandler) forwardChatAsResponsesStream(c *gin.Context,
 	})
 }
 
+func (h *OpenAIResponsesAPIHandler) codexExtraUserAgents() []string {
+	if h == nil {
+		return nil
+	}
+	if cfg := h.CurrentConfig(); cfg != nil {
+		return cfg.Client.Codex.ExtraUserAgents
+	}
+	return nil
+}
+
 // isCodexResponsesClientRequest reports whether the request originates from a Codex client,
-// including launches with a custom originator that still send Codex-specific headers.
-func isCodexResponsesClientRequest(c *gin.Context) bool {
+// including configured extra User-Agents or launches with a custom originator that still
+// send Codex-specific headers.
+func isCodexResponsesClientRequest(c *gin.Context, extraUserAgents ...string) bool {
 	if c == nil || c.Request == nil {
 		return false
 	}
-	if multiagentv2.IsCodexClientUserAgent(c.GetHeader("User-Agent")) {
+	if multiagentv2.IsCodexClientUserAgent(c.GetHeader("User-Agent"), extraUserAgents...) {
 		return true
 	}
 
@@ -1488,7 +1512,7 @@ func isCodexResponsesClientRequest(c *gin.Context) bool {
 	case "codex desktop", "codex-tui", "codex_cli_rs":
 		return true
 	default:
-		if strings.HasPrefix(originator, "codex desktop/") || strings.HasPrefix(originator, "codex-tui/") || strings.HasPrefix(originator, "codex_cli_rs/") {
+		if strings.HasPrefix(originator, "codex desktop/") || strings.HasPrefix(originator, "codex-tui/") || strings.HasPrefix(originator, "codex_cli_rs/") || internalconfig.MatchCodexExtraOriginator(originator, extraUserAgents) {
 			return true
 		}
 	}
@@ -1670,12 +1694,14 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesStream(c *gin.Context, flush
 	if framer == nil {
 		framer = &responsesSSEFramer{}
 	}
-	if isCodexResponsesClientRequest(c) {
-		framer.failureEvent = "response.failed"
-		framer.isCodexClient = true
-	} else {
-		framer.failureEvent = "error"
-		framer.isCodexClient = false
+	if framer.failureEvent == "" {
+		if isCodexResponsesClientRequest(c, h.codexExtraUserAgents()...) {
+			framer.failureEvent = "response.failed"
+			framer.isCodexClient = true
+		} else {
+			framer.failureEvent = "error"
+			framer.isCodexClient = false
+		}
 	}
 	// Initial frames have already been written and flushed by the caller.
 	if framer.writeErr != nil {
@@ -1710,7 +1736,7 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesStream(c *gin.Context, flush
 		if origSeq := ojson.Get(errText, "sequence_number"); origSeq.Exists() {
 			seq = int(origSeq.Int())
 		}
-		if isCodexResponsesClientRequest(c) {
+		if framer.isCodexClient {
 			chunk := handlers.BuildOpenAIResponsesStreamFailedChunk(status, errText, seq)
 			_, _ = fmt.Fprintf(c.Writer, "\nevent: response.failed\ndata: %s\n\n", string(chunk))
 			return
