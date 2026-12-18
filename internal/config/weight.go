@@ -184,6 +184,9 @@ func (cfg *Config) ValidateCredentialWeights() error {
 	}
 
 	for providerIndex := range cfg.MinimaxKey {
+		if errValidate := ValidateCredentialWeight(cfg.MinimaxKey[providerIndex].Weight); errValidate != nil {
+			return fmt.Errorf("minimax-api-key[%d].weight: %w", providerIndex, errValidate)
+		}
 		for keyIndex := range cfg.MinimaxKey[providerIndex].APIKeyEntries {
 			weight := cfg.MinimaxKey[providerIndex].APIKeyEntries[keyIndex].Weight
 			if errValidate := ValidateCredentialWeight(weight); errValidate != nil {

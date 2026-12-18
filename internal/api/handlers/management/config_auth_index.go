@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/watcher/synthesizer"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	"gopkg.in/yaml.v3"
@@ -983,10 +984,19 @@ func (h *Handler) minimaxKeysWithAuthIndex() []minimaxKeyWithAuthIndex {
 			response.APIKeyEntries = make([]openAICompatibilityAPIKeyWithAuthIndex, len(entry.APIKeyEntries))
 			for j := range entry.APIKeyEntries {
 				apiKeyEntry := entry.APIKeyEntries[j]
-				id, _ := idGen.Next("minimax:apikey", strings.TrimSpace(apiKeyEntry.APIKey), baseURL, strings.TrimSpace(apiKeyEntry.ProxyURL), prefix, config.FormatSortedHeaders(headers))
+				// Must match the synthesizer's ID inputs, including the per-key pool.
+				idParts := []string{strings.TrimSpace(apiKeyEntry.APIKey), baseURL, strings.TrimSpace(apiKeyEntry.ProxyURL), prefix, config.FormatSortedHeaders(headers)}
+				if poolID := config.FormatConnectionPoolDedupID(apiKeyEntry.ConnectionPool); poolID != "" {
+					idParts = append(idParts, poolID)
+				}
+				id, _ := idGen.Next("minimax:apikey", idParts...)
+				apiKeyEntry.APIKey = util.HideAPIKey(strings.TrimSpace(apiKeyEntry.APIKey))
 				response.APIKeyEntries[j] = openAICompatibilityAPIKeyWithAuthIndex{OpenAICompatibilityAPIKey: apiKeyEntry, AuthIndex: liveIndexByID[id]}
 			}
 		}
+		// Never return stored credentials; clients echo the masked form back and
+		// the write handlers map it to the stored key.
+		response.APIKey = util.HideAPIKey(strings.TrimSpace(entry.APIKey))
 		out[i] = response
 	}
 	return out
