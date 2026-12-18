@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
@@ -46,6 +47,11 @@ type OpenCodeModelsSummary struct {
 }
 
 type DeepAIModelsSummary struct {
+	hash  string
+	count int
+}
+
+type MinimaxModelsSummary struct {
 	hash  string
 	count int
 }
@@ -242,4 +248,51 @@ func SummarizeDeepAIModels(models []config.DeepAIModel) DeepAIModelsSummary {
 		}
 	})
 	return DeepAIModelsSummary{hash: hashJoined(keys), count: len(keys)}
+}
+
+// SummarizeMinimaxModels hashes Minimax model aliases for change detection.
+func SummarizeMinimaxModels(models []config.MinimaxModel) MinimaxModelsSummary {
+	if len(models) == 0 {
+		return MinimaxModelsSummary{}
+	}
+	keys := normalizeModelPairs(func(out func(key string)) {
+		for _, model := range models {
+			name := strings.TrimSpace(model.Name)
+			alias := strings.TrimSpace(model.Alias)
+			if name == "" && alias == "" {
+				continue
+			}
+			out(strings.ToLower(name) + "|" + strings.ToLower(alias))
+		}
+	})
+	return MinimaxModelsSummary{hash: hashJoined(keys), count: len(keys)}
+}
+
+type MinimaxCredentialEntriesSummary struct {
+	hash  string
+	count int
+}
+
+// SummarizeMinimaxCredentialEntries hashes nested api-key-entries for change
+// detection without exposing key material.
+func SummarizeMinimaxCredentialEntries(entries []config.OpenAICompatibilityAPIKey) MinimaxCredentialEntriesSummary {
+	if len(entries) == 0 {
+		return MinimaxCredentialEntriesSummary{}
+	}
+	keys := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		weight := ""
+		if entry.Weight != nil {
+			weight = strconv.Itoa(*entry.Weight)
+		}
+		pool := config.FormatConnectionPoolDedupID(entry.ConnectionPool)
+		keys = append(keys, strings.Join([]string{
+			strings.TrimSpace(entry.APIKey),
+			strings.TrimSpace(entry.ProxyURL),
+			weight,
+			strings.TrimSpace(entry.Comment),
+			pool,
+		}, "\x00"))
+	}
+	return MinimaxCredentialEntriesSummary{hash: hashJoined(keys), count: len(keys)}
 }

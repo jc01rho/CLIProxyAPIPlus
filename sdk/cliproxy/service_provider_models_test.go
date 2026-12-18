@@ -83,6 +83,7 @@ func TestRegisterModelsForAuth_AllStaticProviderCatalogsAppearInOpenAIList(t *te
 		{provider: "cursor", modelID: internalregistry.GetCursorModels()[0].ID},
 		{provider: "mistral", modelID: internalregistry.GetMistralModels()[0].ID},
 		{provider: "commandcode", modelID: internalregistry.GetCommandCodeModels()[0].ID},
+		{provider: "minimax", modelID: internalregistry.GetMinimaxModels()[0].ID},
 		{provider: "deepai", modelID: internalregistry.GetDeepAIModels()[0].ID},
 	}
 
@@ -251,4 +252,20 @@ func assertOpenAIModel(t *testing.T, models []map[string]any, want string) {
 		}
 	}
 	t.Fatalf("/v1/models source does not contain %q: %+v", want, models)
+}
+
+func TestResolveConfigMinimaxKeyMatchesNestedCredential(t *testing.T) {
+	service := &Service{cfg: &config.Config{MinimaxKey: []config.MinimaxKey{{
+		BaseURL:       "https://api.minimax.io/anthropic",
+		Models:        []config.MinimaxModel{{Name: "MiniMax-M4", Alias: "mm-visible"}},
+		APIKeyEntries: []config.OpenAICompatibilityAPIKey{{APIKey: "nested-a"}, {APIKey: "nested-b"}},
+	}}}}
+	auth := &coreauth.Auth{Provider: "minimax", Attributes: map[string]string{
+		coreauth.AttributeAPIKey: "nested-b",
+		"base_url":               "https://api.minimax.io/anthropic",
+	}}
+	entry := service.resolveConfigMinimaxKey(auth)
+	if entry == nil || len(entry.Models) != 1 || entry.Models[0].Alias != "mm-visible" {
+		t.Fatalf("resolved entry = %+v", entry)
+	}
 }

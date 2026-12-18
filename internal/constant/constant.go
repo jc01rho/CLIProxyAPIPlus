@@ -51,6 +51,9 @@ const (
 	// DeepAI represents the deepai.org reverse-proxy provider identifier.
 	DeepAI = "deepai"
 
+	// Minimax represents the MiniMax Anthropic-format API provider identifier.
+	Minimax = "minimax"
+
 	// Devin represents the Devin (Cognition) provider identifier.
 	Devin = "devin"
 

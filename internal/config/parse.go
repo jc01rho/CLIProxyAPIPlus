@@ -236,6 +236,9 @@ func (cfg *Config) sanitizeStartupConfig() error {
 	if errSanitize := cfg.SanitizeMimocodeKeys(); errSanitize != nil {
 		return errSanitize
 	}
+	if errSanitize := cfg.SanitizeMinimaxKeys(); errSanitize != nil {
+		return errSanitize
+	}
 	cfg.SanitizeAntigravity()
 	cfg.SanitizeMeta()
 	cfg.SanitizeDevin()

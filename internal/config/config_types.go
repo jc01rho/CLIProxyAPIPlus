@@ -1771,6 +1771,78 @@ func (m DeepAIModel) GetAlias() string       { return m.Alias }
 func (m DeepAIModel) GetDisplayName() string { return "" }
 func (m DeepAIModel) GetForceMapping() bool  { return m.ForceMapping }
 
+// MinimaxKey represents a MiniMax API credential. Requests use the Anthropic
+// Messages wire format with the MiniMax Code client headers.
+type MinimaxKey struct {
+	APIKey         string                      `yaml:"api-key" json:"api-key"`
+	Comment        string                      `yaml:"comment,omitempty" json:"comment,omitempty"`
+	Priority       int                         `yaml:"priority,omitempty" json:"priority,omitempty"`
+	Prefix         string                      `yaml:"prefix,omitempty" json:"prefix,omitempty"`
+	BaseURL        string                      `yaml:"base-url,omitempty" json:"base-url,omitempty"`
+	ProxyURL       string                      `yaml:"proxy-url,omitempty" json:"proxy-url,omitempty"`
+	BillingClass   BillingClass                `yaml:"billing-class,omitempty" json:"billing-class,omitempty"`
+	Models         []MinimaxModel              `yaml:"models,omitempty" json:"models,omitempty"`
+	Headers        map[string]string           `yaml:"headers,omitempty" json:"headers,omitempty"`
+	ExcludedModels []string                    `yaml:"excluded-models,omitempty" json:"excluded-models,omitempty"`
+	DisableCooling bool                        `yaml:"disable-cooling,omitempty" json:"disable-cooling,omitempty"`
+	APIKeyEntries  []OpenAICompatibilityAPIKey `yaml:"api-key-entries,omitempty" json:"api-key-entries,omitempty"`
+}
+
+func (k MinimaxKey) GetAPIKey() string   { return k.APIKey }
+func (k MinimaxKey) GetBaseURL() string  { return k.BaseURL }
+func (k MinimaxKey) GetPrefix() string   { return k.Prefix }
+func (k MinimaxKey) GetProxyURL() string { return k.ProxyURL }
+
+// ContainsAPIKey reports whether apiKey is the top-level key or any nested
+// api-key-entries credential.
+func (k MinimaxKey) ContainsAPIKey(apiKey string) bool {
+	apiKey = strings.TrimSpace(apiKey)
+	if apiKey == "" {
+		return false
+	}
+	if strings.TrimSpace(k.APIKey) == apiKey {
+		return true
+	}
+	for i := range k.APIKeyEntries {
+		if strings.TrimSpace(k.APIKeyEntries[i].APIKey) == apiKey {
+			return true
+		}
+	}
+	return false
+}
+
+// MatchesCredential reports whether the given key/proxy pair identifies this
+// entry.
+func (k MinimaxKey) MatchesCredential(apiKey, proxyURL string) bool {
+	apiKey = strings.TrimSpace(apiKey)
+	proxyURL = strings.TrimSpace(proxyURL)
+	if apiKey == "" {
+		return false
+	}
+	if strings.TrimSpace(k.APIKey) == apiKey && strings.TrimSpace(k.ProxyURL) == proxyURL {
+		return true
+	}
+	for i := range k.APIKeyEntries {
+		entry := k.APIKeyEntries[i]
+		if strings.TrimSpace(entry.APIKey) == apiKey && strings.TrimSpace(entry.ProxyURL) == proxyURL {
+			return true
+		}
+	}
+	return false
+}
+
+// MinimaxModel maps a client alias to a MiniMax upstream model name.
+type MinimaxModel struct {
+	Name         string `yaml:"name" json:"name"`
+	Alias        string `yaml:"alias" json:"alias"`
+	ForceMapping bool   `yaml:"force-mapping,omitempty" json:"force-mapping,omitempty"`
+}
+
+func (m MinimaxModel) GetName() string        { return m.Name }
+func (m MinimaxModel) GetAlias() string       { return m.Alias }
+func (m MinimaxModel) GetDisplayName() string { return "" }
+func (m MinimaxModel) GetForceMapping() bool  { return m.ForceMapping }
+
 // XAIKey uses the Codex API key structure for native xAI execution.
 type XAIKey = CodexKey
 

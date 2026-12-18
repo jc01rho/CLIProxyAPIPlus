@@ -133,6 +133,8 @@ func (s *ConfigSynthesizer) ConfigCredentials(ctx *SynthesisContext) ([]ConfigCr
 	out = append(out, s.synthesizeMimocodeKeys(ctx)...)
 	// DeepAI API Keys
 	out = append(out, s.synthesizeDeepAIKeys(ctx)...)
+	// Minimax API Keys
+	out = append(out, s.synthesizeMinimaxKeys(ctx)...)
 	// Meta API Keys
 	out = append(out, s.synthesizeMetaKeys(ctx)...)
 
@@ -697,6 +699,83 @@ func (s *ConfigSynthesizer) synthesizeDeepAIKeys(ctx *SynthesisContext) []Config
 			continue
 		}
 		add(dk.APIKey, dk.ProxyURL, nil, dk.Comment)
+	}
+	return out
+}
+
+// synthesizeMinimaxKeys creates Auth entries for MiniMax credentials.
+func (s *ConfigSynthesizer) synthesizeMinimaxKeys(ctx *SynthesisContext) []ConfigCredential {
+	cfg := ctx.Config
+	now := ctx.Now
+	idGen := ctx.IDGenerator
+
+	out := make([]ConfigCredential, 0, len(cfg.MinimaxKey))
+	for i := range cfg.MinimaxKey {
+		dk := cfg.MinimaxKey[i]
+		dk.APIKeyEntries = append([]config.OpenAICompatibilityAPIKey(nil), dk.APIKeyEntries...)
+		config.FoldMinimaxLegacyAPIKey(&dk)
+		prefix := strings.TrimSpace(dk.Prefix)
+		baseURL := strings.TrimSpace(dk.BaseURL)
+		headers := config.NormalizeHeaders(dk.Headers)
+		add := func(key, proxyURL string, weight *int, comment string, keyIndex int) {
+			key = strings.TrimSpace(key)
+			if key == "" {
+				return
+			}
+			proxyURL = strings.TrimSpace(proxyURL)
+			id, token := idGen.Next("minimax:apikey", key, baseURL, proxyURL, prefix, config.FormatSortedHeaders(headers))
+			attrs := map[string]string{
+				"source":       fmt.Sprintf("config:minimax[%s]", token),
+				"api_key":      key,
+				"config_index": strconv.Itoa(i),
+				"runtime_only": "true",
+			}
+			if comment != "" {
+				attrs["comment"] = strings.TrimSpace(comment)
+			}
+			if dk.Priority != 0 {
+				attrs["priority"] = strconv.Itoa(dk.Priority)
+			}
+			addWeightToAttrs(weight, attrs)
+			if dk.BillingClass != "" {
+				attrs["billing_class"] = string(dk.BillingClass)
+			}
+			if baseURL != "" {
+				attrs["base_url"] = baseURL
+			}
+			if hash := diff.ComputeMinimaxModelsHash(dk.Models); hash != "" {
+				attrs["models_hash"] = hash
+			}
+			addConfigHeadersToAttrs(headers, attrs)
+			metadata := map[string]any{}
+			if dk.DisableCooling {
+				metadata["disable_cooling"] = true
+			}
+			a := &coreauth.Auth{
+				ID:         id,
+				Provider:   constant.Minimax,
+				Label:      "minimax-apikey",
+				Prefix:     prefix,
+				Status:     coreauth.StatusActive,
+				ProxyURL:   proxyURL,
+				Attributes: attrs,
+				Metadata:   metadata,
+				CreatedAt:  now,
+				UpdatedAt:  now,
+			}
+			ApplyAuthExcludedModelsMeta(a, dk.ExcludedModels, "apikey")
+			if len(a.Metadata) == 0 {
+				a.Metadata = nil
+			}
+			out = append(out, ConfigCredential{Auth: a, Family: a.Provider, Index: i, KeyIndex: keyIndex})
+		}
+		if len(dk.APIKeyEntries) > 0 {
+			for j, entry := range dk.APIKeyEntries {
+				add(entry.APIKey, entry.ProxyURL, entry.Weight, entry.Comment, j)
+			}
+			continue
+		}
+		add(dk.APIKey, dk.ProxyURL, nil, dk.Comment, -1)
 	}
 	return out
 }

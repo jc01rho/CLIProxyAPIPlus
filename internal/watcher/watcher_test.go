@@ -76,11 +76,15 @@ func TestBuildAPIKeyClientsCounts(t *testing.T) {
 			{APIKey: "public"},
 			{APIKeyEntries: []config.OpenAICompatibilityAPIKey{{APIKey: "oc1"}, {APIKey: "oc2"}}},
 		},
+		MinimaxKey: []config.MinimaxKey{
+			{APIKey: "mm1"},
+			{APIKeyEntries: []config.OpenAICompatibilityAPIKey{{APIKey: "mm2"}, {APIKey: "mm3"}}},
+		},
 	}
 
-	gemini, vertex, claude, codex, xai, meta, compat, commandCode, mistral, openCode, mimocode, _ := BuildAPIKeyClients(cfg)
-	if gemini != 3 || vertex != 1 || claude != 1 || codex != 2 || xai != 1 || meta != 1 || compat != 2 || commandCode != 0 || mistral != 0 || openCode != 3 || mimocode != 0 {
-		t.Fatalf("unexpected counts: %d %d %d %d %d %d %d %d %d %d %d", gemini, vertex, claude, codex, xai, meta, compat, commandCode, mistral, openCode, mimocode)
+	gemini, vertex, claude, codex, xai, meta, compat, commandCode, mistral, openCode, mimocode, _, minimax := BuildAPIKeyClients(cfg)
+	if gemini != 3 || vertex != 1 || claude != 1 || codex != 2 || xai != 1 || meta != 1 || compat != 2 || commandCode != 0 || mistral != 0 || openCode != 3 || mimocode != 0 || minimax != 3 {
+		t.Fatalf("unexpected counts: %d %d %d %d %d %d %d %d %d %d %d %d", gemini, vertex, claude, codex, xai, meta, compat, commandCode, mistral, openCode, mimocode, minimax)
 	}
 }
 

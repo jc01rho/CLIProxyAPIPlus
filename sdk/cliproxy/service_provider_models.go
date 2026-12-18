@@ -237,6 +237,62 @@ func buildDeepAIConfigModels(entry *config.DeepAIKey) []*ModelInfo {
 	return models
 }
 
+// resolveConfigMinimaxKey matches nested api-key-entries credentials too; the
+// generic resolver only compares the (folded, usually empty) top-level api-key.
+func (s *Service) resolveConfigMinimaxKey(auth *coreauth.Auth) *config.MinimaxKey {
+	if s == nil || s.cfg == nil || auth == nil {
+		return nil
+	}
+	var attrKey, attrBase string
+	if auth.Attributes != nil {
+		attrKey = strings.TrimSpace(auth.Attributes[coreauth.AttributeAPIKey])
+		attrBase = strings.TrimSpace(auth.Attributes["base_url"])
+	}
+	if entry := configEntryForAuthIndex(auth, s.cfg.MinimaxKey); entry != nil {
+		if entry.MatchesCredential(attrKey, auth.ProxyURL) && (attrBase == "" || strings.EqualFold(strings.TrimSpace(entry.BaseURL), attrBase)) {
+			return entry
+		}
+		return nil
+	}
+	for i := range s.cfg.MinimaxKey {
+		entry := &s.cfg.MinimaxKey[i]
+		if !entry.MatchesCredential(attrKey, auth.ProxyURL) {
+			continue
+		}
+		if attrBase == "" || strings.EqualFold(strings.TrimSpace(entry.BaseURL), attrBase) {
+			return entry
+		}
+	}
+	return nil
+}
+
+func buildMinimaxConfigModels(entry *config.MinimaxKey) []*ModelInfo {
+	if entry == nil {
+		return nil
+	}
+	models := buildNativeConfigModels(entry.Models, "minimax", "minimax")
+	staticByID := make(map[string]*registry.ModelInfo)
+	for _, model := range registry.GetMinimaxModels() {
+		if model != nil {
+			staticByID[strings.ToLower(strings.TrimSpace(model.ID))] = model
+		}
+	}
+	for _, model := range models {
+		if model == nil {
+			continue
+		}
+		staticModel := staticByID[strings.ToLower(strings.TrimSpace(model.MetadataModelID))]
+		if staticModel == nil {
+			continue
+		}
+		model.ContextLength = staticModel.ContextLength
+		model.MaxCompletionTokens = staticModel.MaxCompletionTokens
+		model.SupportedEndpoints = append([]string(nil), staticModel.SupportedEndpoints...)
+		model.Thinking = staticModel.Thinking
+	}
+	return models
+}
+
 func buildMistralConfigModels(entry *config.MistralKey) []*ModelInfo {
 	if entry == nil {
 		return nil

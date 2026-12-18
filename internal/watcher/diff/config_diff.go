@@ -670,6 +670,57 @@ func BuildConfigChangeDetails(oldCfg, newCfg *config.Config) []string {
 		}
 	}
 
+	// Minimax keys (do not print key material)
+	if len(oldCfg.MinimaxKey) != len(newCfg.MinimaxKey) {
+		changes = append(changes, fmt.Sprintf("minimax-api-key count: %d -> %d", len(oldCfg.MinimaxKey), len(newCfg.MinimaxKey)))
+	} else {
+		for i := range oldCfg.MinimaxKey {
+			o := oldCfg.MinimaxKey[i]
+			n := newCfg.MinimaxKey[i]
+			if strings.TrimSpace(o.BaseURL) != strings.TrimSpace(n.BaseURL) {
+				changes = append(changes, fmt.Sprintf("minimax[%d].base-url: %s -> %s", i, formatURL(o.BaseURL), formatURL(n.BaseURL)))
+			}
+			if strings.TrimSpace(o.ProxyURL) != strings.TrimSpace(n.ProxyURL) {
+				changes = append(changes, fmt.Sprintf("minimax[%d].proxy-url: %s -> %s", i, formatProxyURL(o.ProxyURL), formatProxyURL(n.ProxyURL)))
+			}
+			if strings.TrimSpace(o.Prefix) != strings.TrimSpace(n.Prefix) {
+				changes = append(changes, fmt.Sprintf("minimax[%d].prefix: %s -> %s", i, strings.TrimSpace(o.Prefix), strings.TrimSpace(n.Prefix)))
+			}
+			if o.Priority != n.Priority {
+				changes = append(changes, fmt.Sprintf("minimax[%d].priority: %d -> %d", i, o.Priority, n.Priority))
+			}
+			if strings.TrimSpace(string(o.BillingClass)) != strings.TrimSpace(string(n.BillingClass)) {
+				changes = append(changes, fmt.Sprintf("minimax[%d].billing-class: %s -> %s", i, strings.TrimSpace(string(o.BillingClass)), strings.TrimSpace(string(n.BillingClass))))
+			}
+			if o.DisableCooling != n.DisableCooling {
+				changes = append(changes, fmt.Sprintf("minimax[%d].disable-cooling: %t -> %t", i, o.DisableCooling, n.DisableCooling))
+			}
+			if strings.TrimSpace(o.Comment) != strings.TrimSpace(n.Comment) {
+				changes = append(changes, fmt.Sprintf("minimax[%d].comment: updated", i))
+			}
+			if strings.TrimSpace(o.APIKey) != strings.TrimSpace(n.APIKey) {
+				changes = append(changes, fmt.Sprintf("minimax[%d].api-key: updated", i))
+			}
+			if !equalStringMap(o.Headers, n.Headers) {
+				changes = append(changes, fmt.Sprintf("minimax[%d].headers: updated", i))
+			}
+			oldEntries, newEntries := SummarizeMinimaxCredentialEntries(o.APIKeyEntries), SummarizeMinimaxCredentialEntries(n.APIKeyEntries)
+			if oldEntries.hash != newEntries.hash {
+				changes = append(changes, fmt.Sprintf("minimax[%d].api-key-entries: updated (%d -> %d entries)", i, oldEntries.count, newEntries.count))
+			}
+			oldModels := SummarizeMinimaxModels(o.Models)
+			newModels := SummarizeMinimaxModels(n.Models)
+			if oldModels.hash != newModels.hash {
+				changes = append(changes, fmt.Sprintf("minimax[%d].models: updated (%d -> %d entries)", i, oldModels.count, newModels.count))
+			}
+			oldExcluded := SummarizeExcludedModels(o.ExcludedModels)
+			newExcluded := SummarizeExcludedModels(n.ExcludedModels)
+			if oldExcluded.hash != newExcluded.hash {
+				changes = append(changes, fmt.Sprintf("minimax[%d].excluded-models: updated (%d -> %d entries)", i, oldExcluded.count, newExcluded.count))
+			}
+		}
+	}
+
 	// xAI keys (do not print key material)
 	if len(oldCfg.XAIKey) != len(newCfg.XAIKey) {
 		changes = append(changes, fmt.Sprintf("xai-api-key count: %d -> %d", len(oldCfg.XAIKey), len(newCfg.XAIKey)))

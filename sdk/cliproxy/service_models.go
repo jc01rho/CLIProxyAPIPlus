@@ -315,6 +315,21 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 			}
 		}
 		models = applyExcludedModels(models, excluded)
+	case constant.Minimax:
+		entry := s.resolveConfigMinimaxKey(a)
+		switch {
+		case entry != nil && len(entry.Models) > 0:
+			models = buildMinimaxConfigModels(entry)
+			excluded = entry.ExcludedModels
+		default:
+			// Without configured models, the embedded registry table is the
+			// source of truth for /v1/models.
+			models = registry.GetMinimaxModels()
+			if entry != nil {
+				excluded = entry.ExcludedModels
+			}
+		}
+		models = applyExcludedModels(models, excluded)
 	case constant.Mistral:
 		entry := s.resolveConfigMistralKey(a)
 		switch {

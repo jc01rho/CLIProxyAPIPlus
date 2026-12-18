@@ -244,6 +244,33 @@ counts, so usage is estimated from message and answer length.
 
 Management REST: `GET/PUT/PATCH/DELETE /v0/management/deepai-api-key`.
 
+### MiniMax (MiniMax Code compatible)
+
+MiniMax is sent over its Anthropic Messages endpoint, not the OpenAI-compatible
+one, so requests match what the MiniMax Code CLI (`minimax_api` route) sends:
+`POST <base-url>/v1/messages` with `x-api-key`, `anthropic-version: 2023-06-01`,
+`anthropic-dangerous-direct-browser-access: true`, `User-Agent: MiniMaxCode`,
+`X-Mavis-Session-Id` (opaque, derived from the conversation), `X-Mavis-Agent-Id: main`
+and `X-Mavis-Timezone-Offset`. Thinking is sent as `adaptive` (with
+`output_config.effort` for level-based models) or `disabled`, and custom tools carry
+`eager_input_streaming`. Set `headers` to override any default header.
+
+`base-url` defaults to `https://api.minimax.io/anthropic`; use
+`https://api.minimaxi.com/anthropic` for the CN region. Without a `models` list the
+built-in catalog is exposed (`MiniMax-M4`, `MiniMax-M3`, `MiniMax-M3.1-Flash`). Token
+counting is a local estimate.
+
+Management REST: `GET/PUT/PATCH/DELETE /v0/management/minimax-api-key`.
+
+**Example config for MiniMax:**
+
+    minimax-api-key:
+      - api-key: "your-minimax-key"
+        base-url: "https://api.minimax.io/anthropic"
+        models:
+          - name: "MiniMax-M3"
+            alias: "minimax-m3"
+
 ### Generic usage flow
 
 All providers expose the standard OpenAI-compatible `/v1/chat/completions`, `/v1/chat/completions` (streaming), and `/v1/images/generations` endpoints. Point your client to:

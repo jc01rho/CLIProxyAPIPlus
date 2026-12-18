@@ -882,6 +882,8 @@ func staticModelDefinitionsByChannel(channel string) []*ModelInfo {
 		return data.Copilot
 	case "devin":
 		return devinModelDefinitions()
+	case "minimax":
+		return GetMinimaxModels()
 	case "mistral":
 		return GetMistralModels()
 	case "commandcode", "command-code":

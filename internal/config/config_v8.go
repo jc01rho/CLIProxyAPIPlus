@@ -73,6 +73,7 @@ var v8KeyFamilies = []configPath{
 	{"commandcode-api-key", "commandcode"},
 	{"mistral-api-key", "mistral"},
 	{"opencode-api-key", "opencode"}, {"mimocode-api-key", "mimocode"}, {"deepai-api-key", "deepai"},
+	{"minimax-api-key", "minimax"},
 	{"kiro", "kiro"},
 }
 
@@ -450,7 +451,7 @@ var sharedKeyFields = map[string]bool{
 // under api-key-entries instead of flattening into the group.
 func isNestedForkKeyFamily(provider string) bool {
 	switch provider {
-	case "commandcode", "opencode", "mimocode", "deepai":
+	case "commandcode", "opencode", "mimocode", "deepai", "minimax":
 		return true
 	default:
 		return false

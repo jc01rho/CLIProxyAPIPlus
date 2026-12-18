@@ -1260,6 +1260,11 @@ upstream:
 #       base-url: "https://mimo.example.com"
 #       models: [{name: "mimo-v2", alias: "mimo-v2"}]
 #       keys: [{api-key: "replace-with-mimocode-key"}]
+#   minimax:
+#     - name: minimax-1
+#       base-url: "https://api.minimax.io/anthropic" # use https://api.minimaxi.com/anthropic for the CN region
+#       models: [{name: "MiniMax-M3", alias: "minimax-m3"}]
+#       keys: [{api-key: "replace-with-minimax-key"}]
 #   deepai:
 #     - name: deepai-1
 #       base-url: "https://api.deepai.org"

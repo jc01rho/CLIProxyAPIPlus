@@ -182,5 +182,14 @@ func (cfg *Config) ValidateCredentialWeights() error {
 			}
 		}
 	}
+
+	for providerIndex := range cfg.MinimaxKey {
+		for keyIndex := range cfg.MinimaxKey[providerIndex].APIKeyEntries {
+			weight := cfg.MinimaxKey[providerIndex].APIKeyEntries[keyIndex].Weight
+			if errValidate := ValidateCredentialWeight(weight); errValidate != nil {
+				return fmt.Errorf("minimax-api-key[%d].api-key-entries[%d].weight: %w", providerIndex, keyIndex, errValidate)
+			}
+		}
+	}
 	return nil
 }
