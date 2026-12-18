@@ -13,6 +13,9 @@ import (
 // CPATraceIDHeader is the downstream response header used to correlate requests with selected credentials.
 const CPATraceIDHeader = "X-CPA-TRACE-ID"
 
+// CPAServerIDHeader identifies the serving replica on responses that carry a trace ID.
+const CPAServerIDHeader = "X-CPA-SERVER-ID"
+
 const ginCPATraceStateKey = "__cpa_trace_state__"
 
 // FormatCPATraceID builds a CPA trace ID from the selection time, auth index, and request ID.
@@ -106,16 +109,24 @@ func GetGinCPATraceID(c *gin.Context) string {
 
 // CPATraceIDMiddleware injects a stored trace ID immediately before response headers are committed.
 func CPATraceIDMiddleware() gin.HandlerFunc {
+	return CPATraceIDMiddlewareWithServerID(nil)
+}
+
+// CPATraceIDMiddlewareWithServerID also stamps the serving replica ID next to the trace ID.
+// The server ID is only written when a credential was selected, so unauthenticated or
+// rejected requests never learn it.
+func CPATraceIDMiddlewareWithServerID(serverID func() string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		state := ginCPATraceState(c)
-		c.Writer = &cpaTraceResponseWriter{ResponseWriter: c.Writer, state: state}
+		c.Writer = &cpaTraceResponseWriter{ResponseWriter: c.Writer, state: state, serverID: serverID}
 		c.Next()
 	}
 }
 
 type cpaTraceResponseWriter struct {
 	gin.ResponseWriter
-	state *cpaTraceState
+	state    *cpaTraceState
+	serverID func() string
 }
 
 func (w *cpaTraceResponseWriter) Unwrap() http.ResponseWriter {
@@ -161,5 +172,10 @@ func (w *cpaTraceResponseWriter) applyTraceHeader() {
 	}
 	if traceID := w.state.get(); traceID != "" {
 		w.ResponseWriter.Header().Set(CPATraceIDHeader, traceID)
+		if w.serverID != nil {
+			if id := strings.TrimSpace(w.serverID()); id != "" {
+				w.ResponseWriter.Header().Set(CPAServerIDHeader, id)
+			}
+		}
 	}
 }
