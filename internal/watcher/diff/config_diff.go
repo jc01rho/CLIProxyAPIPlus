@@ -119,6 +119,9 @@ func BuildConfigChangeDetails(oldCfg, newCfg *config.Config) []string {
 	if oldCfg.MaxRetryCredentials != newCfg.MaxRetryCredentials {
 		changes = append(changes, fmt.Sprintf("max-retry-credentials: %d -> %d", oldCfg.MaxRetryCredentials, newCfg.MaxRetryCredentials))
 	}
+	if oldCfg.StrictMaxRetryCredentials != newCfg.StrictMaxRetryCredentials {
+		changes = append(changes, fmt.Sprintf("strict-max-retry-credentials: %t -> %t", oldCfg.StrictMaxRetryCredentials, newCfg.StrictMaxRetryCredentials))
+	}
 	if oldCfg.MaxRetryInterval != newCfg.MaxRetryInterval {
 		changes = append(changes, fmt.Sprintf("max-retry-interval: %d -> %d", oldCfg.MaxRetryInterval, newCfg.MaxRetryInterval))
 	}

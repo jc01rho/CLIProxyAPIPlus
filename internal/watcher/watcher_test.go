@@ -1647,6 +1647,122 @@ func TestReloadConfigTriggersCallbackForMaxRetryCredentialsChange(t *testing.T) 
 	}
 }
 
+func TestReloadConfigTriggersCallbackForStrictMaxRetryCredentialsChange(t *testing.T) {
+	tmpDir := t.TempDir()
+	authDir := filepath.Join(tmpDir, "auth")
+	if err := os.MkdirAll(authDir, 0o755); err != nil {
+		t.Fatalf("failed to create auth dir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(authDir, "claude.json"), []byte(`{"type":"claude","email":"a@example.com"}`), 0o644); err != nil {
+		t.Fatalf("failed to write auth file: %v", err)
+	}
+	configPath := filepath.Join(tmpDir, "config.yaml")
+
+	oldCfg := &config.Config{
+		AuthDir:                   authDir,
+		CredentialInFlight:        config.DefaultCredentialInFlightConfig(),
+		MaxRetryCredentials:       3,
+		StrictMaxRetryCredentials: false,
+		RequestRetry:              0,
+		MaxRetryInterval:          10,
+	}
+	newCfg := &config.Config{
+		AuthDir:                   authDir,
+		CredentialInFlight:        config.DefaultCredentialInFlightConfig(),
+		MaxRetryCredentials:       3,
+		StrictMaxRetryCredentials: true,
+		RequestRetry:              0,
+		MaxRetryInterval:          10,
+	}
+	oldData, errMarshalOld := yaml.Marshal(oldCfg)
+	if errMarshalOld != nil {
+		t.Fatalf("failed to marshal old config: %v", errMarshalOld)
+	}
+	if errWriteOld := os.WriteFile(configPath, oldData, 0o644); errWriteOld != nil {
+		t.Fatalf("failed to write old config: %v", errWriteOld)
+	}
+	loadedOldCfg, errLoadOld := config.LoadConfig(configPath)
+	if errLoadOld != nil {
+		t.Fatalf("failed to load old config: %v", errLoadOld)
+	}
+
+	queue := make(chan AuthUpdate, 8)
+	callbackCalls := 0
+	callbackStrict := false
+	w := &Watcher{
+		configPath:     configPath,
+		authDir:        authDir,
+		lastAuthHashes: make(map[string]string),
+		reloadCallback: func(cfg *config.Config) {
+			callbackCalls++
+			if cfg != nil {
+				callbackStrict = cfg.StrictMaxRetryCredentials
+			}
+		},
+	}
+	w.SetConfig(loadedOldCfg)
+	w.SetAuthUpdateQueue(queue)
+	defer w.stopDispatch()
+
+	nextUpdate := func(stage string) AuthUpdate {
+		t.Helper()
+		select {
+		case update := <-queue:
+			if update.Auth == nil || update.Auth.Provider != "claude" {
+				t.Fatalf("%s: unexpected auth update %+v", stage, update)
+			}
+			return update
+		case <-time.After(2 * time.Second):
+			t.Fatalf("%s: timed out waiting for auth update", stage)
+		}
+		return AuthUpdate{}
+	}
+
+	w.refreshAuthState(false)
+	initial := nextUpdate("initial load")
+
+	// Baseline no-op reload must not force an auth re-dispatch when config is unchanged.
+	if ok := w.reloadConfig(); !ok {
+		t.Fatal("expected baseline reloadConfig to succeed")
+	}
+	w.clientsMutex.RLock()
+	baselineRev := w.authRevisions[initial.ID]
+	w.clientsMutex.RUnlock()
+	if baselineRev != 1 {
+		t.Fatalf("expected auth revision to stay 1 on unchanged reload, got %d", baselineRev)
+	}
+
+	data, errMarshal := yaml.Marshal(newCfg)
+	if errMarshal != nil {
+		t.Fatalf("failed to marshal config: %v", errMarshal)
+	}
+	if errWrite := os.WriteFile(configPath, data, 0o644); errWrite != nil {
+		t.Fatalf("failed to write config: %v", errWrite)
+	}
+
+	if ok := w.reloadConfig(); !ok {
+		t.Fatal("expected reloadConfig to succeed")
+	}
+	if callbackCalls != 2 {
+		t.Fatalf("expected reload callback to be called twice, got %d", callbackCalls)
+	}
+	if !callbackStrict {
+		t.Fatal("expected callback StrictMaxRetryCredentials=true")
+	}
+	// StrictMaxRetryCredentials is part of retryConfigChanged, so forceAuthRefresh must
+	// re-dispatch even unchanged credentials on reload.
+	reloaded := nextUpdate("strict-max-retry-credentials change")
+	if reloaded.Action != AuthUpdateActionModify || reloaded.ID != initial.ID {
+		t.Fatalf("reloaded update = (%v, %q), want (AuthUpdateActionModify, %q)", reloaded.Action, reloaded.ID, initial.ID)
+	}
+
+	w.clientsMutex.RLock()
+	defer w.clientsMutex.RUnlock()
+	if w.config == nil || !w.config.StrictMaxRetryCredentials {
+		t.Fatalf("expected watcher config StrictMaxRetryCredentials=true, got %+v", w.config)
+	}
+}
+
 func TestStartFailsWhenAuthDirMissing(t *testing.T) {
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "config.yaml")

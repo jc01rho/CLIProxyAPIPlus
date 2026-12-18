@@ -34,6 +34,16 @@ func (m *Manager) SetRetryConfig(retry int, maxRetryInterval time.Duration, maxR
 	m.maxRetryInterval.Store(maxRetryInterval.Nanoseconds())
 }
 
+// SetStrictMaxRetryCredentials toggles whether max-retry-credentials caps
+// cumulative failed attempts (deduplicated within each round, including 429,
+// 503, and 504) across retry rounds for a non-Home route model.
+func (m *Manager) SetStrictMaxRetryCredentials(strict bool) {
+	if m == nil {
+		return
+	}
+	m.strictMaxRetryCredentials.Store(strict)
+}
+
 // unwrapProviderExecutor follows ExecutorUnwrapper chains to the innermost
 // executor. A nil result or a cycle returns the last non-nil executor.
 // A visited bound prevents unbounded traversal on malformed chains.

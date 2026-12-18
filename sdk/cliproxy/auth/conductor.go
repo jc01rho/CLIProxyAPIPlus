@@ -298,12 +298,13 @@ type Manager struct {
 	homeInFlightPublisherConfig atomic.Pointer[HomeInFlightPublisherConfig]
 
 	// Retry controls request retry behavior.
-	requestRetry        atomic.Int32
-	maxRetryCredentials atomic.Int32
-	maxRetryInterval    atomic.Int64
-	fallbackModels      atomic.Value
-	fallbackChain       atomic.Value
-	fallbackMaxDepth    atomic.Int32
+	requestRetry              atomic.Int32
+	maxRetryCredentials       atomic.Int32
+	strictMaxRetryCredentials atomic.Bool
+	maxRetryInterval          atomic.Int64
+	fallbackModels            atomic.Value
+	fallbackChain             atomic.Value
+	fallbackMaxDepth          atomic.Int32
 
 	// fallbackAllowedModels restricts post-error credential retry and
 	// route-model fallback-chain/model mapping to explicitly configured

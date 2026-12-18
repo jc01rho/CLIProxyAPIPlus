@@ -3337,6 +3337,16 @@ func (m *Manager) MaxRetryCredentials() int {
 	return int(m.maxRetryCredentials.Load())
 }
 
+// StrictMaxRetryCredentials reports whether max-retry-credentials caps
+// cumulative failed attempts (deduplicated within each round, including 429,
+// 503, and 504) across retry rounds for a non-Home route model.
+func (m *Manager) StrictMaxRetryCredentials() bool {
+	if m == nil {
+		return false
+	}
+	return m.strictMaxRetryCredentials.Load()
+}
+
 // SelectAuthByKind selects one credential of the required kind through the
 // configured scheduling strategy. Credentials of other kinds are skipped.
 func (m *Manager) SelectAuthByKind(ctx context.Context, provider, model, requiredKind string, opts cliproxyexecutor.Options) (*Auth, error) {

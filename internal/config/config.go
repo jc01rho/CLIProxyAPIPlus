@@ -142,6 +142,13 @@ type Config struct {
 	// try in each credential retry round.
 	// Set to 0 or a negative value to keep trying all available credentials (legacy behavior).
 	MaxRetryCredentials int `yaml:"max-retry-credentials" json:"max-retry-credentials"`
+	// StrictMaxRetryCredentials enforces MaxRetryCredentials across all HTTP
+	// failure statuses (including 429, 503, and 504) and across retry rounds
+	// for a non-Home route model. In strict mode, the cross-round budget counts
+	// cumulative failed attempts across rounds (deduplicated within each round),
+	// so retrying the same credential across rounds consumes budget again.
+	// Ignored when Home mode is enabled. Default is false (legacy behavior).
+	StrictMaxRetryCredentials bool `yaml:"strict-max-retry-credentials" json:"strict-max-retry-credentials"`
 	// MaxRetryInterval defines the maximum positive cooldown wait, in seconds,
 	// allowed before starting another credential retry round. A non-positive value
 	// forbids positive cooldown waits; it does not disable same-round credential
