@@ -29,8 +29,9 @@ func FormatCPATraceID(selectedAt time.Time, authIndex, requestID string) string 
 }
 
 type cpaTraceState struct {
-	mu      sync.RWMutex
-	traceID string
+	mu       sync.RWMutex
+	traceID  string
+	serverID string
 }
 
 func (s *cpaTraceState) set(traceID string) {
@@ -50,6 +51,25 @@ func (s *cpaTraceState) get() string {
 	traceID := s.traceID
 	s.mu.RUnlock()
 	return traceID
+}
+
+func (s *cpaTraceState) setServerID(serverID string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.serverID = strings.TrimSpace(serverID)
+	s.mu.Unlock()
+}
+
+func (s *cpaTraceState) getServerID() string {
+	if s == nil {
+		return ""
+	}
+	s.mu.RLock()
+	serverID := s.serverID
+	s.mu.RUnlock()
+	return serverID
 }
 
 func ginCPATraceState(c *gin.Context) *cpaTraceState {
@@ -105,6 +125,19 @@ func GetGinCPATraceID(c *gin.Context) string {
 	}
 	state, _ := value.(*cpaTraceState)
 	return state.get()
+}
+
+// GetGinCPAServerID returns the serving replica ID recorded when the trace header was committed.
+func GetGinCPAServerID(c *gin.Context) string {
+	if c == nil {
+		return ""
+	}
+	value, exists := c.Get(ginCPATraceStateKey)
+	if !exists {
+		return ""
+	}
+	state, _ := value.(*cpaTraceState)
+	return state.getServerID()
 }
 
 // CPATraceIDMiddleware injects a stored trace ID immediately before response headers are committed.
@@ -172,10 +205,13 @@ func (w *cpaTraceResponseWriter) applyTraceHeader() {
 	}
 	if traceID := w.state.get(); traceID != "" {
 		w.ResponseWriter.Header().Set(CPATraceIDHeader, traceID)
+		serverID := ""
 		if w.serverID != nil {
-			if id := strings.TrimSpace(w.serverID()); id != "" {
-				w.ResponseWriter.Header().Set(CPAServerIDHeader, id)
-			}
+			serverID = strings.TrimSpace(w.serverID())
+		}
+		w.state.setServerID(serverID)
+		if serverID != "" {
+			w.ResponseWriter.Header().Set(CPAServerIDHeader, serverID)
 		}
 	}
 }

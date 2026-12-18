@@ -139,4 +139,30 @@ func TestCPATraceIDMiddlewareWithServerIDStampsReplicaOnlyAfterSelection(t *test
 	if got := unselected.Header().Get(CPAServerIDHeader); got != "" {
 		t.Fatalf("server ID header = %q on a request without a selected credential, want empty", got)
 	}
+
+	for _, test := range []struct {
+		name     string
+		serverID string
+	}{
+		{name: "empty", serverID: ""},
+		{name: "whitespace", serverID: "   "},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			engine := gin.New()
+			engine.Use(CPATraceIDMiddlewareWithServerID(func() string { return test.serverID }))
+			engine.GET("/selected", func(c *gin.Context) {
+				SetGinRequestID(c, "1234abcd")
+				SetGinCPATraceID(c, "auth-index")
+				c.Status(http.StatusOK)
+			})
+			recorder := httptest.NewRecorder()
+			engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/selected", nil))
+			if got := recorder.Header().Get(CPATraceIDHeader); got == "" {
+				t.Fatal("trace ID header must still be set")
+			}
+			if got := recorder.Header().Get(CPAServerIDHeader); got != "" {
+				t.Fatalf("server ID header = %q, want empty", got)
+			}
+		})
+	}
 }

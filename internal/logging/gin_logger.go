@@ -488,8 +488,12 @@ func GinLogrusLogger(configs ...*config.Config) gin.HandlerFunc {
 		if isAIAPIPath(path) {
 			if traceID := GetGinCPATraceID(c); traceID != "" {
 				logLine = logLine + " | trace_id=" + traceID
-				if cfg != nil && cfg.ServerID != "" {
-					logLine = logLine + " | server_id=" + cfg.ServerID
+				serverID := GetGinCPAServerID(c)
+				if serverID == "" && cfg != nil {
+					serverID = strings.TrimSpace(cfg.ServerID)
+				}
+				if serverID != "" {
+					logLine = logLine + " | server_id=" + serverID
 				}
 			}
 		}
