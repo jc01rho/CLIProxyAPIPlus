@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -670,6 +671,8 @@ func (m *Manager) executeWithRetry(
 	continuity := retryContinuitySessionFromContext(ctx)
 	outcome := retryLoopOutcomeFromContext(ctx)
 	outcome.terminalRoundRejectedByScheduler = false
+	strictBudgetActive := m.StrictMaxRetryCredentials() && !m.HomeEnabled() && maxRetryCredentials > 0
+	remainingBudget := maxRetryCredentials
 	for attempt := 0; ; attempt++ {
 		if m.continuityDeadlineExceeded(continuity) {
 			continuity.budgetExhausted = true
@@ -678,7 +681,20 @@ func (m *Manager) executeWithRetry(
 		}
 		roundAttempted := make(map[string]struct{})
 		roundOpts := withAttemptedAuthTracker(opts, roundAttempted)
-		resp, errExec := execOnce(ctx, providers, req, roundOpts, maxRetryCredentials, attempt, defaultRequestRetry)
+		roundCtx := ctx
+		roundMaxCredentials := maxRetryCredentials
+		var roundExecCount *atomic.Int32
+		if strictBudgetActive {
+			if remainingBudget <= 0 {
+				break
+			}
+			roundMaxCredentials = remainingBudget
+			roundCtx, roundExecCount = withStrictRoundExecutions(ctx)
+		}
+		resp, errExec := execOnce(roundCtx, providers, req, roundOpts, roundMaxCredentials, attempt, defaultRequestRetry)
+		if strictBudgetActive && roundExecCount != nil {
+			remainingBudget -= int(roundExecCount.Load())
+		}
 		for authID := range roundAttempted {
 			attemptedAuths[authID] = struct{}{}
 		}
@@ -744,6 +760,9 @@ func (m *Manager) executeWithRetry(
 			// attempt above already ran, but no post-error retry round may
 			// follow it, regardless of request-retry or credential-retry
 			// configuration.
+			break
+		}
+		if strictBudgetActive && remainingBudget <= 0 {
 			break
 		}
 		if continuity != nil && upstreamAttempted && m.isCodexAttemptFailure(errExec, roundAttempted) {
@@ -824,6 +843,8 @@ func (m *Manager) executeStreamWithRetry(
 	}
 	retryRoundPending := false
 	retryRoundWaited := false
+	strictBudgetActive := m.StrictMaxRetryCredentials() && !m.HomeEnabled() && maxRetryCredentials > 0
+	remainingBudget := maxRetryCredentials
 	for {
 		if m.continuityDeadlineExceeded(continuity) {
 			continuity.budgetExhausted = true
@@ -836,7 +857,20 @@ func (m *Manager) executeStreamWithRetry(
 			continuity.setLastStreamContext(providers, req.Model, opts)
 			continuity.setLastStreamProvider("")
 		}
-		result, errStream := execOnce(ctx, providers, req, roundOpts, maxRetryCredentials, &homeRetryLimit, attempt, defaultRequestRetry)
+		roundCtx := ctx
+		roundMaxCredentials := maxRetryCredentials
+		var roundExecCount *atomic.Int32
+		if strictBudgetActive {
+			if remainingBudget <= 0 {
+				break
+			}
+			roundMaxCredentials = remainingBudget
+			roundCtx, roundExecCount = withStrictRoundExecutions(ctx)
+		}
+		result, errStream := execOnce(roundCtx, providers, req, roundOpts, roundMaxCredentials, &homeRetryLimit, attempt, defaultRequestRetry)
+		if strictBudgetActive && roundExecCount != nil {
+			remainingBudget -= int(roundExecCount.Load())
+		}
 		for authID := range roundAttempted {
 			attemptedAuths[authID] = struct{}{}
 		}
@@ -940,6 +974,9 @@ func (m *Manager) executeStreamWithRetry(
 		// an earlier round already recorded.
 		if !(m.HomeEnabled() && lastErr != nil && !upstreamAttempted && committedAntigravityCredentialID(ctx) != "" && !errors.Is(errStream, context.Canceled) && !errors.Is(errStream, context.DeadlineExceeded)) {
 			lastErr = keepPreferredCandidateError(lastErr, errStream)
+		}
+		if strictBudgetActive && remainingBudget <= 0 {
+			break
 		}
 		if continuity != nil && upstreamAttempted && m.isCodexAttemptFailure(errStream, roundAttempted) {
 			if _, okContinuity := m.canRunCodexContinuity(ctx, providers); okContinuity && isPositiveQuotaRejectionError(errStream) {
@@ -1087,4 +1124,30 @@ func continuityTerminatedRetryError(session *continuitySession) error {
 		termErr = &Error{Code: "continuity_terminated", Message: "continuity terminated"}
 	}
 	return markContinuityTerminatedError(termErr)
+}
+
+type strictRoundExecutionsKey struct{}
+
+func withStrictRoundExecutions(ctx context.Context) (context.Context, *atomic.Int32) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	count := &atomic.Int32{}
+	return context.WithValue(ctx, strictRoundExecutionsKey{}, count), count
+}
+
+func recordStrictRoundExecution(ctx context.Context, executed map[string]struct{}, authID string) {
+	if executed == nil || authID == "" {
+		return
+	}
+	if _, exists := executed[authID]; exists {
+		return
+	}
+	executed[authID] = struct{}{}
+	if ctx == nil {
+		return
+	}
+	if count, ok := ctx.Value(strictRoundExecutionsKey{}).(*atomic.Int32); ok && count != nil {
+		count.Add(1)
+	}
 }

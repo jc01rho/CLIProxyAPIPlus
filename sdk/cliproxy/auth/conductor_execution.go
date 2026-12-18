@@ -1491,6 +1491,16 @@ func shouldPreserveAttemptBudgetForStatus(statusCode int) bool {
 	}
 }
 
+func (m *Manager) attemptBudgetReached(maxRetryCredentials int, attempted, executed map[string]struct{}) bool {
+	if maxRetryCredentials <= 0 {
+		return false
+	}
+	if len(attempted) >= maxRetryCredentials {
+		return true
+	}
+	return m != nil && m.strictMaxRetryCredentials.Load() && len(executed) >= maxRetryCredentials
+}
+
 // sameProviderRetryAllowed reports whether retrying another credential of the same
 // provider may skip the credential attempt budget. The local feature exists to try
 // the remaining same-provider alias credentials *before* the fallback chain, so it
@@ -1804,6 +1814,7 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 		}
 	}
 	attempted := make(map[string]struct{})
+	executed := make(map[string]struct{})
 	lastAttemptedAuthID := ""
 	var lastErr error
 	var upstreamErr error
@@ -1813,7 +1824,7 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 	var heldProviderSlot *providerSlot
 	defer func() { heldProviderSlot.release() }()
 	for {
-		if maxRetryCredentials > 0 && len(attempted) >= maxRetryCredentials {
+		if m.attemptBudgetReached(maxRetryCredentials, attempted, executed) {
 			if lastErr != nil {
 				return cliproxyexecutor.Response{}, preferredExecutionAttemptError(lastErr, upstreamErr)
 			}
@@ -2160,6 +2171,7 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 			return resp, nil
 		}
 		providerSlot.release()
+		recordStrictRoundExecution(ctx, executed, auth.ID)
 		countBudget, sameProviderRetry := m.shouldCountAttemptBudget(authErr, provider, providers, tried, routeModel, m.sameProviderRetryAllowed(false))
 		if countBudget {
 			attempted[auth.ID] = struct{}{}
@@ -2226,11 +2238,12 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 		}
 	}
 	attempted := make(map[string]struct{})
+	executed := make(map[string]struct{})
 	lastAttemptedAuthID := ""
 	var lastErr error
 	var upstreamErr error
 	for {
-		if maxRetryCredentials > 0 && len(attempted) >= maxRetryCredentials {
+		if m.attemptBudgetReached(maxRetryCredentials, attempted, executed) {
 			if lastErr != nil {
 				return cliproxyexecutor.Response{}, preferredExecutionAttemptError(lastErr, upstreamErr)
 			}
@@ -2552,6 +2565,7 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 			}
 			return resp, nil
 		}
+		recordStrictRoundExecution(ctx, executed, auth.ID)
 		countBudget, sameProviderRetry := m.shouldCountAttemptBudget(authErr, provider, providers, tried, routeModel, m.sameProviderRetryAllowed(false))
 		if countBudget {
 			attempted[auth.ID] = struct{}{}
@@ -2629,6 +2643,7 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 	lastHomeAuthID := ""
 	homeSameAuthRetryPending := false
 	attempted := make(map[string]struct{})
+	executed := make(map[string]struct{})
 	lastAttemptedAuthID := ""
 	var lastErr error
 	var upstreamErr error
@@ -2640,7 +2655,7 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 	defer func() { heldProviderSlot.release() }()
 	for {
 		allowSameAuthRetry := homeMode && homeSameAuthRetryPending && lastHomeAuthID != "" && homeSameAuthRetries[lastHomeAuthID] == 0
-		if maxRetryCredentials > 0 && len(attempted) >= maxRetryCredentials && !allowSameAuthRetry {
+		if m.attemptBudgetReached(maxRetryCredentials, attempted, executed) && !allowSameAuthRetry {
 			if lastErr != nil {
 				preferredErr := preferredExecutionAttemptError(lastErr, upstreamErr)
 				if homeMode && !isCredentialTerminatedError(preferredErr) {
@@ -3103,6 +3118,7 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 					// onHomeStreamAttempt so a credential refusal before upstream
 					// dispatch does not mark the next auth as a cross-account failover.
 					attempted[auth.ID] = struct{}{}
+					recordStrictRoundExecution(ctx, executed, auth.ID)
 				}
 				if selection != nil {
 					homeExcludedAuthIDs[auth.ID] = struct{}{}
@@ -3165,6 +3181,7 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 			if isRequestInvalidError(errStream) || cliproxyexecutor.IsUpstreamWebsocketTurnError(errStream) {
 				return nil, errStream
 			}
+			recordStrictRoundExecution(ctx, executed, auth.ID)
 			countBudget, sameProviderRetry := m.shouldCountAttemptBudget(errStream, provider, providers, tried, routeModel, m.sameProviderRetryAllowed(isStreamBootstrapChunkError(errStream) && !m.antigravityAccountMoveBlocked(provider, auth, routeModel)))
 			if countBudget {
 				attempted[auth.ID] = struct{}{}

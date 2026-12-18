@@ -322,6 +322,11 @@ routing:
     # so the cap does not guarantee a fixed number of actual retries per credential.
     max-retry-credentials: 0
 
+    # When true, enforce max-retry-credentials strictly across all failure statuses
+    # (including 429, 503, and 504) and across retry rounds for the same route model.
+    # Default is false.
+    strict-max-retry-credentials: false
+
     # Maximum cooldown wait in seconds between retry rounds.
     # Set to 0 or below to never wait for credential cooldown.
     # Retry rounds that need no wait remain controlled by request-retry.

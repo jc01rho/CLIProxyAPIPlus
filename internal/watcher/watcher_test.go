@@ -1647,6 +1647,70 @@ func TestReloadConfigTriggersCallbackForMaxRetryCredentialsChange(t *testing.T) 
 	}
 }
 
+func TestReloadConfigTriggersCallbackForStrictMaxRetryCredentialsChange(t *testing.T) {
+	tmpDir := t.TempDir()
+	authDir := filepath.Join(tmpDir, "auth")
+	if err := os.MkdirAll(authDir, 0o755); err != nil {
+		t.Fatalf("failed to create auth dir: %v", err)
+	}
+	configPath := filepath.Join(tmpDir, "config.yaml")
+
+	oldCfg := &config.Config{
+		AuthDir:                   authDir,
+		CredentialInFlight:        config.DefaultCredentialInFlightConfig(),
+		MaxRetryCredentials:       3,
+		StrictMaxRetryCredentials: false,
+		RequestRetry:              0,
+		MaxRetryInterval:          10,
+	}
+	newCfg := &config.Config{
+		AuthDir:                   authDir,
+		CredentialInFlight:        config.DefaultCredentialInFlightConfig(),
+		MaxRetryCredentials:       3,
+		StrictMaxRetryCredentials: true,
+		RequestRetry:              0,
+		MaxRetryInterval:          10,
+	}
+	data, errMarshal := yaml.Marshal(newCfg)
+	if errMarshal != nil {
+		t.Fatalf("failed to marshal config: %v", errMarshal)
+	}
+	if errWrite := os.WriteFile(configPath, data, 0o644); errWrite != nil {
+		t.Fatalf("failed to write config: %v", errWrite)
+	}
+
+	callbackCalls := 0
+	callbackStrict := false
+	w := &Watcher{
+		configPath:     configPath,
+		authDir:        authDir,
+		lastAuthHashes: make(map[string]string),
+		reloadCallback: func(cfg *config.Config) {
+			callbackCalls++
+			if cfg != nil {
+				callbackStrict = cfg.StrictMaxRetryCredentials
+			}
+		},
+	}
+	w.SetConfig(oldCfg)
+
+	if ok := w.reloadConfig(); !ok {
+		t.Fatal("expected reloadConfig to succeed")
+	}
+	if callbackCalls != 1 {
+		t.Fatalf("expected reload callback to be called once, got %d", callbackCalls)
+	}
+	if !callbackStrict {
+		t.Fatal("expected callback StrictMaxRetryCredentials=true")
+	}
+
+	w.clientsMutex.RLock()
+	defer w.clientsMutex.RUnlock()
+	if w.config == nil || !w.config.StrictMaxRetryCredentials {
+		t.Fatalf("expected watcher config StrictMaxRetryCredentials=true, got %+v", w.config)
+	}
+}
+
 func TestStartFailsWhenAuthDirMissing(t *testing.T) {
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "config.yaml")

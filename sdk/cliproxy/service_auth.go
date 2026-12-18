@@ -725,6 +725,7 @@ func (s *Service) applyRetryConfig(cfg *config.Config) {
 	}
 	maxInterval := time.Duration(cfg.MaxRetryInterval) * time.Second
 	s.coreManager.SetRetryConfig(cfg.RequestRetry, maxInterval, cfg.MaxRetryCredentials)
+	s.coreManager.SetStrictMaxRetryCredentials(cfg.StrictMaxRetryCredentials)
 	coreauth.SetTransientErrorCooldownSeconds(cfg.TransientErrorCooldownSeconds)
 	coreauth.SetSlowResponseCooldownConfig(cfg.SlowResponseCooldownEnabled, cfg.SlowResponseCooldownThresholdSeconds, cfg.SlowResponseCooldownSeconds, cfg.SlowResponseCooldownSkipSingleCandidate)
 }

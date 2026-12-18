@@ -249,6 +249,7 @@ var flatToV8ConfigPath = map[string]string{
 	"request-retry":                       "routing/retry/request-retry",
 	"max-retry-interval":                  "routing/retry/max-retry-interval",
 	"max-retry-credentials":               "routing/retry/max-retry-credentials",
+	"strict-max-retry-credentials":        "routing/retry/strict-max-retry-credentials",
 	"force-model-prefix":                  "routing/force-model-prefix",
 	"ws-auth":                             "oauth/providers/aistudio/ws-auth",
 	"routing/strategy":                    "routing/strategy",

@@ -452,6 +452,7 @@ func TestBuildConfigChangeDetails_FlagsAndKeys(t *testing.T) {
 		SlowResponseCooldownSkipSingleCandidate: true,
 		RequestRetry:                            1,
 		MaxRetryCredentials:                     1,
+		StrictMaxRetryCredentials:               false,
 		MaxRetryInterval:                        1,
 		WebsocketAuth:                           false,
 		QuotaExceeded:                           config.QuotaExceeded{SwitchProject: false, SwitchPreviewModel: false, AntigravityCredits: false},
@@ -488,6 +489,7 @@ func TestBuildConfigChangeDetails_FlagsAndKeys(t *testing.T) {
 		SlowResponseCooldownSkipSingleCandidate: false,
 		RequestRetry:                            2,
 		MaxRetryCredentials:                     3,
+		StrictMaxRetryCredentials:               true,
 		MaxRetryInterval:                        3,
 		WebsocketAuth:                           true,
 		QuotaExceeded:                           config.QuotaExceeded{SwitchProject: true, SwitchPreviewModel: true, AntigravityCredits: true},
@@ -543,6 +545,7 @@ func TestBuildConfigChangeDetails_FlagsAndKeys(t *testing.T) {
 	expectContains(t, details, "request-log: false -> true")
 	expectContains(t, details, "request-retry: 1 -> 2")
 	expectContains(t, details, "max-retry-credentials: 1 -> 3")
+	expectContains(t, details, "strict-max-retry-credentials: false -> true")
 	expectContains(t, details, "max-retry-interval: 1 -> 3")
 	expectContains(t, details, "proxy-url: http://old-proxy -> http://new-proxy")
 	expectContains(t, details, "ws-auth: false -> true")
@@ -582,6 +585,7 @@ func TestBuildConfigChangeDetails_AllBranches(t *testing.T) {
 		SlowResponseCooldownSkipSingleCandidate: true,
 		RequestRetry:                            1,
 		MaxRetryCredentials:                     1,
+		StrictMaxRetryCredentials:               false,
 		MaxRetryInterval:                        1,
 		WebsocketAuth:                           false,
 		QuotaExceeded:                           config.QuotaExceeded{SwitchProject: false, SwitchPreviewModel: false, AntigravityCredits: false},
@@ -635,6 +639,7 @@ func TestBuildConfigChangeDetails_AllBranches(t *testing.T) {
 		SlowResponseCooldownSkipSingleCandidate: false,
 		RequestRetry:                            2,
 		MaxRetryCredentials:                     3,
+		StrictMaxRetryCredentials:               true,
 		MaxRetryInterval:                        3,
 		WebsocketAuth:                           true,
 		QuotaExceeded:                           config.QuotaExceeded{SwitchProject: true, SwitchPreviewModel: true, AntigravityCredits: true},
@@ -692,6 +697,7 @@ func TestBuildConfigChangeDetails_AllBranches(t *testing.T) {
 	expectContains(t, changes, "disable-image-generation: false -> true")
 	expectContains(t, changes, "request-retry: 1 -> 2")
 	expectContains(t, changes, "max-retry-credentials: 1 -> 3")
+	expectContains(t, changes, "strict-max-retry-credentials: false -> true")
 	expectContains(t, changes, "max-retry-interval: 1 -> 3")
 	expectContains(t, changes, "proxy-url: http://old-proxy -> http://new-proxy")
 	expectContains(t, changes, "ws-auth: false -> true")
