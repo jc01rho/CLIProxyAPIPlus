@@ -152,6 +152,9 @@ func Test_ApplyCommandCodeHeaders_matches_provider_cli_auth_headers(t *testing.T
 	if got := req.Header.Get("x-session-id"); got != "01890a5d-ac96-774b-bcce-b302099a8057" {
 		t.Fatalf("x-session-id = %q, want %q", got, "01890a5d-ac96-774b-bcce-b302099a8057")
 	}
+	if got := req.Header.Get("CommandCode-Session-Id"); got != "01890a5d-ac96-774b-bcce-b302099a8057" {
+		t.Fatalf("CommandCode-Session-Id = %q, want %q", got, "01890a5d-ac96-774b-bcce-b302099a8057")
+	}
 	if got := req.Header.Get("x-oauth-token"); got != "" {
 		t.Fatalf("x-oauth-token = %q, want empty header", got)
 	}
@@ -179,6 +182,9 @@ func Test_ApplyCommandCodeHeaders_omits_session_id_when_empty(t *testing.T) {
 	// Then
 	if got := req.Header.Get("x-session-id"); got != "" {
 		t.Fatalf("x-session-id = %q, want empty header when sessionID is empty", got)
+	}
+	if got := req.Header.Get("CommandCode-Session-Id"); got != "" {
+		t.Fatalf("CommandCode-Session-Id = %q, want empty header when sessionID is empty", got)
 	}
 }
 
