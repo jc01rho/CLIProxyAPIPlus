@@ -95,9 +95,21 @@ func (h *Handler) PatchMinimaxKey(c *gin.Context) {
 		return
 	}
 
-	entry := h.cfg.MinimaxKey[targetIndex]
+	// Work on a copy so a rejected PATCH leaves the live config untouched.
+	candidate := append([]config.MinimaxKey(nil), h.cfg.MinimaxKey...)
+	entry := candidate[targetIndex]
+	entry.Models = append([]config.MinimaxModel(nil), entry.Models...)
+	entry.ExcludedModels = append([]string(nil), entry.ExcludedModels...)
+	entry.APIKeyEntries = append([]config.OpenAICompatibilityAPIKey(nil), entry.APIKeyEntries...)
 	if body.Value.APIKey != nil {
-		entry.APIKey = strings.TrimSpace(*body.Value.APIKey)
+		trimmed := strings.TrimSpace(*body.Value.APIKey)
+		// A grouped entry routes through api-key-entries; patching its top-level key
+		// would only append a legacy credential, so reject the ambiguous request.
+		if trimmed != "" && len(entry.APIKeyEntries) > 0 {
+			c.JSON(400, gin.H{"error": "minimax-api-key api-key cannot be set on a grouped entry; use api-key-entries"})
+			return
+		}
+		entry.APIKey = trimmed
 	}
 	if body.Value.Comment != nil {
 		entry.Comment = strings.TrimSpace(*body.Value.Comment)
@@ -130,14 +142,22 @@ func (h *Handler) PatchMinimaxKey(c *gin.Context) {
 		entry.DisableCooling = *body.Value.DisableCooling
 	}
 	if body.Value.APIKeyEntries != nil {
+		for keyIndex := range *body.Value.APIKeyEntries {
+			field := fmt.Sprintf("minimax-api-key[%d].api-key-entries[%d].weight", targetIndex, keyIndex)
+			if rejectInvalidCredentialWeight(c, field, (*body.Value.APIKeyEntries)[keyIndex].Weight) {
+				return
+			}
+		}
 		entry.APIKeyEntries = append([]config.OpenAICompatibilityAPIKey(nil), (*body.Value.APIKeyEntries)...)
 	}
 	normalizeMinimaxKey(&entry)
-	h.cfg.MinimaxKey[targetIndex] = entry
-	if errSanitize := h.cfg.SanitizeMinimaxKeys(); errSanitize != nil {
+	candidate[targetIndex] = entry
+	validated := &config.Config{MinimaxKey: candidate}
+	if errSanitize := validated.SanitizeMinimaxKeys(); errSanitize != nil {
 		c.JSON(400, gin.H{"error": errSanitize.Error()})
 		return
 	}
+	h.cfg.MinimaxKey = validated.MinimaxKey
 	h.persistLocked(c)
 }
 
@@ -145,38 +165,23 @@ func (h *Handler) DeleteMinimaxKey(c *gin.Context) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if val := strings.TrimSpace(c.Query("api-key")); val != "" {
+		baseFilter := ""
+		hasBase := false
 		if baseRaw, okBase := c.GetQuery("base-url"); okBase {
-			base := strings.TrimSpace(baseRaw)
-			out := make([]config.MinimaxKey, 0, len(h.cfg.MinimaxKey))
-			for _, entry := range h.cfg.MinimaxKey {
-				if entry.ContainsAPIKey(val) && strings.TrimSpace(entry.BaseURL) == base {
-					continue
-				}
-				out = append(out, entry)
-			}
-			h.cfg.MinimaxKey = out
-			h.persistLocked(c)
+			baseFilter = strings.TrimSpace(baseRaw)
+			hasBase = true
+		}
+		targets := minimaxKeyMatches(h.cfg.MinimaxKey, val, baseFilter, hasBase)
+		switch len(targets) {
+		case 0:
+			c.JSON(404, gin.H{"error": "item not found"})
+			return
+		case 1:
+		default:
+			c.JSON(409, gin.H{"error": "ambiguous api-key: matches multiple entries"})
 			return
 		}
-
-		matchIndex := -1
-		matchCount := 0
-		for i := range h.cfg.MinimaxKey {
-			if h.cfg.MinimaxKey[i].ContainsAPIKey(val) {
-				matchCount++
-			}
-		}
-		if matchCount == 1 {
-			for i := range h.cfg.MinimaxKey {
-				if h.cfg.MinimaxKey[i].ContainsAPIKey(val) {
-					matchIndex = i
-					break
-				}
-			}
-		}
-		if matchIndex != -1 {
-			h.cfg.MinimaxKey = append(h.cfg.MinimaxKey[:matchIndex], h.cfg.MinimaxKey[matchIndex+1:]...)
-		}
+		h.cfg.MinimaxKey = removeMinimaxKeyMatch(h.cfg.MinimaxKey, targets[0])
 		h.persistLocked(c)
 		return
 	}
@@ -190,6 +195,59 @@ func (h *Handler) DeleteMinimaxKey(c *gin.Context) {
 		}
 	}
 	c.JSON(400, gin.H{"error": "missing api-key or index"})
+}
+
+// minimaxKeyMatch locates one api-key match: either a nested api-key-entries
+// element (nestedIndex >= 0) or the top-level line of the group (nestedIndex == -1).
+type minimaxKeyMatch struct {
+	entryIndex  int
+	nestedIndex int
+}
+
+// minimaxKeyMatches collects every place apiKey appears in the MiniMax list,
+// optionally restricted to one base-url so an explicit base-url disambiguates.
+func minimaxKeyMatches(entries []config.MinimaxKey, apiKey, baseURL string, hasBase bool) []minimaxKeyMatch {
+	matches := make([]minimaxKeyMatch, 0, 1)
+	for i := range entries {
+		if hasBase && strings.TrimSpace(entries[i].BaseURL) != baseURL {
+			continue
+		}
+		if strings.TrimSpace(entries[i].APIKey) == apiKey {
+			matches = append(matches, minimaxKeyMatch{entryIndex: i, nestedIndex: -1})
+		}
+		for j := range entries[i].APIKeyEntries {
+			if strings.TrimSpace(entries[i].APIKeyEntries[j].APIKey) == apiKey {
+				matches = append(matches, minimaxKeyMatch{entryIndex: i, nestedIndex: j})
+			}
+		}
+	}
+	return matches
+}
+
+// removeMinimaxKeyMatch removes only the matched credential: a nested key drops
+// just that element (the group goes when it was the last one), a top-level line
+// drops the whole group.
+func removeMinimaxKeyMatch(entries []config.MinimaxKey, match minimaxKeyMatch) []config.MinimaxKey {
+	if match.entryIndex < 0 || match.entryIndex >= len(entries) {
+		return entries
+	}
+	if match.nestedIndex < 0 {
+		return append(entries[:match.entryIndex], entries[match.entryIndex+1:]...)
+	}
+	if match.nestedIndex >= len(entries[match.entryIndex].APIKeyEntries) {
+		return entries
+	}
+	entry := entries[match.entryIndex]
+	entry.APIKeyEntries = append(entry.APIKeyEntries[:match.nestedIndex], entry.APIKeyEntries[match.nestedIndex+1:]...)
+	if len(entry.APIKeyEntries) > 0 {
+		entries[match.entryIndex] = entry
+		return entries
+	}
+	if strings.TrimSpace(entry.APIKey) != "" {
+		entries[match.entryIndex] = entry
+		return entries
+	}
+	return append(entries[:match.entryIndex], entries[match.entryIndex+1:]...)
 }
 
 // normalizeMinimaxKey trims a MiniMax config entry before it is persisted.

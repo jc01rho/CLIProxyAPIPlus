@@ -44,7 +44,7 @@ func TestPutAndGetMinimaxKeys(t *testing.T) {
 	}
 }
 
-func TestPatchMinimaxKeyUpdatesHeadersAndDeletesOnEmptyBaseURL(t *testing.T) {
+func TestPatchMinimaxKeyUpdatesHeadersAndComment(t *testing.T) {
 	h := &Handler{cfg: &config.Config{MinimaxKey: []config.MinimaxKey{{
 		APIKey:  "secret",
 		BaseURL: "https://api.minimaxi.com/anthropic",
@@ -92,5 +92,131 @@ func TestPatchMinimaxKeyKeepsEntryWhenOnlyAPIKeyCleared(t *testing.T) {
 	}
 	if len(h.cfg.MinimaxKey) != 1 || len(h.cfg.MinimaxKey[0].APIKeyEntries) != 1 {
 		t.Fatalf("entry = %+v", h.cfg.MinimaxKey)
+	}
+}
+
+func TestPatchMinimaxKeyRollsBackWhenSanitizeRejects(t *testing.T) {
+	h := &Handler{cfg: &config.Config{MinimaxKey: []config.MinimaxKey{{
+		APIKey:  "secret",
+		BaseURL: "https://api.minimaxi.com/anthropic",
+	}}}, configFilePath: writeTestConfigFile(t)}
+
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodPatch, "/v0/management/minimax-api-key", strings.NewReader(`{"index":0,"value":{"api-key":""}}`))
+	ctx.Request.Header.Set("Content-Type", "application/json")
+	h.PatchMinimaxKey(ctx)
+
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("PATCH status = %d; body=%s", recorder.Code, recorder.Body.String())
+	}
+	if len(h.cfg.MinimaxKey) != 1 || h.cfg.MinimaxKey[0].APIKey != "secret" || h.cfg.MinimaxKey[0].BaseURL != "https://api.minimaxi.com/anthropic" {
+		t.Fatalf("live config mutated on rejected patch: %+v", h.cfg.MinimaxKey)
+	}
+}
+
+func TestPatchMinimaxKeyRejectsInvalidNestedWeight(t *testing.T) {
+	h := &Handler{cfg: &config.Config{MinimaxKey: []config.MinimaxKey{{
+		APIKey: "secret",
+	}}}, configFilePath: writeTestConfigFile(t)}
+
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodPatch, "/v0/management/minimax-api-key", strings.NewReader(`{"index":0,"value":{"api-key-entries":[{"api-key":"nested","weight":1000001}]}}`))
+	ctx.Request.Header.Set("Content-Type", "application/json")
+	h.PatchMinimaxKey(ctx)
+
+	if recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "api-key-entries[0].weight") {
+		t.Fatalf("status/body = %d/%s", recorder.Code, recorder.Body.String())
+	}
+	if len(h.cfg.MinimaxKey) != 1 || len(h.cfg.MinimaxKey[0].APIKeyEntries) != 0 {
+		t.Fatalf("live config mutated on rejected weight: %+v", h.cfg.MinimaxKey)
+	}
+}
+
+func TestPatchMinimaxKeyRejectsAPIKeyOnGroupedEntry(t *testing.T) {
+	h := &Handler{cfg: &config.Config{MinimaxKey: []config.MinimaxKey{{
+		APIKeyEntries: []config.OpenAICompatibilityAPIKey{{APIKey: "nested"}},
+	}}}, configFilePath: writeTestConfigFile(t)}
+
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodPatch, "/v0/management/minimax-api-key", strings.NewReader(`{"index":0,"value":{"api-key":"other"}}`))
+	ctx.Request.Header.Set("Content-Type", "application/json")
+	h.PatchMinimaxKey(ctx)
+
+	if recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "api-key-entries") {
+		t.Fatalf("status/body = %d/%s", recorder.Code, recorder.Body.String())
+	}
+	if len(h.cfg.MinimaxKey[0].APIKeyEntries) != 1 || h.cfg.MinimaxKey[0].APIKey != "" {
+		t.Fatalf("live config mutated on rejected api-key patch: %+v", h.cfg.MinimaxKey)
+	}
+}
+
+func TestDeleteMinimaxKeyRemovesOnlyNestedCredential(t *testing.T) {
+	h := &Handler{cfg: &config.Config{MinimaxKey: []config.MinimaxKey{{
+		BaseURL: "https://api.minimaxi.com/anthropic",
+		APIKeyEntries: []config.OpenAICompatibilityAPIKey{
+			{APIKey: "keep"},
+			{APIKey: "drop"},
+		},
+	}}}, configFilePath: writeTestConfigFile(t)}
+
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodDelete, "/v0/management/minimax-api-key?api-key=drop", nil)
+	h.DeleteMinimaxKey(ctx)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("DELETE status = %d; body=%s", recorder.Code, recorder.Body.String())
+	}
+	if len(h.cfg.MinimaxKey) != 1 {
+		t.Fatalf("group dropped: %+v", h.cfg.MinimaxKey)
+	}
+	entries := h.cfg.MinimaxKey[0].APIKeyEntries
+	if len(entries) != 1 || entries[0].APIKey != "keep" {
+		t.Fatalf("nested entries = %+v", entries)
+	}
+}
+
+func TestDeleteMinimaxKeyDropsGroupWhenLastNestedCredentialRemoved(t *testing.T) {
+	h := &Handler{cfg: &config.Config{MinimaxKey: []config.MinimaxKey{{
+		APIKeyEntries: []config.OpenAICompatibilityAPIKey{{APIKey: "only"}},
+	}}}, configFilePath: writeTestConfigFile(t)}
+
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodDelete, "/v0/management/minimax-api-key?api-key=only", nil)
+	h.DeleteMinimaxKey(ctx)
+
+	if recorder.Code != http.StatusOK || len(h.cfg.MinimaxKey) != 0 {
+		t.Fatalf("status/entries = %d/%d", recorder.Code, len(h.cfg.MinimaxKey))
+	}
+}
+
+func TestDeleteMinimaxKeyReportsAmbiguousAndMissingMatches(t *testing.T) {
+	cfg := &config.Config{MinimaxKey: []config.MinimaxKey{
+		{APIKey: "dup"},
+		{APIKey: "dup"},
+	}}
+	h := &Handler{cfg: cfg, configFilePath: writeTestConfigFile(t)}
+
+	ambiguous := httptest.NewRecorder()
+	ambiguousCtx, _ := gin.CreateTestContext(ambiguous)
+	ambiguousCtx.Request = httptest.NewRequest(http.MethodDelete, "/v0/management/minimax-api-key?api-key=dup", nil)
+	h.DeleteMinimaxKey(ambiguousCtx)
+	if ambiguous.Code != http.StatusConflict {
+		t.Fatalf("ambiguous status = %d; body=%s", ambiguous.Code, ambiguous.Body.String())
+	}
+	if len(h.cfg.MinimaxKey) != 2 {
+		t.Fatalf("ambiguous delete mutated config: %+v", h.cfg.MinimaxKey)
+	}
+
+	missing := httptest.NewRecorder()
+	missingCtx, _ := gin.CreateTestContext(missing)
+	missingCtx.Request = httptest.NewRequest(http.MethodDelete, "/v0/management/minimax-api-key?api-key=absent", nil)
+	h.DeleteMinimaxKey(missingCtx)
+	if missing.Code != http.StatusNotFound {
+		t.Fatalf("missing status = %d; body=%s", missing.Code, missing.Body.String())
 	}
 }

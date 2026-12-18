@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
@@ -265,4 +266,33 @@ func SummarizeMinimaxModels(models []config.MinimaxModel) MinimaxModelsSummary {
 		}
 	})
 	return MinimaxModelsSummary{hash: hashJoined(keys), count: len(keys)}
+}
+
+type MinimaxCredentialEntriesSummary struct {
+	hash  string
+	count int
+}
+
+// SummarizeMinimaxCredentialEntries hashes nested api-key-entries for change
+// detection without exposing key material.
+func SummarizeMinimaxCredentialEntries(entries []config.OpenAICompatibilityAPIKey) MinimaxCredentialEntriesSummary {
+	if len(entries) == 0 {
+		return MinimaxCredentialEntriesSummary{}
+	}
+	keys := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		weight := ""
+		if entry.Weight != nil {
+			weight = strconv.Itoa(*entry.Weight)
+		}
+		pool := config.FormatConnectionPoolDedupID(entry.ConnectionPool)
+		keys = append(keys, strings.Join([]string{
+			strings.TrimSpace(entry.APIKey),
+			strings.TrimSpace(entry.ProxyURL),
+			weight,
+			strings.TrimSpace(entry.Comment),
+			pool,
+		}, "\x00"))
+	}
+	return MinimaxCredentialEntriesSummary{hash: hashJoined(keys), count: len(keys)}
 }

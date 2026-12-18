@@ -686,11 +686,27 @@ func BuildConfigChangeDetails(oldCfg, newCfg *config.Config) []string {
 			if strings.TrimSpace(o.Prefix) != strings.TrimSpace(n.Prefix) {
 				changes = append(changes, fmt.Sprintf("minimax[%d].prefix: %s -> %s", i, strings.TrimSpace(o.Prefix), strings.TrimSpace(n.Prefix)))
 			}
+			if o.Priority != n.Priority {
+				changes = append(changes, fmt.Sprintf("minimax[%d].priority: %d -> %d", i, o.Priority, n.Priority))
+			}
+			if strings.TrimSpace(string(o.BillingClass)) != strings.TrimSpace(string(n.BillingClass)) {
+				changes = append(changes, fmt.Sprintf("minimax[%d].billing-class: %s -> %s", i, strings.TrimSpace(string(o.BillingClass)), strings.TrimSpace(string(n.BillingClass))))
+			}
+			if o.DisableCooling != n.DisableCooling {
+				changes = append(changes, fmt.Sprintf("minimax[%d].disable-cooling: %t -> %t", i, o.DisableCooling, n.DisableCooling))
+			}
+			if strings.TrimSpace(o.Comment) != strings.TrimSpace(n.Comment) {
+				changes = append(changes, fmt.Sprintf("minimax[%d].comment: updated", i))
+			}
 			if strings.TrimSpace(o.APIKey) != strings.TrimSpace(n.APIKey) {
 				changes = append(changes, fmt.Sprintf("minimax[%d].api-key: updated", i))
 			}
 			if !equalStringMap(o.Headers, n.Headers) {
 				changes = append(changes, fmt.Sprintf("minimax[%d].headers: updated", i))
+			}
+			oldEntries, newEntries := SummarizeMinimaxCredentialEntries(o.APIKeyEntries), SummarizeMinimaxCredentialEntries(n.APIKeyEntries)
+			if oldEntries.hash != newEntries.hash {
+				changes = append(changes, fmt.Sprintf("minimax[%d].api-key-entries: updated (%d -> %d entries)", i, oldEntries.count, newEntries.count))
 			}
 			oldModels := SummarizeMinimaxModels(o.Models)
 			newModels := SummarizeMinimaxModels(n.Models)

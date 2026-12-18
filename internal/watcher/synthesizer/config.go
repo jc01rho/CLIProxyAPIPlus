@@ -715,7 +715,7 @@ func (s *ConfigSynthesizer) synthesizeMinimaxKeys(ctx *SynthesisContext) []Confi
 		prefix := strings.TrimSpace(dk.Prefix)
 		baseURL := strings.TrimSpace(dk.BaseURL)
 		headers := config.NormalizeHeaders(dk.Headers)
-		add := func(key, proxyURL string, weight *int, comment string) {
+		add := func(key, proxyURL string, weight *int, comment string, keyIndex int) {
 			key = strings.TrimSpace(key)
 			if key == "" {
 				return
@@ -765,15 +765,15 @@ func (s *ConfigSynthesizer) synthesizeMinimaxKeys(ctx *SynthesisContext) []Confi
 			if len(a.Metadata) == 0 {
 				a.Metadata = nil
 			}
-			out = append(out, ConfigCredential{Auth: a, Family: a.Provider, Index: i, KeyIndex: -1})
+			out = append(out, ConfigCredential{Auth: a, Family: a.Provider, Index: i, KeyIndex: keyIndex})
 		}
 		if len(dk.APIKeyEntries) > 0 {
-			for _, entry := range dk.APIKeyEntries {
-				add(entry.APIKey, entry.ProxyURL, entry.Weight, entry.Comment)
+			for j, entry := range dk.APIKeyEntries {
+				add(entry.APIKey, entry.ProxyURL, entry.Weight, entry.Comment, j)
 			}
 			continue
 		}
-		add(dk.APIKey, dk.ProxyURL, nil, dk.Comment)
+		add(dk.APIKey, dk.ProxyURL, nil, dk.Comment, -1)
 	}
 	return out
 }
