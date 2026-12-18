@@ -484,6 +484,20 @@ func GinLogrusLogger(configs ...*config.Config) gin.HandlerFunc {
 			}
 		}
 
+		// Correlate the access log line with the X-CPA-TRACE-ID response header and the replica.
+		if isAIAPIPath(path) {
+			if traceID := GetGinCPATraceID(c); traceID != "" {
+				logLine = logLine + " | trace_id=" + traceID
+				serverID := GetGinCPAServerID(c)
+				if serverID == "" && cfg != nil {
+					serverID = strings.TrimSpace(cfg.ServerID)
+				}
+				if serverID != "" {
+					logLine = logLine + " | server_id=" + serverID
+				}
+			}
+		}
+
 		entry := log.WithField("request_id", requestID)
 		switch {
 		case statusCode >= http.StatusInternalServerError:

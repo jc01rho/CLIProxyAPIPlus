@@ -13,6 +13,9 @@ import (
 // CPATraceIDHeader is the downstream response header used to correlate requests with selected credentials.
 const CPATraceIDHeader = "X-CPA-TRACE-ID"
 
+// CPAServerIDHeader identifies the serving replica on responses that carry a trace ID.
+const CPAServerIDHeader = "X-CPA-SERVER-ID"
+
 const ginCPATraceStateKey = "__cpa_trace_state__"
 
 // FormatCPATraceID builds a CPA trace ID from the selection time, auth index, and request ID.
@@ -26,8 +29,9 @@ func FormatCPATraceID(selectedAt time.Time, authIndex, requestID string) string 
 }
 
 type cpaTraceState struct {
-	mu      sync.RWMutex
-	traceID string
+	mu       sync.RWMutex
+	traceID  string
+	serverID string
 }
 
 func (s *cpaTraceState) set(traceID string) {
@@ -47,6 +51,25 @@ func (s *cpaTraceState) get() string {
 	traceID := s.traceID
 	s.mu.RUnlock()
 	return traceID
+}
+
+func (s *cpaTraceState) setServerID(serverID string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.serverID = strings.TrimSpace(serverID)
+	s.mu.Unlock()
+}
+
+func (s *cpaTraceState) getServerID() string {
+	if s == nil {
+		return ""
+	}
+	s.mu.RLock()
+	serverID := s.serverID
+	s.mu.RUnlock()
+	return serverID
 }
 
 func ginCPATraceState(c *gin.Context) *cpaTraceState {
@@ -104,18 +127,39 @@ func GetGinCPATraceID(c *gin.Context) string {
 	return state.get()
 }
 
+// GetGinCPAServerID returns the serving replica ID recorded when the trace header was committed.
+func GetGinCPAServerID(c *gin.Context) string {
+	if c == nil {
+		return ""
+	}
+	value, exists := c.Get(ginCPATraceStateKey)
+	if !exists {
+		return ""
+	}
+	state, _ := value.(*cpaTraceState)
+	return state.getServerID()
+}
+
 // CPATraceIDMiddleware injects a stored trace ID immediately before response headers are committed.
 func CPATraceIDMiddleware() gin.HandlerFunc {
+	return CPATraceIDMiddlewareWithServerID(nil)
+}
+
+// CPATraceIDMiddlewareWithServerID also stamps the serving replica ID next to the trace ID.
+// The server ID is only written when a credential was selected, so unauthenticated or
+// rejected requests never learn it.
+func CPATraceIDMiddlewareWithServerID(serverID func() string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		state := ginCPATraceState(c)
-		c.Writer = &cpaTraceResponseWriter{ResponseWriter: c.Writer, state: state}
+		c.Writer = &cpaTraceResponseWriter{ResponseWriter: c.Writer, state: state, serverID: serverID}
 		c.Next()
 	}
 }
 
 type cpaTraceResponseWriter struct {
 	gin.ResponseWriter
-	state *cpaTraceState
+	state    *cpaTraceState
+	serverID func() string
 }
 
 func (w *cpaTraceResponseWriter) Unwrap() http.ResponseWriter {
@@ -161,5 +205,13 @@ func (w *cpaTraceResponseWriter) applyTraceHeader() {
 	}
 	if traceID := w.state.get(); traceID != "" {
 		w.ResponseWriter.Header().Set(CPATraceIDHeader, traceID)
+		serverID := ""
+		if w.serverID != nil {
+			serverID = strings.TrimSpace(w.serverID())
+		}
+		w.state.setServerID(serverID)
+		if serverID != "" {
+			w.ResponseWriter.Header().Set(CPAServerIDHeader, serverID)
+		}
 	}
 }
