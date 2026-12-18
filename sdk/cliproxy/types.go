@@ -87,6 +87,9 @@ type APIKeyClientResult struct {
 	// MimocodeKeyCount is the number of Xiaomi MiMo credentials loaded
 	MimocodeKeyCount int
 
+	// MinimaxKeyCount is the number of Minimax credentials loaded
+	MinimaxKeyCount int
+
 	// DeepAIKeyCount is the number of DeepAI credentials loaded
 	DeepAIKeyCount int
 }

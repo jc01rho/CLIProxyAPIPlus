@@ -27,6 +27,11 @@ func TestForkOnlyRoutesRegistered(t *testing.T) {
 		{http.MethodPut, "/v0/management/deepai-api-key"},
 		{http.MethodPatch, "/v0/management/deepai-api-key"},
 		{http.MethodDelete, "/v0/management/deepai-api-key"},
+		// Fork-only MiniMax provider management surface.
+		{http.MethodGet, "/v0/management/minimax-api-key"},
+		{http.MethodPut, "/v0/management/minimax-api-key"},
+		{http.MethodPatch, "/v0/management/minimax-api-key"},
+		{http.MethodDelete, "/v0/management/minimax-api-key"},
 	}
 	registered := make(map[string]bool)
 	for _, route := range server.engine.Routes() {

@@ -186,6 +186,11 @@ func (s *Server) registerManagementRoutes() {
 		mgmt.GET("/mimocode-api-key", s.mgmt.GetMimocodeKeys)
 		mgmt.PUT("/mimocode-api-key", s.mgmt.PutMimocodeKeys)
 
+		mgmt.GET("/minimax-api-key", s.mgmt.GetMinimaxKeys)
+		mgmt.PUT("/minimax-api-key", s.mgmt.PutMinimaxKeys)
+		mgmt.PATCH("/minimax-api-key", s.mgmt.PatchMinimaxKey)
+		mgmt.DELETE("/minimax-api-key", s.mgmt.DeleteMinimaxKey)
+
 		mgmt.GET("/deepai-api-key", s.mgmt.GetDeepAIKeys)
 		mgmt.PUT("/deepai-api-key", s.mgmt.PutDeepAIKeys)
 		mgmt.PATCH("/deepai-api-key", s.mgmt.PatchDeepAIKey)

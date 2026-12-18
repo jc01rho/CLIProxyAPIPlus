@@ -56,6 +56,12 @@ type mimocodeKeyWithAuthIndex struct {
 	AuthIndex     string                                   `json:"auth-index,omitempty"`
 }
 
+type minimaxKeyWithAuthIndex struct {
+	config.MinimaxKey
+	APIKeyEntries []openAICompatibilityAPIKeyWithAuthIndex `json:"api-key-entries,omitempty"`
+	AuthIndex     string                                   `json:"auth-index,omitempty"`
+}
+
 type xaiKeyWithAuthIndex struct {
 	config.XAIKey
 	AuthIndex string `json:"auth-index,omitempty"`
@@ -942,6 +948,42 @@ func (h *Handler) mimocodeKeysWithAuthIndex() []mimocodeKeyWithAuthIndex {
 			for j := range entry.APIKeyEntries {
 				apiKeyEntry := entry.APIKeyEntries[j]
 				id, _ := idGen.Next("mimocode:apikey", apiKeyEntry.APIKey, strings.TrimSpace(entry.BaseURL), strings.TrimSpace(apiKeyEntry.ProxyURL), strings.TrimSpace(entry.Prefix), config.FormatSortedHeaders(headers))
+				response.APIKeyEntries[j] = openAICompatibilityAPIKeyWithAuthIndex{OpenAICompatibilityAPIKey: apiKeyEntry, AuthIndex: liveIndexByID[id]}
+			}
+		}
+		out[i] = response
+	}
+	return out
+}
+
+func (h *Handler) minimaxKeysWithAuthIndex() []minimaxKeyWithAuthIndex {
+	if h == nil {
+		return nil
+	}
+	liveIndexByID := h.liveAuthIndexByID()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.cfg == nil {
+		return nil
+	}
+	idGen := synthesizer.NewStableIDGenerator()
+	out := make([]minimaxKeyWithAuthIndex, len(h.cfg.MinimaxKey))
+	for i := range h.cfg.MinimaxKey {
+		entry := h.cfg.MinimaxKey[i]
+		response := minimaxKeyWithAuthIndex{MinimaxKey: entry}
+		headers := config.NormalizeHeaders(entry.Headers)
+		baseURL := strings.TrimSpace(entry.BaseURL)
+		prefix := strings.TrimSpace(entry.Prefix)
+		if len(entry.APIKeyEntries) == 0 {
+			if key := strings.TrimSpace(entry.APIKey); key != "" {
+				id, _ := idGen.Next("minimax:apikey", key, baseURL, strings.TrimSpace(entry.ProxyURL), prefix, config.FormatSortedHeaders(headers))
+				response.AuthIndex = liveIndexByID[id]
+			}
+		} else {
+			response.APIKeyEntries = make([]openAICompatibilityAPIKeyWithAuthIndex, len(entry.APIKeyEntries))
+			for j := range entry.APIKeyEntries {
+				apiKeyEntry := entry.APIKeyEntries[j]
+				id, _ := idGen.Next("minimax:apikey", strings.TrimSpace(apiKeyEntry.APIKey), baseURL, strings.TrimSpace(apiKeyEntry.ProxyURL), prefix, config.FormatSortedHeaders(headers))
 				response.APIKeyEntries[j] = openAICompatibilityAPIKeyWithAuthIndex{OpenAICompatibilityAPIKey: apiKeyEntry, AuthIndex: liveIndexByID[id]}
 			}
 		}

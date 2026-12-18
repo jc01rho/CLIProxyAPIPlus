@@ -29,7 +29,7 @@ func NewAPIKeyClientProvider() APIKeyClientProvider {
 type apiKeyClientProvider struct{}
 
 func (p *apiKeyClientProvider) Load(ctx context.Context, cfg *config.Config) (*APIKeyClientResult, error) {
-	geminiCount, vertexCompatCount, claudeCount, codexCount, xaiCount, metaCount, openAICompat, commandCodeCount, mistralCount, openCodeCount, mimocodeCount, deepAICount := watcher.BuildAPIKeyClients(cfg)
+	geminiCount, vertexCompatCount, claudeCount, codexCount, xaiCount, metaCount, openAICompat, commandCodeCount, mistralCount, openCodeCount, mimocodeCount, deepAICount, minimaxCount := watcher.BuildAPIKeyClients(cfg)
 
 	if ctx != nil {
 		select {
@@ -50,6 +50,7 @@ func (p *apiKeyClientProvider) Load(ctx context.Context, cfg *config.Config) (*A
 		MistralKeyCount:      mistralCount,
 		OpenCodeKeyCount:     openCodeCount,
 		MimocodeKeyCount:     mimocodeCount,
+		MinimaxKeyCount:      minimaxCount,
 		DeepAIKeyCount:       deepAICount,
 	}, nil
 }

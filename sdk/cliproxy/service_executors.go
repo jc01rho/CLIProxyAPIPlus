@@ -453,6 +453,8 @@ func (s *Service) registerExecutorForAuth(a *coreauth.Auth, forceReplace bool) {
 		s.registerExecutor(executor.NewMistralExecutor(cfg))
 	case constant.DeepAI:
 		s.registerExecutor(executor.NewDeepAIExecutor(cfg))
+	case constant.Minimax:
+		s.registerExecutor(executor.NewMinimaxExecutor(cfg))
 	case "kimi", "kimi-ai", "kimi.ai", "kimi.com":
 		s.registerExecutor(executor.NewKimiExecutor(cfg))
 	case "kiro":

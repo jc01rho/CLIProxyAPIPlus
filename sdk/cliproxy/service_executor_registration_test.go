@@ -242,6 +242,19 @@ func TestRegisterExecutorForAuthMimocodeUsesNativeWrapper(t *testing.T) {
 	}
 }
 
+func TestRegisterExecutorForAuthMinimaxUsesNativeExecutor(t *testing.T) {
+	service := &Service{cfg: &config.Config{}, coreManager: coreauth.NewManager(nil, nil, nil)}
+	service.registerExecutorForAuth(&coreauth.Auth{ID: "minimax-key", Provider: "minimax", Attributes: map[string]string{"api_key": "secret"}}, true)
+
+	resolved, ok := service.coreManager.Executor("minimax")
+	if !ok || resolved == nil {
+		t.Fatal("expected native minimax executor")
+	}
+	if _, okMinimax := resolved.(*runtimeexecutor.MinimaxExecutor); !okMinimax {
+		t.Fatalf("executor type = %T, want *executor.MinimaxExecutor", resolved)
+	}
+}
+
 func openAICompatKimiAuth() *coreauth.Auth {
 	return &coreauth.Auth{
 		ID:       "compat-kimi",

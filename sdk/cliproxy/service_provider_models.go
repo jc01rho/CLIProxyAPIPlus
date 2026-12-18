@@ -237,6 +237,40 @@ func buildDeepAIConfigModels(entry *config.DeepAIKey) []*ModelInfo {
 	return models
 }
 
+func (s *Service) resolveConfigMinimaxKey(auth *coreauth.Auth) *config.MinimaxKey {
+	if s == nil || s.cfg == nil {
+		return nil
+	}
+	return resolveNativeAPIKeyConfig(s.cfg.MinimaxKey, auth)
+}
+
+func buildMinimaxConfigModels(entry *config.MinimaxKey) []*ModelInfo {
+	if entry == nil {
+		return nil
+	}
+	models := buildNativeConfigModels(entry.Models, "minimax", "minimax")
+	staticByID := make(map[string]*registry.ModelInfo)
+	for _, model := range registry.GetMinimaxModels() {
+		if model != nil {
+			staticByID[strings.ToLower(strings.TrimSpace(model.ID))] = model
+		}
+	}
+	for _, model := range models {
+		if model == nil {
+			continue
+		}
+		staticModel := staticByID[strings.ToLower(strings.TrimSpace(model.MetadataModelID))]
+		if staticModel == nil {
+			continue
+		}
+		model.ContextLength = staticModel.ContextLength
+		model.MaxCompletionTokens = staticModel.MaxCompletionTokens
+		model.SupportedEndpoints = append([]string(nil), staticModel.SupportedEndpoints...)
+		model.Thinking = staticModel.Thinking
+	}
+	return models
+}
+
 func buildMistralConfigModels(entry *config.MistralKey) []*ModelInfo {
 	if entry == nil {
 		return nil

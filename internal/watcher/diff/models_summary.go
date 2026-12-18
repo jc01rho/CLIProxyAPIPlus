@@ -50,6 +50,11 @@ type DeepAIModelsSummary struct {
 	count int
 }
 
+type MinimaxModelsSummary struct {
+	hash  string
+	count int
+}
+
 type MimocodeModelsSummary struct {
 	hash  string
 	count int
@@ -242,4 +247,22 @@ func SummarizeDeepAIModels(models []config.DeepAIModel) DeepAIModelsSummary {
 		}
 	})
 	return DeepAIModelsSummary{hash: hashJoined(keys), count: len(keys)}
+}
+
+// SummarizeMinimaxModels hashes Minimax model aliases for change detection.
+func SummarizeMinimaxModels(models []config.MinimaxModel) MinimaxModelsSummary {
+	if len(models) == 0 {
+		return MinimaxModelsSummary{}
+	}
+	keys := normalizeModelPairs(func(out func(key string)) {
+		for _, model := range models {
+			name := strings.TrimSpace(model.Name)
+			alias := strings.TrimSpace(model.Alias)
+			if name == "" && alias == "" {
+				continue
+			}
+			out(strings.ToLower(name) + "|" + strings.ToLower(alias))
+		}
+	})
+	return MinimaxModelsSummary{hash: hashJoined(keys), count: len(keys)}
 }

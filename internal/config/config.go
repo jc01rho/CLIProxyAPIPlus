@@ -257,6 +257,7 @@ type Config struct {
 	OpenCodeKey    []OpenCodeKey    `yaml:"opencode-api-key" json:"opencode-api-key"`
 	MimocodeKey    []MimocodeKey    `yaml:"mimocode-api-key" json:"mimocode-api-key"`
 	DeepAIKey      []DeepAIKey      `yaml:"deepai-api-key" json:"deepai-api-key"`
+	MinimaxKey     []MinimaxKey     `yaml:"minimax-api-key" json:"minimax-api-key"`
 	AmpCode        AmpCode          `yaml:"ampcode" json:"ampcode"`
 
 	// OAuthExcludedModels defines per-provider global model exclusions applied to OAuth/file-backed auth entries.

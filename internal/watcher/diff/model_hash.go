@@ -150,3 +150,17 @@ func ComputeDeepAIModelsHash(models []config.DeepAIModel) string {
 	})
 	return hashJoined(keys)
 }
+
+func ComputeMinimaxModelsHash(models []config.MinimaxModel) string {
+	keys := normalizeModelPairs(func(out func(key string)) {
+		for _, model := range models {
+			name := strings.TrimSpace(model.GetName())
+			alias := strings.TrimSpace(model.Alias)
+			if name == "" && alias == "" {
+				continue
+			}
+			out(strings.ToLower(name) + "|" + strings.ToLower(alias))
+		}
+	})
+	return hashJoined(keys)
+}
