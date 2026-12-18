@@ -260,7 +260,13 @@ and `X-Mavis-Timezone-Offset`. Thinking is sent as `adaptive` (with
 built-in catalog is exposed (`MiniMax-M4`, `MiniMax-M3`, `MiniMax-M3.1-Flash`). Token
 counting is a local estimate.
 
-Management REST: `GET/PUT/PATCH/DELETE /v0/management/minimax-api-key`.
+Management REST: `GET/PUT/PATCH/DELETE /v0/management/minimax-api-key`. `GET` returns
+masked keys (`abcd...wxyz`); `PUT`, `PATCH` and `DELETE` accept the masked form and map it
+to the stored key, and reject a mask that hides several different keys. A failed save
+leaves the running config unchanged. `weight` can be set on a single top-level key (rejected on a grouped entry) or on
+each `api-key-entries` item (which also accept `connection-pool`). A masked key that
+matches no stored key is rejected on writes. Two models in one
+group cannot share an alias (case-insensitive).
 
 **Example config for MiniMax:**
 

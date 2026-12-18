@@ -717,13 +717,17 @@ func (s *ConfigSynthesizer) synthesizeMinimaxKeys(ctx *SynthesisContext) []Confi
 		prefix := strings.TrimSpace(dk.Prefix)
 		baseURL := strings.TrimSpace(dk.BaseURL)
 		headers := config.NormalizeHeaders(dk.Headers)
-		add := func(key, proxyURL string, weight *int, comment string, keyIndex int) {
+		add := func(key, proxyURL string, weight *int, comment string, pool *config.ProxyConnectionPoolConfig, keyIndex int) {
 			key = strings.TrimSpace(key)
 			if key == "" {
 				return
 			}
 			proxyURL = strings.TrimSpace(proxyURL)
-			id, token := idGen.Next("minimax:apikey", key, baseURL, proxyURL, prefix, config.FormatSortedHeaders(headers))
+			idParts := []string{key, baseURL, proxyURL, prefix, config.FormatSortedHeaders(headers)}
+			if poolID := config.FormatConnectionPoolDedupID(pool); poolID != "" {
+				idParts = append(idParts, poolID)
+			}
+			id, token := idGen.Next("minimax:apikey", idParts...)
 			attrs := map[string]string{
 				"source":       fmt.Sprintf("config:minimax[%s]", token),
 				"api_key":      key,
@@ -762,6 +766,8 @@ func (s *ConfigSynthesizer) synthesizeMinimaxKeys(ctx *SynthesisContext) []Confi
 				Metadata:   metadata,
 				CreatedAt:  now,
 				UpdatedAt:  now,
+
+				ProxyConnectionPool: authProxyConnectionPool(pool),
 			}
 			ApplyAuthExcludedModelsMeta(a, dk.ExcludedModels, "apikey")
 			if len(a.Metadata) == 0 {
@@ -771,11 +777,11 @@ func (s *ConfigSynthesizer) synthesizeMinimaxKeys(ctx *SynthesisContext) []Confi
 		}
 		if len(dk.APIKeyEntries) > 0 {
 			for j, entry := range dk.APIKeyEntries {
-				add(entry.APIKey, entry.ProxyURL, entry.Weight, entry.Comment, j)
+				add(entry.APIKey, entry.ProxyURL, entry.Weight, entry.Comment, entry.ConnectionPool, j)
 			}
 			continue
 		}
-		add(dk.APIKey, dk.ProxyURL, nil, dk.Comment, -1)
+		add(dk.APIKey, dk.ProxyURL, dk.Weight, dk.Comment, nil, -1)
 	}
 	return out
 }

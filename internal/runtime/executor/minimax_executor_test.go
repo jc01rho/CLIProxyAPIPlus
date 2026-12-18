@@ -88,6 +88,60 @@ func TestMinimaxExecutorSendsMessagesRequestWithMiniMaxCodeHeaders(t *testing.T)
 	}
 }
 
+func TestMinimaxExecutorCountTokensAppliesPayloadConfig(t *testing.T) {
+	payload := []byte(`{"model":"MiniMax-M3","max_tokens":64,"messages":[{"role":"user","content":"hi"}]}`)
+	count := func(cfg *config.Config) int {
+		t.Helper()
+		resp, err := NewMinimaxExecutor(cfg).CountTokens(context.Background(), nil, cliproxyexecutor.Request{Model: "MiniMax-M3", Payload: payload}, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatClaude})
+		if err != nil {
+			t.Fatalf("CountTokens() error = %v", err)
+		}
+		got, errAtoi := strconv.Atoi(ojson.GetBytes(resp.Payload, "input_tokens").String())
+		if errAtoi != nil {
+			t.Fatalf("input_tokens in %s: %v", resp.Payload, errAtoi)
+		}
+		return got
+	}
+
+	plain := count(&config.Config{})
+	configured := count(&config.Config{Payload: config.PayloadConfig{Override: []config.PayloadRule{{
+		Models: []config.PayloadModelRule{{Name: "MiniMax-M3", Protocol: "claude"}},
+		Params: map[string]any{"system": strings.Repeat("configured system prompt ", 50)},
+	}}}})
+
+	if configured <= plain {
+		t.Fatalf("counted tokens with payload config = %d, without = %d; the configured system prompt was not counted", configured, plain)
+	}
+}
+
+func TestMinimaxExecutorCountTokensHonorsOriginalRequestForDefaultRules(t *testing.T) {
+	payload := []byte(`{"model":"MiniMax-M3","max_tokens":64,"messages":[{"role":"user","content":"hi"}]}`)
+	withSystem := []byte(`{"model":"MiniMax-M3","max_tokens":64,"system":"s","messages":[{"role":"user","content":"hi"}]}`)
+	cfg := &config.Config{Payload: config.PayloadConfig{Default: []config.PayloadRule{{
+		Models: []config.PayloadModelRule{{Name: "MiniMax-M3", Protocol: "claude"}},
+		Params: map[string]any{"system": strings.Repeat("default system prompt ", 50)},
+	}}}}
+	count := func(original []byte) int {
+		t.Helper()
+		resp, err := NewMinimaxExecutor(cfg).CountTokens(context.Background(), nil, cliproxyexecutor.Request{Model: "MiniMax-M3", Payload: payload}, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatClaude, OriginalRequest: original})
+		if err != nil {
+			t.Fatalf("CountTokens() error = %v", err)
+		}
+		got, errAtoi := strconv.Atoi(ojson.GetBytes(resp.Payload, "input_tokens").String())
+		if errAtoi != nil {
+			t.Fatalf("input_tokens in %s: %v", resp.Payload, errAtoi)
+		}
+		return got
+	}
+
+	applied := count(nil)
+	skipped := count(withSystem)
+
+	if skipped >= applied {
+		t.Fatalf("default rule should apply only when the original request lacks the field: applied=%d skipped=%d", applied, skipped)
+	}
+}
+
 func TestMinimaxExecutorCustomHeaderOverridesDefault(t *testing.T) {
 	var gotUserAgent string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

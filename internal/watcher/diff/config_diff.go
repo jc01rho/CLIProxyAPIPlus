@@ -692,6 +692,9 @@ func BuildConfigChangeDetails(oldCfg, newCfg *config.Config) []string {
 			if strings.TrimSpace(string(o.BillingClass)) != strings.TrimSpace(string(n.BillingClass)) {
 				changes = append(changes, fmt.Sprintf("minimax[%d].billing-class: %s -> %s", i, strings.TrimSpace(string(o.BillingClass)), strings.TrimSpace(string(n.BillingClass))))
 			}
+			if (o.Weight == nil) != (n.Weight == nil) || (o.Weight != nil && *o.Weight != *n.Weight) {
+				changes = append(changes, fmt.Sprintf("minimax[%d].weight: updated", i))
+			}
 			if o.DisableCooling != n.DisableCooling {
 				changes = append(changes, fmt.Sprintf("minimax[%d].disable-cooling: %t -> %t", i, o.DisableCooling, n.DisableCooling))
 			}
