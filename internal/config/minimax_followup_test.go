@@ -58,3 +58,27 @@ func TestValidateCredentialWeightsChecksMinimaxTopLevelWeight(t *testing.T) {
 		t.Fatalf("ValidateCredentialWeights() error = %v", err)
 	}
 }
+
+func TestSanitizeMinimaxKeysRejectsGroupLevelWeight(t *testing.T) {
+	weight := 2
+	cfg := &Config{MinimaxKey: []MinimaxKey{{Weight: &weight, APIKeyEntries: []OpenAICompatibilityAPIKey{{APIKey: "nested"}}}}}
+
+	err := cfg.SanitizeMinimaxKeys()
+
+	if err == nil || !strings.Contains(err.Error(), "weight is only valid on a single api-key") {
+		t.Fatalf("SanitizeMinimaxKeys() error = %v", err)
+	}
+}
+
+func TestSanitizeMinimaxKeysFoldsSingleKeyWeightIntoGroup(t *testing.T) {
+	weight := 2
+	cfg := &Config{MinimaxKey: []MinimaxKey{{APIKey: "legacy", Weight: &weight, APIKeyEntries: []OpenAICompatibilityAPIKey{{APIKey: "nested"}}}}}
+
+	if err := cfg.SanitizeMinimaxKeys(); err != nil {
+		t.Fatalf("SanitizeMinimaxKeys() error = %v", err)
+	}
+	entry := cfg.MinimaxKey[0]
+	if entry.Weight != nil || entry.APIKeyEntries[0].APIKey != "legacy" || entry.APIKeyEntries[0].Weight == nil || *entry.APIKeyEntries[0].Weight != 2 {
+		t.Fatalf("folded entry = %+v", entry)
+	}
+}

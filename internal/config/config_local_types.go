@@ -423,6 +423,11 @@ func (cfg *Config) SanitizeMinimaxKeys() error {
 		if entry.APIKey == "" && len(entry.APIKeyEntries) == 0 {
 			return fmt.Errorf("minimax-api-key[%d].api-key is required", providerIndex)
 		}
+		// A grouped entry reads weights from api-key-entries only, so a group-level
+		// weight would be stored and then ignored.
+		if entry.Weight != nil && len(entry.APIKeyEntries) > 0 {
+			return fmt.Errorf("minimax-api-key[%d].weight is only valid on a single api-key; set weight on api-key-entries", providerIndex)
+		}
 		entry.Prefix = normalizeModelPrefix(entry.Prefix)
 		entry.BillingClass = normalizeBillingClass(entry.BillingClass)
 		entry.Headers = NormalizeHeaders(entry.Headers)

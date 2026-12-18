@@ -243,3 +243,105 @@ func TestPutMinimaxKeysRejectsDuplicateAlias(t *testing.T) {
 		t.Fatalf("rejected PUT changed the live config: %+v", h.cfg.MinimaxKey)
 	}
 }
+
+func TestPatchMinimaxKeyRestoresMaskedValues(t *testing.T) {
+	h := &Handler{cfg: &config.Config{MinimaxKey: []config.MinimaxKey{
+		{APIKey: minimaxTestRawKey},
+		{APIKeyEntries: []config.OpenAICompatibilityAPIKey{{APIKey: minimaxTestNestedKey}}},
+	}}, configFilePath: writeTestConfigFile(t)}
+
+	recorder, ctx := minimaxFollowupRequest(http.MethodPatch, `{"index":0,"value":{"api-key":"`+util.HideAPIKey(minimaxTestRawKey)+`","comment":"c"}}`)
+	h.PatchMinimaxKey(ctx)
+	if recorder.Code != http.StatusOK || h.cfg.MinimaxKey[0].APIKey != minimaxTestRawKey {
+		t.Fatalf("PATCH api-key mask = %d %s / %+v", recorder.Code, recorder.Body.String(), h.cfg.MinimaxKey[0])
+	}
+
+	recorder, ctx = minimaxFollowupRequest(http.MethodPatch, `{"index":1,"value":{"api-key-entries":[{"api-key":"`+util.HideAPIKey(minimaxTestNestedKey)+`","comment":"n"}]}}`)
+	h.PatchMinimaxKey(ctx)
+	if recorder.Code != http.StatusOK || h.cfg.MinimaxKey[1].APIKeyEntries[0].APIKey != minimaxTestNestedKey || h.cfg.MinimaxKey[1].APIKeyEntries[0].Comment != "n" {
+		t.Fatalf("PATCH api-key-entries mask = %d %s / %+v", recorder.Code, recorder.Body.String(), h.cfg.MinimaxKey[1])
+	}
+}
+
+func TestMinimaxWritesRejectAmbiguousAndStaleMasks(t *testing.T) {
+	h := &Handler{cfg: &config.Config{MinimaxKey: []config.MinimaxKey{
+		{APIKey: "abcd-1111-wxyz"},
+		{APIKey: "abcd-2222-wxyz"},
+	}}, configFilePath: writeTestConfigFile(t)}
+	ambiguous := util.HideAPIKey("abcd-1111-wxyz")
+	stale := "zzzz...zzzz"
+
+	recorder, ctx := minimaxFollowupRequest(http.MethodPut, `[{"api-key":"`+ambiguous+`"}]`)
+	h.PutMinimaxKeys(ctx)
+	if recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "matches several stored keys") {
+		t.Fatalf("PUT ambiguous mask = %d %s", recorder.Code, recorder.Body.String())
+	}
+
+	recorder = httptest.NewRecorder()
+	ctx, _ = gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodDelete, "/v0/management/minimax-api-key?api-key="+ambiguous, nil)
+	h.DeleteMinimaxKey(ctx)
+	if recorder.Code != http.StatusBadRequest || len(h.cfg.MinimaxKey) != 2 {
+		t.Fatalf("DELETE ambiguous mask = %d %s / %+v", recorder.Code, recorder.Body.String(), h.cfg.MinimaxKey)
+	}
+
+	recorder, ctx = minimaxFollowupRequest(http.MethodPut, `[{"api-key":"`+stale+`"}]`)
+	h.PutMinimaxKeys(ctx)
+	if recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "matches no stored key") || len(h.cfg.MinimaxKey) != 2 {
+		t.Fatalf("PUT stale mask = %d %s / %+v", recorder.Code, recorder.Body.String(), h.cfg.MinimaxKey)
+	}
+
+	recorder, ctx = minimaxFollowupRequest(http.MethodPatch, `{"index":0,"value":{"api-key":"`+stale+`"}}`)
+	h.PatchMinimaxKey(ctx)
+	if recorder.Code != http.StatusBadRequest || h.cfg.MinimaxKey[0].APIKey != "abcd-1111-wxyz" {
+		t.Fatalf("PATCH stale mask = %d %s / %+v", recorder.Code, recorder.Body.String(), h.cfg.MinimaxKey[0])
+	}
+}
+
+func TestMinimaxShortKeysRoundTripThroughMasking(t *testing.T) {
+	h := &Handler{cfg: &config.Config{MinimaxKey: []config.MinimaxKey{
+		{APIKey: "abcde"},
+		{APIKey: "abcdef12"},
+		{APIKey: "abc"},
+	}}, configFilePath: writeTestConfigFile(t)}
+	body := `[{"api-key":"` + util.HideAPIKey("abcde") + `"},{"api-key":"` + util.HideAPIKey("abcdef12") + `"},{"api-key":"` + util.HideAPIKey("abc") + `"}]`
+	recorder, ctx := minimaxFollowupRequest(http.MethodPut, body)
+
+	h.PutMinimaxKeys(ctx)
+
+	if recorder.Code != http.StatusOK || len(h.cfg.MinimaxKey) != 3 ||
+		h.cfg.MinimaxKey[0].APIKey != "abcde" || h.cfg.MinimaxKey[1].APIKey != "abcdef12" || h.cfg.MinimaxKey[2].APIKey != "abc" {
+		t.Fatalf("PUT of masked short keys = %d %s / %+v", recorder.Code, recorder.Body.String(), h.cfg.MinimaxKey)
+	}
+}
+
+func TestPatchMinimaxKeyRejectsDuplicateAlias(t *testing.T) {
+	h := &Handler{cfg: &config.Config{MinimaxKey: []config.MinimaxKey{{APIKey: "k", Models: []config.MinimaxModel{{Name: "MiniMax-M3", Alias: "m"}}}}}, configFilePath: writeTestConfigFile(t)}
+	recorder, ctx := minimaxFollowupRequest(http.MethodPatch, `{"index":0,"value":{"models":[{"name":"MiniMax-M3","alias":"m"},{"name":"MiniMax-M4","alias":"M"}]}}`)
+
+	h.PatchMinimaxKey(ctx)
+
+	if recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "duplicate alias") || len(h.cfg.MinimaxKey[0].Models) != 1 {
+		t.Fatalf("PATCH duplicate alias = %d %s / %+v", recorder.Code, recorder.Body.String(), h.cfg.MinimaxKey[0].Models)
+	}
+}
+
+func TestPatchMinimaxKeyGroupedEntryWeightHandling(t *testing.T) {
+	weight := 3
+	h := &Handler{cfg: &config.Config{MinimaxKey: []config.MinimaxKey{
+		{APIKey: "single", Weight: &weight},
+		{APIKeyEntries: []config.OpenAICompatibilityAPIKey{{APIKey: "grouped"}}},
+	}}, configFilePath: writeTestConfigFile(t)}
+
+	recorder, ctx := minimaxFollowupRequest(http.MethodPatch, `{"index":1,"value":{"weight":5}}`)
+	h.PatchMinimaxKey(ctx)
+	if recorder.Code != http.StatusBadRequest || h.cfg.MinimaxKey[1].Weight != nil {
+		t.Fatalf("group-level weight = %d %s / %+v", recorder.Code, recorder.Body.String(), h.cfg.MinimaxKey[1].Weight)
+	}
+
+	recorder, ctx = minimaxFollowupRequest(http.MethodPatch, `{"index":0,"value":{"api-key":"","api-key-entries":[{"api-key":"moved","weight":2}]}}`)
+	h.PatchMinimaxKey(ctx)
+	if recorder.Code != http.StatusOK || h.cfg.MinimaxKey[0].Weight != nil || *h.cfg.MinimaxKey[0].APIKeyEntries[0].Weight != 2 {
+		t.Fatalf("single->group conversion = %d %s / %+v", recorder.Code, recorder.Body.String(), h.cfg.MinimaxKey[0])
+	}
+}

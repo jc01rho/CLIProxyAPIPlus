@@ -36,7 +36,7 @@ func (h *Handler) PutMinimaxKeys(c *gin.Context) {
 	defer h.mu.Unlock()
 	for providerIndex := range entries {
 		// GET returns masked keys; map an echoed mask back to the stored credential.
-		restored, errRestore := restoreMinimaxMaskedKey(h.cfg.MinimaxKey, entries[providerIndex].APIKey)
+		restored, errRestore := restoreMinimaxMaskedKey(h.cfg.MinimaxKey, entries[providerIndex].APIKey, true)
 		if errRestore != nil {
 			c.JSON(400, gin.H{"error": errRestore.Error()})
 			return
@@ -46,7 +46,7 @@ func (h *Handler) PutMinimaxKeys(c *gin.Context) {
 			return
 		}
 		for keyIndex := range entries[providerIndex].APIKeyEntries {
-			restored, errRestore = restoreMinimaxMaskedKey(h.cfg.MinimaxKey, entries[providerIndex].APIKeyEntries[keyIndex].APIKey)
+			restored, errRestore = restoreMinimaxMaskedKey(h.cfg.MinimaxKey, entries[providerIndex].APIKeyEntries[keyIndex].APIKey, true)
 			if errRestore != nil {
 				c.JSON(400, gin.H{"error": errRestore.Error()})
 				return
@@ -103,7 +103,7 @@ func (h *Handler) PatchMinimaxKey(c *gin.Context) {
 		targetIndex = *body.Index
 	}
 	if targetIndex == -1 && body.Match != nil {
-		match, errRestore := restoreMinimaxMaskedKey(h.cfg.MinimaxKey, *body.Match)
+		match, errRestore := restoreMinimaxMaskedKey(h.cfg.MinimaxKey, *body.Match, false)
 		if errRestore != nil {
 			c.JSON(400, gin.H{"error": errRestore.Error()})
 			return
@@ -132,7 +132,7 @@ func (h *Handler) PatchMinimaxKey(c *gin.Context) {
 			if rejectInvalidCredentialWeight(c, field, (*body.Value.APIKeyEntries)[keyIndex].Weight) {
 				return
 			}
-			restored, errRestore := restoreMinimaxMaskedKey(h.cfg.MinimaxKey, (*body.Value.APIKeyEntries)[keyIndex].APIKey)
+			restored, errRestore := restoreMinimaxMaskedKey(h.cfg.MinimaxKey, (*body.Value.APIKeyEntries)[keyIndex].APIKey, true)
 			if errRestore != nil {
 				c.JSON(400, gin.H{"error": errRestore.Error()})
 				return
@@ -142,7 +142,7 @@ func (h *Handler) PatchMinimaxKey(c *gin.Context) {
 		entry.APIKeyEntries = append([]config.OpenAICompatibilityAPIKey(nil), (*body.Value.APIKeyEntries)...)
 	}
 	if body.Value.APIKey != nil {
-		trimmed, errRestore := restoreMinimaxMaskedKey(h.cfg.MinimaxKey, *body.Value.APIKey)
+		trimmed, errRestore := restoreMinimaxMaskedKey(h.cfg.MinimaxKey, *body.Value.APIKey, true)
 		if errRestore != nil {
 			c.JSON(400, gin.H{"error": errRestore.Error()})
 			return
@@ -160,6 +160,9 @@ func (h *Handler) PatchMinimaxKey(c *gin.Context) {
 			return
 		}
 		entry.Weight = body.Value.Weight
+	} else if entry.APIKey == "" && len(entry.APIKeyEntries) > 0 {
+		// Converting a single key to a group moves weights into api-key-entries.
+		entry.Weight = nil
 	}
 	if body.Value.Comment != nil {
 		entry.Comment = strings.TrimSpace(*body.Value.Comment)
@@ -211,7 +214,7 @@ func (h *Handler) DeleteMinimaxKey(c *gin.Context) {
 	// Delete edits the list in place, so keep a deep copy to restore if saving fails.
 	previous := cloneMinimaxKeys(h.cfg.MinimaxKey)
 	if raw := strings.TrimSpace(c.Query("api-key")); raw != "" {
-		val, errRestore := restoreMinimaxMaskedKey(h.cfg.MinimaxKey, raw)
+		val, errRestore := restoreMinimaxMaskedKey(h.cfg.MinimaxKey, raw, false)
 		if errRestore != nil {
 			c.JSON(400, gin.H{"error": errRestore.Error()})
 			return
@@ -267,9 +270,11 @@ func cloneMinimaxKeys(src []config.MinimaxKey) []config.MinimaxKey {
 }
 
 // restoreMinimaxMaskedKey maps a masked key (the form GET returns) back to the
-// stored credential it hides. A value that is not a mask, or hides no stored
-// key, is returned as typed; a mask hiding several different keys is rejected.
-func restoreMinimaxMaskedKey(entries []config.MinimaxKey, submitted string) (string, error) {
+// stored credential it hides. A mask hiding several different keys is rejected.
+// A mask hiding no stored key is returned as typed for lookups (which then find
+// nothing) and rejected when requireMatch is set, so a stale mask is never saved
+// as a credential.
+func restoreMinimaxMaskedKey(entries []config.MinimaxKey, submitted string, requireMatch bool) (string, error) {
 	submitted = strings.TrimSpace(submitted)
 	if !strings.Contains(submitted, "...") {
 		return submitted, nil
@@ -306,6 +311,9 @@ func restoreMinimaxMaskedKey(entries []config.MinimaxKey, submitted string) (str
 	}
 	if found != "" {
 		return found, nil
+	}
+	if requireMatch {
+		return "", fmt.Errorf("masked api-key %q matches no stored key; send the full key", submitted)
 	}
 	return submitted, nil
 }
