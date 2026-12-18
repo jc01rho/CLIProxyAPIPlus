@@ -23,13 +23,13 @@ func (h *Handler) PutMinimaxKeys(c *gin.Context) {
 	var entries []config.MinimaxKey
 	if errUnmarshal := json.Unmarshal(data, &entries); errUnmarshal != nil {
 		var wrapper struct {
-			Items []config.MinimaxKey `json:"items"`
+			Items *[]config.MinimaxKey `json:"items"`
 		}
-		if errWrapper := json.Unmarshal(data, &wrapper); errWrapper != nil {
+		if errWrapper := json.Unmarshal(data, &wrapper); errWrapper != nil || wrapper.Items == nil {
 			c.JSON(400, gin.H{"error": "invalid body"})
 			return
 		}
-		entries = wrapper.Items
+		entries = *wrapper.Items
 	}
 	for providerIndex := range entries {
 		for keyIndex := range entries[providerIndex].APIKeyEntries {

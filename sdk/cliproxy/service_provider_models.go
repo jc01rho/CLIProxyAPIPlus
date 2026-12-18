@@ -237,11 +237,33 @@ func buildDeepAIConfigModels(entry *config.DeepAIKey) []*ModelInfo {
 	return models
 }
 
+// resolveConfigMinimaxKey matches nested api-key-entries credentials too; the
+// generic resolver only compares the (folded, usually empty) top-level api-key.
 func (s *Service) resolveConfigMinimaxKey(auth *coreauth.Auth) *config.MinimaxKey {
-	if s == nil || s.cfg == nil {
+	if s == nil || s.cfg == nil || auth == nil {
 		return nil
 	}
-	return resolveNativeAPIKeyConfig(s.cfg.MinimaxKey, auth)
+	var attrKey, attrBase string
+	if auth.Attributes != nil {
+		attrKey = strings.TrimSpace(auth.Attributes[coreauth.AttributeAPIKey])
+		attrBase = strings.TrimSpace(auth.Attributes["base_url"])
+	}
+	if entry := configEntryForAuthIndex(auth, s.cfg.MinimaxKey); entry != nil {
+		if entry.MatchesCredential(attrKey, auth.ProxyURL) && (attrBase == "" || strings.EqualFold(strings.TrimSpace(entry.BaseURL), attrBase)) {
+			return entry
+		}
+		return nil
+	}
+	for i := range s.cfg.MinimaxKey {
+		entry := &s.cfg.MinimaxKey[i]
+		if !entry.MatchesCredential(attrKey, auth.ProxyURL) {
+			continue
+		}
+		if attrBase == "" || strings.EqualFold(strings.TrimSpace(entry.BaseURL), attrBase) {
+			return entry
+		}
+	}
+	return nil
 }
 
 func buildMinimaxConfigModels(entry *config.MinimaxKey) []*ModelInfo {

@@ -1819,13 +1819,13 @@ func (k MinimaxKey) MatchesCredential(apiKey, proxyURL string) bool {
 	if apiKey == "" {
 		return false
 	}
-	if strings.TrimSpace(k.APIKey) == apiKey {
-		return strings.TrimSpace(k.ProxyURL) == proxyURL
+	if strings.TrimSpace(k.APIKey) == apiKey && strings.TrimSpace(k.ProxyURL) == proxyURL {
+		return true
 	}
 	for i := range k.APIKeyEntries {
 		entry := k.APIKeyEntries[i]
-		if strings.TrimSpace(entry.APIKey) == apiKey {
-			return strings.TrimSpace(entry.ProxyURL) == proxyURL
+		if strings.TrimSpace(entry.APIKey) == apiKey && strings.TrimSpace(entry.ProxyURL) == proxyURL {
+			return true
 		}
 	}
 	return false

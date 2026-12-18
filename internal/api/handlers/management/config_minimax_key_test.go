@@ -220,3 +220,15 @@ func TestDeleteMinimaxKeyReportsAmbiguousAndMissingMatches(t *testing.T) {
 		t.Fatalf("missing status = %d; body=%s", missing.Code, missing.Body.String())
 	}
 }
+
+func TestPutMinimaxKeysRejectsWrapperWithoutItems(t *testing.T) {
+	h := &Handler{cfg: &config.Config{MinimaxKey: []config.MinimaxKey{{APIKey: "secret"}}}, configFilePath: writeTestConfigFile(t)}
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodPut, "/v0/management/minimax-api-key", strings.NewReader(`{"api-key":"other"}`))
+	ctx.Request.Header.Set("Content-Type", "application/json")
+	h.PutMinimaxKeys(ctx)
+	if recorder.Code != http.StatusBadRequest || len(h.cfg.MinimaxKey) != 1 {
+		t.Fatalf("status/entries = %d/%d", recorder.Code, len(h.cfg.MinimaxKey))
+	}
+}

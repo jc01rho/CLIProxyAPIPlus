@@ -712,6 +712,8 @@ func (s *ConfigSynthesizer) synthesizeMinimaxKeys(ctx *SynthesisContext) []Confi
 	out := make([]ConfigCredential, 0, len(cfg.MinimaxKey))
 	for i := range cfg.MinimaxKey {
 		dk := cfg.MinimaxKey[i]
+		dk.APIKeyEntries = append([]config.OpenAICompatibilityAPIKey(nil), dk.APIKeyEntries...)
+		config.FoldMinimaxLegacyAPIKey(&dk)
 		prefix := strings.TrimSpace(dk.Prefix)
 		baseURL := strings.TrimSpace(dk.BaseURL)
 		headers := config.NormalizeHeaders(dk.Headers)
