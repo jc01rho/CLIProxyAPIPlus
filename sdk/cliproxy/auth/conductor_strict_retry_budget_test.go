@@ -4,12 +4,24 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/MoeForge/moego/json"
+	internalconfig "github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executionregistry"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 )
+
+func withTransientErrorCooldownDisabled(t *testing.T) {
+	t.Helper()
+	prev := transientErrorCooldownSeconds.Load()
+	SetTransientErrorCooldownSeconds(-1)
+	t.Cleanup(func() { SetTransientErrorCooldownSeconds(int(prev)) })
+}
 
 func registerStrictBudgetTestProviders(t *testing.T, m *Manager, prefix, model string, errs []error, fallbackModel string) ([]string, []*providerFallbackExecutor, *providerFallbackExecutor) {
 	t.Helper()
@@ -276,115 +288,159 @@ func TestStrictMaxRetryCredentials_CapsAcrossRequestRetryRoundsAndProviderOverri
 		fallbackModel = "strict-rounds-fallback"
 	)
 
+	runMode := func(m *Manager, providers []string, stream bool) (string, error) {
+		if !stream {
+			resp, err := m.Execute(context.Background(), providers, cliproxyexecutor.Request{Model: primaryModel}, cliproxyexecutor.Options{})
+			return string(resp.Payload), err
+		}
+		res, err := m.ExecuteStream(context.Background(), providers, cliproxyexecutor.Request{Model: primaryModel}, cliproxyexecutor.Options{})
+		if err != nil {
+			return "", err
+		}
+		var out []byte
+		for ch := range res.Chunks {
+			if ch.Err != nil {
+				return string(out), ch.Err
+			}
+			out = append(out, ch.Payload...)
+		}
+		return string(out), nil
+	}
+	hitsFor := func(e *providerFallbackExecutor, stream bool) []string {
+		if stream {
+			return e.StreamCalls()
+		}
+		return e.ExecuteCalls()
+	}
+
 	for _, stream := range []bool{false, true} {
 		mode := "execute"
 		if stream {
 			mode = "execute_stream"
 		}
-		t.Run(mode, func(t *testing.T) {
-			m := NewManager(nil, &RoundRobinSelector{}, nil)
-			m.SetRetryConfig(2, 10*time.Second, 3)
-			m.SetStrictMaxRetryCredentials(true)
-			m.SetFallbackChain([]string{fallbackModel}, 5)
-
-			reg := registry.GetGlobalRegistry()
-			providers := make([]string, 0, 6)
-			execs := make([]*providerFallbackExecutor, 0, 6)
-			for i := 0; i < 6; i++ {
-				prov := fmt.Sprintf("strict-round-%s-p%d", mode, i+1)
-				authID := fmt.Sprintf("strict-round-%s-auth-%d", mode, i+1)
-				errExec := &Error{HTTPStatus: http.StatusTooManyRequests, Message: fmt.Sprintf("rate-%d", i+1)}
-				exec := &providerFallbackExecutor{
-					id:         prov,
-					executeErr: errExec,
-					streamErr:  errExec,
-				}
-				m.RegisterExecutor(exec)
-				meta := map[string]any(nil)
-				if i >= 3 {
-					meta = map[string]any{"request_retry": 60}
-				}
-				if _, errReg := m.Register(context.Background(), &Auth{
-					ID:         authID,
-					Provider:   prov,
-					Status:     StatusActive,
-					Metadata:   meta,
-					Attributes: map[string]string{"priority": fmt.Sprintf("%d", 100-i)},
-				}); errReg != nil {
-					t.Fatalf("register %s: %v", authID, errReg)
-				}
-				reg.RegisterClient(authID, prov, []*registry.ModelInfo{{ID: primaryModel}})
-				t.Cleanup(func() { reg.UnregisterClient(authID) })
-				providers = append(providers, prov)
-				execs = append(execs, exec)
+		for _, strict := range []bool{true, false} {
+			policyLabel := "legacy_preserved"
+			if strict {
+				policyLabel = "strict_capped"
 			}
 
-			fbProv := fmt.Sprintf("strict-round-%s-fb", mode)
-			fbAuthID := fmt.Sprintf("strict-round-%s-fb-auth", mode)
-			fbExec := &providerFallbackExecutor{id: fbProv}
-			m.RegisterExecutor(fbExec)
-			if _, errReg := m.Register(context.Background(), &Auth{ID: fbAuthID, Provider: fbProv, Status: StatusActive}); errReg != nil {
-				t.Fatalf("register fallback: %v", errReg)
-			}
-			reg.RegisterClient(fbAuthID, fbProv, []*registry.ModelInfo{{ID: fallbackModel}})
-			t.Cleanup(func() { reg.UnregisterClient(fbAuthID) })
+			// Sub-budget per round (1 execution/round): verifies cross-round remainingBudget
+			// stops retry rounds once cumulative attempts hit max-retry-credentials=3.
+			t.Run(mode+"/single_provider_"+policyLabel, func(t *testing.T) {
+				withQuotaCooldownEnabled(t)
+				withTransientErrorCooldownDisabled(t)
+				m := NewManager(nil, &RoundRobinSelector{}, nil)
+				m.SetRetryConfig(5, 0, 3)
+				m.SetStrictMaxRetryCredentials(strict)
+				m.SetFallbackChain([]string{fallbackModel}, 5)
 
-			if stream {
-				res, err := m.ExecuteStream(context.Background(), providers, cliproxyexecutor.Request{Model: primaryModel}, cliproxyexecutor.Options{})
+				prefix := fmt.Sprintf("strict-single-%s-%s", mode, policyLabel)
+				errs := []error{&Error{HTTPStatus: http.StatusServiceUnavailable, Message: "busy"}}
+				providers, execs, fbExec := registerStrictBudgetTestProviders(t, m, prefix, primaryModel, errs, fallbackModel)
+
+				payload, err := runMode(m, providers, stream)
 				if err != nil {
-					t.Fatalf("ExecuteStream error = %v, want fallback success", err)
+					t.Fatalf("%s error = %v, want fallback success", mode, err)
 				}
-				for ch := range res.Chunks {
-					if ch.Err != nil {
-						t.Fatalf("unexpected chunk error: %v", ch.Err)
+				if payload == "" {
+					t.Fatal("expected non-empty fallback payload")
+				}
+				if got := len(hitsFor(fbExec, stream)); got != 1 {
+					t.Fatalf("fallback calls = %d, want 1", got)
+				}
+				wantCalls := 6
+				if strict {
+					wantCalls = 3
+				}
+				if got := len(hitsFor(execs[0], stream)); got != wantCalls {
+					t.Fatalf("primary calls = %d, want %d (strict=%v)", got, wantCalls, strict)
+				}
+			})
+
+			// Sub-budget per round (2 executions/round) with per-provider request_retry=60:
+			// verifies remainingBudget (3 -> 1) caps round 1 at 1 execution before fallback.
+			t.Run(mode+"/multi_round_override_"+policyLabel, func(t *testing.T) {
+				withQuotaCooldownEnabled(t)
+				withTransientErrorCooldownDisabled(t)
+				m := NewManager(nil, &RoundRobinSelector{}, nil)
+				m.SetRetryConfig(0, 0, 3)
+				m.SetStrictMaxRetryCredentials(strict)
+				m.SetFallbackChain([]string{fallbackModel}, 5)
+
+				reg := registry.GetGlobalRegistry()
+				providers := make([]string, 0, 2)
+				execs := make([]*providerFallbackExecutor, 0, 2)
+				for i := 0; i < 2; i++ {
+					prov := fmt.Sprintf("strict-multi-%s-%s-p%d", mode, policyLabel, i+1)
+					authID := fmt.Sprintf("strict-multi-%s-%s-auth-%d", mode, policyLabel, i+1)
+					errExec := &Error{HTTPStatus: http.StatusServiceUnavailable, Message: fmt.Sprintf("busy-%d", i+1)}
+					exec := &providerFallbackExecutor{
+						id:         prov,
+						executeErr: errExec,
+						streamErr:  errExec,
+					}
+					m.RegisterExecutor(exec)
+					if _, errReg := m.Register(context.Background(), &Auth{
+						ID:         authID,
+						Provider:   prov,
+						Status:     StatusActive,
+						Metadata:   map[string]any{"request_retry": 60},
+						Attributes: map[string]string{"priority": fmt.Sprintf("%d", 100-i)},
+					}); errReg != nil {
+						t.Fatalf("register %s: %v", authID, errReg)
+					}
+					reg.RegisterClient(authID, prov, []*registry.ModelInfo{{ID: primaryModel}})
+					t.Cleanup(func() { reg.UnregisterClient(authID) })
+					providers = append(providers, prov)
+					execs = append(execs, exec)
+				}
+
+				fbProv := fmt.Sprintf("strict-multi-%s-%s-fb", mode, policyLabel)
+				fbAuthID := fmt.Sprintf("strict-multi-%s-%s-fb-auth", mode, policyLabel)
+				fbExec := &providerFallbackExecutor{id: fbProv}
+				m.RegisterExecutor(fbExec)
+				if _, errReg := m.Register(context.Background(), &Auth{ID: fbAuthID, Provider: fbProv, Status: StatusActive}); errReg != nil {
+					t.Fatalf("register fallback: %v", errReg)
+				}
+				reg.RegisterClient(fbAuthID, fbProv, []*registry.ModelInfo{{ID: fallbackModel}})
+				t.Cleanup(func() { reg.UnregisterClient(fbAuthID) })
+
+				payload, err := runMode(m, providers, stream)
+				if err != nil {
+					t.Fatalf("%s error = %v, want fallback success", mode, err)
+				}
+				if payload == "" {
+					t.Fatal("expected non-empty fallback payload")
+				}
+				if got := len(hitsFor(fbExec, stream)); got != 1 {
+					t.Fatalf("fallback calls = %d, want 1", got)
+				}
+				p1Calls := len(hitsFor(execs[0], stream))
+				p2Calls := len(hitsFor(execs[1], stream))
+				totalPrimary := p1Calls + p2Calls
+				if strict {
+					if totalPrimary != 3 || p1Calls != 2 || p2Calls != 1 {
+						t.Fatalf("strict primary calls = (p1=%d, p2=%d, total=%d), want (2, 1, 3)", p1Calls, p2Calls, totalPrimary)
+					}
+				} else {
+					if totalPrimary != 122 || p1Calls != 61 || p2Calls != 61 {
+						t.Fatalf("legacy primary calls = (p1=%d, p2=%d, total=%d), want (61, 61, 122)", p1Calls, p2Calls, totalPrimary)
 					}
 				}
-				if got := len(fbExec.StreamCalls()); got != 1 {
-					t.Fatalf("fallback stream calls = %d, want 1", got)
-				}
-				totalPrimary := 0
-				for i, ex := range execs {
-					c := len(ex.StreamCalls())
-					totalPrimary += c
-					if i >= 3 && c != 0 {
-						t.Fatalf("provider %d stream calls = %d, want 0", i+1, c)
-					}
-				}
-				if totalPrimary != 3 {
-					t.Fatalf("total primary stream attempts = %d, want 3", totalPrimary)
-				}
-			} else {
-				if _, err := m.Execute(context.Background(), providers, cliproxyexecutor.Request{Model: primaryModel}, cliproxyexecutor.Options{}); err != nil {
-					t.Fatalf("Execute error = %v, want fallback success", err)
-				}
-				if got := len(fbExec.ExecuteCalls()); got != 1 {
-					t.Fatalf("fallback execute calls = %d, want 1", got)
-				}
-				totalPrimary := 0
-				for i, ex := range execs {
-					c := len(ex.ExecuteCalls())
-					totalPrimary += c
-					if i >= 3 && c != 0 {
-						t.Fatalf("provider %d execute calls = %d, want 0", i+1, c)
-					}
-				}
-				if totalPrimary != 3 {
-					t.Fatalf("total primary execute attempts = %d, want 3", totalPrimary)
-				}
-			}
-		})
+			})
+		}
 	}
 }
 
 func TestStrictMaxRetryCredentials_SingleProviderRetriesWithinRemainingBudget(t *testing.T) {
 	const model = "strict-single-retry-model"
+	withQuotaCooldownEnabled(t)
+	withTransientErrorCooldownDisabled(t)
 	m := NewManager(nil, &RoundRobinSelector{}, nil)
-	m.SetRetryConfig(2, time.Second, 3)
+	m.SetRetryConfig(2, 0, 3)
 	m.SetStrictMaxRetryCredentials(true)
 
-	withQuotaCooldownEnabled(t)
 	calls := 0
-	shortHint := time.Millisecond
 	exec := &customStreamMockExecutor{
 		identifier: "single-strict",
 		mockCustomErrorExecutor: mockCustomErrorExecutor{
@@ -393,9 +449,8 @@ func TestStrictMaxRetryCredentials_SingleProviderRetriesWithinRemainingBudget(t 
 				calls++
 				if calls == 1 {
 					return cliproxyexecutor.Response{}, customStatusError{
-						code:       http.StatusServiceUnavailable,
-						msg:        "temporarily unavailable",
-						retryAfter: &shortHint,
+						code: http.StatusServiceUnavailable,
+						msg:  "temporarily unavailable",
 					}
 				}
 				return cliproxyexecutor.Response{Payload: []byte("recovered")}, nil
@@ -417,5 +472,282 @@ func TestStrictMaxRetryCredentials_SingleProviderRetriesWithinRemainingBudget(t 
 	}
 	if string(resp.Payload) != "recovered" || calls != 2 {
 		t.Fatalf("payload=%q calls=%d, want recovered / 2", string(resp.Payload), calls)
+	}
+}
+
+func TestStrictMaxRetryCredentials_AttemptBudgetRequiresStrictContext(t *testing.T) {
+	executed := map[string]struct{}{"a": {}, "b": {}}
+	if attemptBudgetReached(context.Background(), 2, nil, executed) {
+		t.Fatal("expected attemptBudgetReached=false without strict round context")
+	}
+
+	roundCtx, roundCount := withStrictRoundExecutions(context.Background())
+	if !attemptBudgetReached(roundCtx, 2, nil, executed) {
+		t.Fatal("expected attemptBudgetReached=true when strict round context is present")
+	}
+
+	plainExecuted := map[string]struct{}{}
+	recordStrictRoundExecution(context.Background(), plainExecuted, "a")
+	if len(plainExecuted) != 0 {
+		t.Fatalf("expected plain context not to record strict round execution, got %+v", plainExecuted)
+	}
+
+	strictExecuted := map[string]struct{}{}
+	recordStrictRoundExecution(roundCtx, strictExecuted, "a")
+	recordStrictRoundExecution(roundCtx, strictExecuted, "a")
+	if len(strictExecuted) != 1 || roundCount.Load() != 1 {
+		t.Fatalf("strictExecuted=%d roundCount=%d, want (1, 1)", len(strictExecuted), roundCount.Load())
+	}
+
+	clearedCtx := withoutStrictRoundExecutions(roundCtx)
+	if attemptBudgetReached(clearedCtx, 2, nil, executed) {
+		t.Fatal("expected withoutStrictRoundExecutions to clear strict context")
+	}
+}
+
+type strictHomeSequenceDispatcher struct {
+	authIDs []string
+	calls   atomic.Int32
+}
+
+func (*strictHomeSequenceDispatcher) HeartbeatOK() bool { return true }
+
+func (d *strictHomeSequenceDispatcher) RPopAuth(context.Context, string, string, http.Header, int) ([]byte, error) {
+	idx := int(d.calls.Add(1)) - 1
+	if idx < 0 || idx >= len(d.authIDs) {
+		return []byte(`{"error":{"type":"no_auth","message":"exhausted"}}`), nil
+	}
+	return json.Marshal(homeAuthDispatchResponse{Auth: Auth{
+		ID:       d.authIDs[idx],
+		Provider: "strict-home-test",
+		Status:   StatusActive,
+	}})
+}
+
+func (*strictHomeSequenceDispatcher) AbortAmbiguousDispatch() {}
+
+type strictHomeSequenceExecutor struct {
+	mu    sync.Mutex
+	calls []string
+}
+
+func (*strictHomeSequenceExecutor) Identifier() string { return "strict-home-test" }
+
+func (e *strictHomeSequenceExecutor) Execute(ctx context.Context, auth *Auth, _ cliproxyexecutor.Request, _ cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
+	e.mu.Lock()
+	e.calls = append(e.calls, auth.ID)
+	e.mu.Unlock()
+	cliproxyexecutor.MarkUpstreamAttempt(ctx)
+	if auth.ID != "home-c" {
+		return cliproxyexecutor.Response{}, &Error{HTTPStatus: http.StatusServiceUnavailable, Message: "busy-" + auth.ID}
+	}
+	return cliproxyexecutor.Response{Payload: []byte(auth.ID)}, nil
+}
+
+func (e *strictHomeSequenceExecutor) ExecuteStream(ctx context.Context, auth *Auth, _ cliproxyexecutor.Request, _ cliproxyexecutor.Options) (*cliproxyexecutor.StreamResult, error) {
+	e.mu.Lock()
+	e.calls = append(e.calls, auth.ID)
+	e.mu.Unlock()
+	cliproxyexecutor.MarkUpstreamAttempt(ctx)
+	if auth.ID != "home-c" {
+		return nil, &Error{HTTPStatus: http.StatusServiceUnavailable, Message: "busy-" + auth.ID}
+	}
+	ch := make(chan cliproxyexecutor.StreamChunk, 1)
+	ch <- cliproxyexecutor.StreamChunk{Payload: []byte(auth.ID)}
+	close(ch)
+	return &cliproxyexecutor.StreamResult{Chunks: ch}, nil
+}
+
+func (*strictHomeSequenceExecutor) Refresh(_ context.Context, auth *Auth) (*Auth, error) {
+	return auth, nil
+}
+
+func (*strictHomeSequenceExecutor) CountTokens(context.Context, *Auth, cliproxyexecutor.Request, cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
+	return cliproxyexecutor.Response{}, nil
+}
+
+func (*strictHomeSequenceExecutor) HttpRequest(context.Context, *Auth, *http.Request) (*http.Response, error) {
+	return nil, nil
+}
+
+func (e *strictHomeSequenceExecutor) Calls() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := make([]string, len(e.calls))
+	copy(out, e.calls)
+	return out
+}
+
+func TestStrictMaxRetryCredentials_ExcludedInHomeMode(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		mode := "execute"
+		if stream {
+			mode = "execute_stream"
+		}
+		t.Run(mode, func(t *testing.T) {
+			withQuotaCooldownEnabled(t)
+			withTransientErrorCooldownDisabled(t)
+
+			m := NewManager(nil, &RoundRobinSelector{}, nil)
+			m.SetConfig(&internalconfig.Config{Home: internalconfig.HomeConfig{Enabled: true}})
+			m.SetRetryConfig(2, 0, 1)
+			m.SetStrictMaxRetryCredentials(true)
+			m.PublishHomeDispatch(&strictHomeSequenceDispatcher{authIDs: []string{"home-a", "home-b", "home-c"}}, executionregistry.New(), 1)
+			exec := &strictHomeSequenceExecutor{}
+			m.RegisterExecutor(exec)
+
+			var payload string
+			var err error
+			if stream {
+				var res *cliproxyexecutor.StreamResult
+				res, err = m.ExecuteStream(context.Background(), []string{"strict-home-test"}, cliproxyexecutor.Request{Model: "home-model"}, cliproxyexecutor.Options{Stream: true})
+				if err == nil {
+					var out []byte
+					for ch := range res.Chunks {
+						if ch.Err != nil {
+							err = ch.Err
+							break
+						}
+						out = append(out, ch.Payload...)
+					}
+					payload = string(out)
+				}
+			} else {
+				var resp cliproxyexecutor.Response
+				resp, err = m.Execute(context.Background(), []string{"strict-home-test"}, cliproxyexecutor.Request{Model: "home-model"}, cliproxyexecutor.Options{})
+				payload = string(resp.Payload)
+			}
+			if err != nil {
+				t.Fatalf("%s error = %v, want home-c success", mode, err)
+			}
+			if payload != "home-c" {
+				t.Fatalf("%s payload = %q, want home-c", mode, payload)
+			}
+			got := exec.Calls()
+			if len(got) != 3 || got[0] != "home-a" || got[1] != "home-b" || got[2] != "home-c" {
+				t.Fatalf("%s calls = %v, want [home-a home-b home-c]", mode, got)
+			}
+		})
+	}
+}
+
+func TestStrictMaxRetryCredentials_RequestScopedContinueCapped(t *testing.T) {
+	const (
+		primaryModel  = "strict-rse-continue-primary"
+		fallbackModel = "strict-rse-continue-fallback"
+	)
+
+	cases := []struct {
+		name       string
+		stream     bool
+		firstChunk bool
+	}{
+		{name: "execute", stream: false, firstChunk: false},
+		{name: "execute_stream_start", stream: true, firstChunk: false},
+		{name: "execute_stream_first_chunk", stream: true, firstChunk: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			withQuotaCooldownEnabled(t)
+			withTransientErrorCooldownDisabled(t)
+
+			m := NewManager(nil, &RoundRobinSelector{}, nil)
+			m.SetRetryConfig(0, 0, 2)
+			m.SetStrictMaxRetryCredentials(true)
+			m.SetFallbackChain([]string{fallbackModel}, 5)
+
+			reg := registry.GetGlobalRegistry()
+			providers := make([]string, 0, 4)
+			execs := make([]*providerFallbackExecutor, 0, 4)
+			rules := []internalconfig.RequestScopedErrorRule{{
+				Status: http.StatusBadRequest,
+				Match:  []string{"strict_continue_400"},
+				Action: RequestScopedActionContinue,
+			}}
+			for i := 0; i < 4; i++ {
+				prov := fmt.Sprintf("strict-rse-%s-p%d", tc.name, i+1)
+				authID := fmt.Sprintf("strict-rse-%s-auth-%d", tc.name, i+1)
+				errExec := &Error{HTTPStatus: http.StatusBadRequest, Message: "strict_continue_400"}
+				exec := &providerFallbackExecutor{id: prov, executeErr: errExec}
+				if tc.firstChunk {
+					exec.streamFirstChunkErr = errExec
+				} else {
+					exec.streamErr = errExec
+				}
+				m.RegisterExecutor(exec)
+				if _, errReg := m.Register(context.Background(), &Auth{
+					ID:         authID,
+					Provider:   prov,
+					Status:     StatusActive,
+					Metadata:   map[string]any{"request_scoped_errors": rules},
+					Attributes: map[string]string{"priority": fmt.Sprintf("%d", 100-i)},
+				}); errReg != nil {
+					t.Fatalf("register %s: %v", authID, errReg)
+				}
+				reg.RegisterClient(authID, prov, []*registry.ModelInfo{{ID: primaryModel}})
+				t.Cleanup(func() { reg.UnregisterClient(authID) })
+				providers = append(providers, prov)
+				execs = append(execs, exec)
+			}
+
+			fbProv := fmt.Sprintf("strict-rse-%s-fb", tc.name)
+			fbAuthID := fmt.Sprintf("strict-rse-%s-fb-auth", tc.name)
+			fbExec := &providerFallbackExecutor{id: fbProv}
+			m.RegisterExecutor(fbExec)
+			if _, errReg := m.Register(context.Background(), &Auth{ID: fbAuthID, Provider: fbProv, Status: StatusActive}); errReg != nil {
+				t.Fatalf("register fallback: %v", errReg)
+			}
+			reg.RegisterClient(fbAuthID, fbProv, []*registry.ModelInfo{{ID: fallbackModel}})
+			t.Cleanup(func() { reg.UnregisterClient(fbAuthID) })
+
+			var payload string
+			var err error
+			if !tc.stream {
+				var resp cliproxyexecutor.Response
+				resp, err = m.Execute(context.Background(), providers, cliproxyexecutor.Request{Model: primaryModel}, cliproxyexecutor.Options{})
+				payload = string(resp.Payload)
+			} else {
+				var res *cliproxyexecutor.StreamResult
+				res, err = m.ExecuteStream(context.Background(), providers, cliproxyexecutor.Request{Model: primaryModel}, cliproxyexecutor.Options{})
+				if err == nil {
+					var out []byte
+					for ch := range res.Chunks {
+						if ch.Err != nil {
+							err = ch.Err
+							break
+						}
+						out = append(out, ch.Payload...)
+					}
+					payload = string(out)
+				}
+			}
+			if err != nil {
+				t.Fatalf("%s error = %v, want fallback success", tc.name, err)
+			}
+			if payload == "" {
+				t.Fatalf("%s expected non-empty fallback payload", tc.name)
+			}
+
+			fbCalls := len(fbExec.ExecuteCalls())
+			if tc.stream {
+				fbCalls = len(fbExec.StreamCalls())
+			}
+			if fbCalls != 1 {
+				t.Fatalf("%s fallback calls = %d, want 1", tc.name, fbCalls)
+			}
+
+			totalPrimary := 0
+			for _, ex := range execs {
+				if tc.stream {
+					totalPrimary += len(ex.StreamCalls())
+				} else {
+					totalPrimary += len(ex.ExecuteCalls())
+				}
+			}
+			if totalPrimary != 2 {
+				t.Fatalf("%s primary calls = %d, want 2 (strict max-retry-credentials=2)", tc.name, totalPrimary)
+			}
+		})
 	}
 }

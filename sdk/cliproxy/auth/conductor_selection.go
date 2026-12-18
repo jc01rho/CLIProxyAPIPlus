@@ -3337,8 +3337,9 @@ func (m *Manager) MaxRetryCredentials() int {
 	return int(m.maxRetryCredentials.Load())
 }
 
-// StrictMaxRetryCredentials reports whether max-retry-credentials caps all
-// failed attempts (including 429, 503, and 504) across retry rounds for a route model.
+// StrictMaxRetryCredentials reports whether max-retry-credentials caps
+// cumulative failed attempts (deduplicated within each round, including 429,
+// 503, and 504) across retry rounds for a non-Home route model.
 func (m *Manager) StrictMaxRetryCredentials() bool {
 	if m == nil {
 		return false

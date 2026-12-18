@@ -323,7 +323,10 @@ routing:
     max-retry-credentials: 0
 
     # When true, enforce max-retry-credentials strictly across all failure statuses
-    # (including 429, 503, and 504) and across retry rounds for the same route model.
+    # (including 429, 503, and 504) and across retry rounds for a non-Home route model.
+    # In strict mode, the cross-round budget counts cumulative failed attempts across
+    # rounds (deduplicated within each round), so retrying the same credential across
+    # rounds consumes budget again. Ignored when Home mode is enabled.
     # Default is false.
     strict-max-retry-credentials: false
 

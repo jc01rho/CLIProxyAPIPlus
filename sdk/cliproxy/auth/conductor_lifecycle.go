@@ -35,7 +35,8 @@ func (m *Manager) SetRetryConfig(retry int, maxRetryInterval time.Duration, maxR
 }
 
 // SetStrictMaxRetryCredentials toggles whether max-retry-credentials caps
-// all failed attempts (including 429, 503, and 504) across retry rounds for a route model.
+// cumulative failed attempts (deduplicated within each round, including 429,
+// 503, and 504) across retry rounds for a non-Home route model.
 func (m *Manager) SetStrictMaxRetryCredentials(strict bool) {
 	if m == nil {
 		return

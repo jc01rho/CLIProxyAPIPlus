@@ -671,6 +671,7 @@ func (m *Manager) executeWithRetry(
 	continuity := retryContinuitySessionFromContext(ctx)
 	outcome := retryLoopOutcomeFromContext(ctx)
 	outcome.terminalRoundRejectedByScheduler = false
+	roundCtx := withoutStrictRoundExecutions(ctx)
 	strictBudgetActive := m.StrictMaxRetryCredentials() && !m.HomeEnabled() && maxRetryCredentials > 0
 	remainingBudget := maxRetryCredentials
 	for attempt := 0; ; attempt++ {
@@ -681,7 +682,7 @@ func (m *Manager) executeWithRetry(
 		}
 		roundAttempted := make(map[string]struct{})
 		roundOpts := withAttemptedAuthTracker(opts, roundAttempted)
-		roundCtx := ctx
+		attemptCtx := roundCtx
 		roundMaxCredentials := maxRetryCredentials
 		var roundExecCount *atomic.Int32
 		if strictBudgetActive {
@@ -689,9 +690,9 @@ func (m *Manager) executeWithRetry(
 				break
 			}
 			roundMaxCredentials = remainingBudget
-			roundCtx, roundExecCount = withStrictRoundExecutions(ctx)
+			attemptCtx, roundExecCount = withStrictRoundExecutions(roundCtx)
 		}
-		resp, errExec := execOnce(roundCtx, providers, req, roundOpts, roundMaxCredentials, attempt, defaultRequestRetry)
+		resp, errExec := execOnce(attemptCtx, providers, req, roundOpts, roundMaxCredentials, attempt, defaultRequestRetry)
 		if strictBudgetActive && roundExecCount != nil {
 			remainingBudget -= int(roundExecCount.Load())
 		}
@@ -843,6 +844,7 @@ func (m *Manager) executeStreamWithRetry(
 	}
 	retryRoundPending := false
 	retryRoundWaited := false
+	roundCtx := withoutStrictRoundExecutions(ctx)
 	strictBudgetActive := m.StrictMaxRetryCredentials() && !m.HomeEnabled() && maxRetryCredentials > 0
 	remainingBudget := maxRetryCredentials
 	for {
@@ -857,7 +859,7 @@ func (m *Manager) executeStreamWithRetry(
 			continuity.setLastStreamContext(providers, req.Model, opts)
 			continuity.setLastStreamProvider("")
 		}
-		roundCtx := ctx
+		attemptCtx := roundCtx
 		roundMaxCredentials := maxRetryCredentials
 		var roundExecCount *atomic.Int32
 		if strictBudgetActive {
@@ -865,9 +867,9 @@ func (m *Manager) executeStreamWithRetry(
 				break
 			}
 			roundMaxCredentials = remainingBudget
-			roundCtx, roundExecCount = withStrictRoundExecutions(ctx)
+			attemptCtx, roundExecCount = withStrictRoundExecutions(roundCtx)
 		}
-		result, errStream := execOnce(roundCtx, providers, req, roundOpts, roundMaxCredentials, &homeRetryLimit, attempt, defaultRequestRetry)
+		result, errStream := execOnce(attemptCtx, providers, req, roundOpts, roundMaxCredentials, &homeRetryLimit, attempt, defaultRequestRetry)
 		if strictBudgetActive && roundExecCount != nil {
 			remainingBudget -= int(roundExecCount.Load())
 		}
@@ -1136,18 +1138,32 @@ func withStrictRoundExecutions(ctx context.Context) (context.Context, *atomic.In
 	return context.WithValue(ctx, strictRoundExecutionsKey{}, count), count
 }
 
+func strictRoundBudgetActive(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	count, ok := ctx.Value(strictRoundExecutionsKey{}).(*atomic.Int32)
+	return ok && count != nil
+}
+
+func withoutStrictRoundExecutions(ctx context.Context) context.Context {
+	if !strictRoundBudgetActive(ctx) {
+		return ctx
+	}
+	return context.WithValue(ctx, strictRoundExecutionsKey{}, (*atomic.Int32)(nil))
+}
+
 func recordStrictRoundExecution(ctx context.Context, executed map[string]struct{}, authID string) {
-	if executed == nil || authID == "" {
+	if ctx == nil || executed == nil || authID == "" {
+		return
+	}
+	count, ok := ctx.Value(strictRoundExecutionsKey{}).(*atomic.Int32)
+	if !ok || count == nil {
 		return
 	}
 	if _, exists := executed[authID]; exists {
 		return
 	}
 	executed[authID] = struct{}{}
-	if ctx == nil {
-		return
-	}
-	if count, ok := ctx.Value(strictRoundExecutionsKey{}).(*atomic.Int32); ok && count != nil {
-		count.Add(1)
-	}
+	count.Add(1)
 }
