@@ -83,7 +83,7 @@ func (h *Handler) PatchMinimaxKey(c *gin.Context) {
 	}
 	if targetIndex == -1 && body.Match != nil {
 		match := strings.TrimSpace(*body.Match)
-		for i := range h.cfg.MinimaxKey {
+		for i := 0; match != "" && i < len(h.cfg.MinimaxKey); i++ {
 			if h.cfg.MinimaxKey[i].ContainsAPIKey(match) || strings.TrimSpace(h.cfg.MinimaxKey[i].Comment) == match {
 				targetIndex = i
 				break
@@ -101,6 +101,15 @@ func (h *Handler) PatchMinimaxKey(c *gin.Context) {
 	entry.Models = append([]config.MinimaxModel(nil), entry.Models...)
 	entry.ExcludedModels = append([]string(nil), entry.ExcludedModels...)
 	entry.APIKeyEntries = append([]config.OpenAICompatibilityAPIKey(nil), entry.APIKeyEntries...)
+	if body.Value.APIKeyEntries != nil {
+		for keyIndex := range *body.Value.APIKeyEntries {
+			field := fmt.Sprintf("minimax-api-key[%d].api-key-entries[%d].weight", targetIndex, keyIndex)
+			if rejectInvalidCredentialWeight(c, field, (*body.Value.APIKeyEntries)[keyIndex].Weight) {
+				return
+			}
+		}
+		entry.APIKeyEntries = append([]config.OpenAICompatibilityAPIKey(nil), (*body.Value.APIKeyEntries)...)
+	}
 	if body.Value.APIKey != nil {
 		trimmed := strings.TrimSpace(*body.Value.APIKey)
 		// A grouped entry routes through api-key-entries; patching its top-level key
@@ -140,15 +149,6 @@ func (h *Handler) PatchMinimaxKey(c *gin.Context) {
 	}
 	if body.Value.DisableCooling != nil {
 		entry.DisableCooling = *body.Value.DisableCooling
-	}
-	if body.Value.APIKeyEntries != nil {
-		for keyIndex := range *body.Value.APIKeyEntries {
-			field := fmt.Sprintf("minimax-api-key[%d].api-key-entries[%d].weight", targetIndex, keyIndex)
-			if rejectInvalidCredentialWeight(c, field, (*body.Value.APIKeyEntries)[keyIndex].Weight) {
-				return
-			}
-		}
-		entry.APIKeyEntries = append([]config.OpenAICompatibilityAPIKey(nil), (*body.Value.APIKeyEntries)...)
 	}
 	normalizeMinimaxKey(&entry)
 	candidate[targetIndex] = entry
@@ -260,16 +260,12 @@ func normalizeMinimaxKey(entry *config.MinimaxKey) {
 	entry.Prefix = strings.TrimSpace(entry.Prefix)
 	entry.BaseURL = strings.TrimSpace(entry.BaseURL)
 	entry.ProxyURL = strings.TrimSpace(entry.ProxyURL)
-	nested := make([]config.OpenAICompatibilityAPIKey, 0, len(entry.APIKeyEntries))
-	for _, apiKeyEntry := range entry.APIKeyEntries {
-		apiKeyEntry.APIKey = strings.TrimSpace(apiKeyEntry.APIKey)
-		apiKeyEntry.ProxyURL = strings.TrimSpace(apiKeyEntry.ProxyURL)
-		apiKeyEntry.Comment = strings.TrimSpace(apiKeyEntry.Comment)
-		if apiKeyEntry.APIKey != "" {
-			nested = append(nested, apiKeyEntry)
-		}
+	// Empty nested keys are kept so SanitizeMinimaxKeys rejects them like PUT does.
+	for i := range entry.APIKeyEntries {
+		entry.APIKeyEntries[i].APIKey = strings.TrimSpace(entry.APIKeyEntries[i].APIKey)
+		entry.APIKeyEntries[i].ProxyURL = strings.TrimSpace(entry.APIKeyEntries[i].ProxyURL)
+		entry.APIKeyEntries[i].Comment = strings.TrimSpace(entry.APIKeyEntries[i].Comment)
 	}
-	entry.APIKeyEntries = nested
 	config.FoldMinimaxLegacyAPIKey(entry)
 	entry.BillingClass = config.BillingClass(normalizeBillingClassValue(string(entry.BillingClass)))
 	entry.Headers = config.NormalizeHeaders(entry.Headers)

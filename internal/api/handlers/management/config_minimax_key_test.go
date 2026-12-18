@@ -232,3 +232,56 @@ func TestPutMinimaxKeysRejectsWrapperWithoutItems(t *testing.T) {
 		t.Fatalf("status/entries = %d/%d", recorder.Code, len(h.cfg.MinimaxKey))
 	}
 }
+
+func patchMinimaxForTest(t *testing.T, h *Handler, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodPatch, "/v0/management/minimax-api-key", strings.NewReader(body))
+	ctx.Request.Header.Set("Content-Type", "application/json")
+	h.PatchMinimaxKey(ctx)
+	return recorder
+}
+
+func TestPatchMinimaxKeyBlankMatchReturnsNotFound(t *testing.T) {
+	h := &Handler{cfg: &config.Config{MinimaxKey: []config.MinimaxKey{{APIKey: "secret"}}}, configFilePath: writeTestConfigFile(t)}
+	recorder := patchMinimaxForTest(t, h, `{"match":"   ","value":{"prefix":"changed"}}`)
+	if recorder.Code != http.StatusNotFound || h.cfg.MinimaxKey[0].Prefix != "" {
+		t.Fatalf("status/prefix = %d/%q", recorder.Code, h.cfg.MinimaxKey[0].Prefix)
+	}
+}
+
+func TestPatchMinimaxKeyRejectsEmptyNestedAPIKey(t *testing.T) {
+	h := &Handler{cfg: &config.Config{MinimaxKey: []config.MinimaxKey{{APIKey: "old"}}}, configFilePath: writeTestConfigFile(t)}
+	recorder := patchMinimaxForTest(t, h, `{"index":0,"value":{"api-key-entries":[{"api-key":"k1"},{"api-key":""}]}}`)
+	if recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "api-key is required") {
+		t.Fatalf("status/body = %d/%s", recorder.Code, recorder.Body.String())
+	}
+	if h.cfg.MinimaxKey[0].APIKey != "old" || len(h.cfg.MinimaxKey[0].APIKeyEntries) != 0 {
+		t.Fatalf("live config mutated: %+v", h.cfg.MinimaxKey)
+	}
+}
+
+func TestPatchMinimaxKeyConvertsGroupToSingleKey(t *testing.T) {
+	h := &Handler{cfg: &config.Config{MinimaxKey: []config.MinimaxKey{{
+		APIKeyEntries: []config.OpenAICompatibilityAPIKey{{APIKey: "nested"}},
+	}}}, configFilePath: writeTestConfigFile(t)}
+	recorder := patchMinimaxForTest(t, h, `{"index":0,"value":{"api-key":"single","api-key-entries":[]}}`)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status/body = %d/%s", recorder.Code, recorder.Body.String())
+	}
+	if h.cfg.MinimaxKey[0].APIKey != "single" || len(h.cfg.MinimaxKey[0].APIKeyEntries) != 0 {
+		t.Fatalf("entry = %+v", h.cfg.MinimaxKey[0])
+	}
+}
+
+func TestPatchMinimaxKeyRejectsTopLevelKeyWithNestedEntries(t *testing.T) {
+	h := &Handler{cfg: &config.Config{MinimaxKey: []config.MinimaxKey{{APIKey: "old"}}}, configFilePath: writeTestConfigFile(t)}
+	recorder := patchMinimaxForTest(t, h, `{"index":0,"value":{"api-key":"top","api-key-entries":[{"api-key":"nested"}]}}`)
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("status/body = %d/%s", recorder.Code, recorder.Body.String())
+	}
+	if h.cfg.MinimaxKey[0].APIKey != "old" || len(h.cfg.MinimaxKey[0].APIKeyEntries) != 0 {
+		t.Fatalf("live config mutated: %+v", h.cfg.MinimaxKey)
+	}
+}
