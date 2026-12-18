@@ -249,7 +249,8 @@ func commandCodeGenerateURL(auth *cliproxyauth.Auth) string {
 // sessionID parameter is forwarded into the x-session-id header (matches the
 // installed command-code@1.96.2 client UUID format) so the upstream
 // API can associate pause_turn continuation posts with the originating
-// session. Pass an empty string to omit the header.
+// session. The same value is also sent as CommandCode-Session-Id. Pass an
+// empty string to omit both headers.
 func applyCommandCodeHeaders(req *http.Request, apiKey string, sessionID string) {
 	req.Header.Set("Content-Type", "application/json")
 	// The official CLI identifies itself with a literal "cli" User-Agent; the
@@ -261,6 +262,7 @@ func applyCommandCodeHeaders(req *http.Request, apiKey string, sessionID string)
 	}
 	if sessionID != "" {
 		req.Header.Set("x-session-id", sessionID)
+		req.Header.Set("CommandCode-Session-Id", sessionID)
 	}
 	req.Header.Set("x-command-code-version", commandCodeVersion)
 	req.Header.Set("x-cli-environment", "production")
