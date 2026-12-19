@@ -394,9 +394,6 @@ func normalizeClaudeDeviceProfile(profile, baseline, floor ClaudeDeviceProfile) 
 			if profileUA.entrypoint != "" && profileUA.entrypoint != baselineUA.entrypoint {
 				userAgent = ClaudeUserAgentWithEntrypoint(userAgent, profileUA.entrypoint)
 			}
-			if profileUA.agentSDKVersion != "" && baselineUA.agentSDKVersion == "" {
-				userAgent = strings.TrimSuffix(userAgent, ")") + ",agent-sdk/" + profileUA.agentSDKVersion + ")"
-			}
 			profile.UserAgent = userAgent
 		} else {
 			profile.UserAgent = baseline.UserAgent

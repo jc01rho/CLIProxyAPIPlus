@@ -135,12 +135,12 @@ func isManagedClaudeBeta(beta string) bool {
 }
 
 // claudeCodeCLIBetas assembles the Anthropic-Beta baseline the way Claude Code
-// 2.1.351 does: the list is per-request, not a fixed string. requested holds the
+// 2.1.321 does: the list is per-request, not a fixed string. requested holds the
 // betas the caller asked for, which decide the capability flags below.
 //
 // Verified against api.anthropic.com with native 2.1.258 captures on interactive,
 // non-interactive, subagent, and multi-model paths (Sonnet, Opus, Fable, Haiku).
-// Claude Code 2.1.351 (measured 2026-11-09 on cli and sdk-cli entrypoints for
+// Claude Code 2.1.321 (measured 2026-11-09 on cli and sdk-cli entrypoints for
 // Fable 5.2, Fable 5.1, Opus 5.5, Sonnet 5.5, Haiku 5.5 and the Haiku 4.5 quota
 // probe) no longer sends mid-conversation-system even with role=system turns,
 // moves thinking-token-count behind advisor-tool, sends effort ahead of
@@ -324,7 +324,7 @@ func claudeCanonicalModel(model string) string {
 	return model
 }
 
-// claudeModelHasPerTurnEffort reports models whose 2.1.351 catalog capability
+// claudeModelHasPerTurnEffort reports models whose 2.1.321 catalog capability
 // per_turn_effort puts per-turn-control-2026-07-01 on every first-party request.
 func isClaudeOpus55Model(model string) bool {
 	model = claudeCanonicalModel(model)
@@ -469,7 +469,7 @@ func applyClaudePreservedThinkingBindingDoc(doc *ojson.Doc) bool {
 
 // claudeModelUsesProgressDisplay reports the interactive CLI models that send
 // thinking.display=updates unless the caller already chose a display mode.
-// Claude Code 2.1.351 added Fable 5.2 and Haiku 5.5.
+// Claude Code 2.1.321 added Fable 5.2 and Haiku 5.5.
 func claudeModelUsesProgressDisplay(model string) bool {
 	return isClaudeOpus55Model(model) || isClaudeFable51Model(model) || isClaudeFable52Model(model) ||
 		isClaudeSonnet5Model(model) || isClaudeSonnet55Model(model) || isClaudeHaiku55Model(model)
@@ -536,7 +536,7 @@ func claudeModelHasPerTurnTiming(model string) bool {
 		strings.HasPrefix(model, "claude-mythos-5.2")
 }
 
-// claudeIncludePerTurnControl also covers the models Claude Code 2.1.351 sends
+// claudeIncludePerTurnControl also covers the models Claude Code 2.1.321 sends
 // per-turn-control-2026-07-01 for on every main-thread request.
 func claudeIncludePerTurnControl(body []byte, requested map[string]bool) bool {
 	if requested[claudePerTurnControlBeta] {
@@ -605,7 +605,7 @@ func claudeRequestSupportsEffort(body []byte, requested map[string]bool) bool {
 			return false
 		}
 		model := strings.ToLower(strings.TrimSpace(ojson.GetBytesNoCopy(body, "model").String()))
-		// Haiku 5.5 is the first Haiku that Claude Code 2.1.351 sends effort for.
+		// Haiku 5.5 is the first Haiku that Claude Code 2.1.321 sends effort for.
 		if isClaudeHaikuModel(model) && !isClaudeHaiku55Model(model) {
 			return false
 		}
@@ -1660,7 +1660,7 @@ func applyClaudeHeadersWithDeviceProfile(
 		}
 		willMergePassthroughFirstParty := isAnthropicBase && !countTokens && !helperProfile && !wirePolicy.Uncloak && !wirePolicy.ExplicitNever && !helps.IsClaudeProbeOrHelperRequest(body) && (applyCLIFingerprint || useOAuthBetas)
 		// Measured Haiku helper requests already carry their own cache-ttl beta
-		// choice (omitting extended-cache-ttl on 2.1.220/2.1.280/2.1.351 probes/title
+		// choice (omitting extended-cache-ttl on 2.1.220/2.1.280/2.1.321 probes/title
 		// helpers), while helpers arriving via ANTHROPIC_BASE_URL still need
 		// oauth-2025-04-20 when CPA authenticates upstream with OAuth.
 		// Native Claude Code subagents and probes also omit extended-cache-ttl.
