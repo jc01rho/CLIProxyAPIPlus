@@ -959,6 +959,18 @@ func configuredModelAliasEntries(cfg *internalconfig.Config, auth *Auth) []model
 		if entry := resolveMistralAPIKeyConfig(cfg, auth); entry != nil {
 			return ModelAliasEntries(entry.Models)
 		}
+	case "minimax":
+		if entry := resolveNestedCredentialConfig(cfg.MinimaxKey, auth); entry != nil {
+			return ModelAliasEntries(entry.Models)
+		}
+	case "mimocode":
+		if entry := resolveNestedCredentialConfig(cfg.MimocodeKey, auth); entry != nil {
+			return ModelAliasEntries(entry.Models)
+		}
+	case "deepai":
+		if entry := resolveNestedCredentialConfig(cfg.DeepAIKey, auth); entry != nil {
+			return ModelAliasEntries(entry.Models)
+		}
 	}
 	return sources.ForAuth(auth)
 }
@@ -1327,6 +1339,40 @@ func resolveMistralAPIKeyConfig(cfg *internalconfig.Config, auth *Auth) *interna
 		return nil
 	}
 	return ResolveAPIKeyConfig(cfg.MistralKey, auth)
+}
+
+// nestedCredentialConfig is implemented by provider key entries whose
+// credentials may live in api-key-entries instead of the top-level api-key.
+type nestedCredentialConfig interface {
+	GetBaseURL() string
+	MatchesCredential(apiKey, proxyURL string) bool
+}
+
+// resolveNestedCredentialConfig finds the config entry an auth was built from.
+// ResolveAPIKeyConfig only compares the top-level api-key, which is empty for
+// grouped entries, so nested credentials need MatchesCredential instead.
+func resolveNestedCredentialConfig[T nestedCredentialConfig](entries []T, auth *Auth) *T {
+	if auth == nil || len(entries) == 0 {
+		return nil
+	}
+	attrKey := strings.TrimSpace(auth.Attributes[AttributeAPIKey])
+	attrBase := strings.TrimSpace(auth.Attributes["base_url"])
+	matches := func(entry T) bool {
+		return entry.MatchesCredential(attrKey, auth.ProxyURL) &&
+			(attrBase == "" || strings.EqualFold(strings.TrimSpace(entry.GetBaseURL()), attrBase))
+	}
+	if indexed := configEntryForAuthIndex(auth, entries); indexed != nil {
+		if matches(*indexed) {
+			return indexed
+		}
+		return nil
+	}
+	for i := range entries {
+		if matches(entries[i]) {
+			return &entries[i]
+		}
+	}
+	return nil
 }
 
 func resolveMetaAPIKeyConfig(cfg *internalconfig.Config, auth *Auth) *internalconfig.MetaKey {

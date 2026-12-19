@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestSanitizeMinimaxKeysRejectsDuplicateAlias(t *testing.T) {
+func TestSanitizeMinimaxKeysKeepsRepeatedAliasesInOneGroup(t *testing.T) {
 	cases := map[string][]MinimaxModel{
 		"same alias":                   {{Name: "MiniMax-M3", Alias: "m"}, {Name: "MiniMax-M4", Alias: "m"}},
 		"alias differing only by case": {{Name: "MiniMax-M3", Alias: "m"}, {Name: "MiniMax-M4", Alias: "M"}},
@@ -14,9 +14,11 @@ func TestSanitizeMinimaxKeysRejectsDuplicateAlias(t *testing.T) {
 	for name, models := range cases {
 		t.Run(name, func(t *testing.T) {
 			cfg := &Config{MinimaxKey: []MinimaxKey{{APIKey: "k", Models: models}}}
-			err := cfg.SanitizeMinimaxKeys()
-			if err == nil || !strings.Contains(err.Error(), "duplicate alias") {
-				t.Fatalf("SanitizeMinimaxKeys() error = %v, want duplicate alias", err)
+			if err := cfg.SanitizeMinimaxKeys(); err != nil {
+				t.Fatalf("SanitizeMinimaxKeys() error = %v", err)
+			}
+			if got := len(cfg.MinimaxKey[0].Models); got != len(models) {
+				t.Fatalf("models kept = %d, want %d", got, len(models))
 			}
 		})
 	}

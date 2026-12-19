@@ -265,8 +265,10 @@ masked keys (`abcd...wxyz`); `PUT`, `PATCH` and `DELETE` accept the masked form 
 to the stored key, and reject a mask that hides several different keys. A failed save
 leaves the running config unchanged. `weight` can be set on a single top-level key (rejected on a grouped entry) or on
 each `api-key-entries` item (which also accept `connection-pool`). A masked key that
-matches no stored key is rejected on writes. Two models in one
-group cannot share an alias (case-insensitive).
+matches no stored key is rejected on writes. Several models in one
+group may share an alias (case-insensitive): the alias is listed once in `/v1/models`, requests
+rotate across its members, and the next member is tried when one fails (for example on a quota
+error). The same applies to the MiMo and DeepAI key lists.
 
 **Example config for MiniMax:**
 

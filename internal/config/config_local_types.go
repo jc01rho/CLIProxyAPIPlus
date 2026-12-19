@@ -432,24 +432,9 @@ func (cfg *Config) SanitizeMinimaxKeys() error {
 		entry.BillingClass = normalizeBillingClass(entry.BillingClass)
 		entry.Headers = NormalizeHeaders(entry.Headers)
 		entry.ExcludedModels = NormalizeExcludedModels(entry.ExcludedModels)
-		seenAliases := make(map[string]struct{}, len(entry.Models))
 		for i := range entry.Models {
 			entry.Models[i].Name = strings.TrimSpace(entry.Models[i].Name)
 			entry.Models[i].Alias = strings.TrimSpace(entry.Models[i].Alias)
-			// One credential group exposes each client-visible model id once, so a
-			// repeated alias would silently hide every model after the first.
-			id := entry.Models[i].Alias
-			if id == "" {
-				id = entry.Models[i].Name
-			}
-			if id == "" {
-				continue
-			}
-			key := strings.ToLower(id)
-			if _, dup := seenAliases[key]; dup {
-				return fmt.Errorf("minimax-api-key[%d].models[%d]: duplicate alias %q", providerIndex, i, id)
-			}
-			seenAliases[key] = struct{}{}
 		}
 		out = append(out, entry)
 	}

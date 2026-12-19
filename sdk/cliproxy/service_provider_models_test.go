@@ -269,3 +269,24 @@ func TestResolveConfigMinimaxKeyMatchesNestedCredential(t *testing.T) {
 		t.Fatalf("resolved entry = %+v", entry)
 	}
 }
+
+func TestBuildMinimaxConfigModelsRepeatedAliasServesFirstModel(t *testing.T) {
+	models := buildMinimaxConfigModels(&config.MinimaxKey{
+		APIKey: "k",
+		Models: []config.MinimaxModel{
+			{Name: "MiniMax-M3", Alias: "fast"},
+			{Name: "MiniMax-M4", Alias: "FAST"},
+			{Name: "MiniMax-M5", Alias: "other"},
+		},
+	})
+
+	if len(models) != 2 {
+		t.Fatalf("models = %d, want 2 (repeated alias exposed once)", len(models))
+	}
+	if models[0].ID != "fast" || models[0].ExecutionTarget != "MiniMax-M3" {
+		t.Fatalf("first model = %s -> %s, want fast -> MiniMax-M3", models[0].ID, models[0].ExecutionTarget)
+	}
+	if models[1].ID != "other" || models[1].ExecutionTarget != "MiniMax-M5" {
+		t.Fatalf("second model = %s -> %s, want other -> MiniMax-M5", models[1].ID, models[1].ExecutionTarget)
+	}
+}
