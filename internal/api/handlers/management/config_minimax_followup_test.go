@@ -230,17 +230,17 @@ func TestMinimaxSingleKeyWeightIsValidatedAndStored(t *testing.T) {
 	}
 }
 
-func TestPutMinimaxKeysRejectsDuplicateAlias(t *testing.T) {
+func TestPutMinimaxKeysAllowsRepeatedAlias(t *testing.T) {
 	h := &Handler{cfg: &config.Config{}, configFilePath: writeTestConfigFile(t)}
 	recorder, ctx := minimaxFollowupRequest(http.MethodPut, `[{"api-key":"k","models":[{"name":"MiniMax-M3","alias":"m"},{"name":"MiniMax-M4","alias":"M"}]}]`)
 
 	h.PutMinimaxKeys(ctx)
 
-	if recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "duplicate alias") {
+	if recorder.Code != http.StatusOK {
 		t.Fatalf("status/body = %d/%s", recorder.Code, recorder.Body.String())
 	}
-	if len(h.cfg.MinimaxKey) != 0 {
-		t.Fatalf("rejected PUT changed the live config: %+v", h.cfg.MinimaxKey)
+	if len(h.cfg.MinimaxKey) != 1 || len(h.cfg.MinimaxKey[0].Models) != 2 {
+		t.Fatalf("repeated alias was not kept: %+v", h.cfg.MinimaxKey)
 	}
 }
 
@@ -315,14 +315,14 @@ func TestMinimaxShortKeysRoundTripThroughMasking(t *testing.T) {
 	}
 }
 
-func TestPatchMinimaxKeyRejectsDuplicateAlias(t *testing.T) {
+func TestPatchMinimaxKeyAllowsRepeatedAlias(t *testing.T) {
 	h := &Handler{cfg: &config.Config{MinimaxKey: []config.MinimaxKey{{APIKey: "k", Models: []config.MinimaxModel{{Name: "MiniMax-M3", Alias: "m"}}}}}, configFilePath: writeTestConfigFile(t)}
 	recorder, ctx := minimaxFollowupRequest(http.MethodPatch, `{"index":0,"value":{"models":[{"name":"MiniMax-M3","alias":"m"},{"name":"MiniMax-M4","alias":"M"}]}}`)
 
 	h.PatchMinimaxKey(ctx)
 
-	if recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "duplicate alias") || len(h.cfg.MinimaxKey[0].Models) != 1 {
-		t.Fatalf("PATCH duplicate alias = %d %s / %+v", recorder.Code, recorder.Body.String(), h.cfg.MinimaxKey[0].Models)
+	if recorder.Code != http.StatusOK || len(h.cfg.MinimaxKey[0].Models) != 2 {
+		t.Fatalf("PATCH repeated alias = %d %s / %+v", recorder.Code, recorder.Body.String(), h.cfg.MinimaxKey[0].Models)
 	}
 }
 
