@@ -108,6 +108,7 @@ func validateStartupConfigWith(data []byte, optional bool, configFile string, lo
 	cfg.SlowResponseCooldownThresholdSeconds = 100
 	cfg.SlowResponseCooldownSeconds = 60
 	cfg.SlowResponseCooldownSkipSingleCandidate = true
+	cfg.CooldownStatusCode = 0
 	cfg.DisableImageGeneration = DisableImageGenerationOff
 	cfg.WebsocketAuth = true
 	cfg.Pprof.Enable = false
