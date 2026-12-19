@@ -1351,6 +1351,11 @@ type nestedCredentialConfig interface {
 // resolveNestedCredentialConfig finds the config entry an auth was built from.
 // ResolveAPIKeyConfig only compares the top-level api-key, which is empty for
 // grouped entries, so nested credentials need MatchesCredential instead.
+//
+// There is deliberately no isNonConfigSourceAuth guard: the synthesizer marks
+// these credentials runtime_only, which classifies them as AuthSourceMemory, so
+// such a guard would reject every real credential. They are API-key only
+// providers, and matching on api-key, proxy and base url is the identity check.
 func resolveNestedCredentialConfig[T nestedCredentialConfig](entries []T, auth *Auth) *T {
 	if auth == nil || len(entries) == 0 {
 		return nil

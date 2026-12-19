@@ -130,3 +130,52 @@ func TestMinimaxSharedAliasRotatesAcrossRequests(t *testing.T) {
 		t.Fatalf("calls = %v, want both alias members used twice", calls)
 	}
 }
+
+func TestResolveConfiguredUpstreamModelPoolMatchesSynthesizedMinimaxAuth(t *testing.T) {
+	cfg := &internalconfig.Config{MinimaxKey: []internalconfig.MinimaxKey{{
+		APIKeyEntries: []internalconfig.OpenAICompatibilityAPIKey{{APIKey: "k1"}},
+		Models:        []internalconfig.MinimaxModel{{Name: "m-a", Alias: "pool"}, {Name: "m-b", Alias: "pool"}},
+	}}}
+	// Attributes exactly as synthesizeMinimaxKeys writes them: runtime_only makes
+	// the source kind "memory", which the resolver must still accept.
+	auth := &Auth{Provider: "minimax", Attributes: map[string]string{
+		AttributeAPIKey: "k1", "source": "config:minimax[abc]", "config_index": "0", "runtime_only": "true",
+	}}
+
+	got := resolveConfiguredUpstreamModelPool(cfg, auth, "pool")
+
+	if len(got) != 2 || got[0] != "m-a" || got[1] != "m-b" {
+		t.Fatalf("pool = %v, want [m-a m-b]", got)
+	}
+}
+
+func TestResolveNestedCredentialConfigPicksTheMatchingGroup(t *testing.T) {
+	entries := []internalconfig.MinimaxKey{
+		{APIKeyEntries: []internalconfig.OpenAICompatibilityAPIKey{{APIKey: "shared", ProxyURL: "http://p1"}}, Comment: "g0"},
+		{APIKeyEntries: []internalconfig.OpenAICompatibilityAPIKey{{APIKey: "shared", ProxyURL: "http://p2"}}, Comment: "g1"},
+		{APIKeyEntries: []internalconfig.OpenAICompatibilityAPIKey{{APIKey: "other"}}, Comment: "g2"},
+	}
+	pick := func(auth *Auth) string {
+		got := resolveNestedCredentialConfig(entries, auth)
+		if got == nil {
+			return ""
+		}
+		return got.Comment
+	}
+
+	if got := pick(&Auth{ProxyURL: "http://p2", Attributes: map[string]string{AttributeAPIKey: "shared"}}); got != "g1" {
+		t.Fatalf("proxy selects group %q, want g1", got)
+	}
+	if got := pick(&Auth{Attributes: map[string]string{AttributeAPIKey: "other"}}); got != "g2" {
+		t.Fatalf("key selects group %q, want g2", got)
+	}
+	indexed := func(index, key, proxy string) *Auth {
+		return &Auth{ProxyURL: proxy, Attributes: map[string]string{AttributeAPIKey: key, "source": "config:minimax[x]", "config_index": index}}
+	}
+	if got := pick(indexed("1", "shared", "http://p2")); got != "g1" {
+		t.Fatalf("config_index 1 selects %q, want g1", got)
+	}
+	if got := pick(indexed("0", "shared", "http://p2")); got != "" {
+		t.Fatalf("config_index pointing at a non-matching group resolved to %q, want none", got)
+	}
+}

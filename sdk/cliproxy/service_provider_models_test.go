@@ -290,3 +290,23 @@ func TestBuildMinimaxConfigModelsRepeatedAliasServesFirstModel(t *testing.T) {
 		t.Fatalf("second model = %s -> %s, want other -> MiniMax-M5", models[1].ID, models[1].ExecutionTarget)
 	}
 }
+
+func TestBuildMimocodeAndDeepAIConfigModelsRepeatedAliasServesFirstModel(t *testing.T) {
+	mimocode := buildMimocodeConfigModels(&config.MimocodeKey{
+		APIKey: "k",
+		Models: []config.MimocodeModel{{Name: "mimo-a", Alias: "fast"}, {Name: "mimo-b", Alias: "FAST"}, {Name: "mimo-c", Alias: "other"}},
+	})
+	deepai := buildDeepAIConfigModels(&config.DeepAIKey{
+		APIKey: "k",
+		Models: []config.DeepAIModel{{Name: "deep-a", Alias: "fast"}, {Name: "deep-b", Alias: "FAST"}, {Name: "deep-c", Alias: "other"}},
+	})
+
+	for name, tc := range map[string]struct {
+		models []*ModelInfo
+		first  string
+	}{"mimocode": {mimocode, "mimo-a"}, "deepai": {deepai, "deep-a"}} {
+		if len(tc.models) != 2 || tc.models[0].ID != "fast" || tc.models[0].ExecutionTarget != tc.first {
+			t.Fatalf("%s models = %+v, want fast -> %s once plus other", name, tc.models, tc.first)
+		}
+	}
+}
