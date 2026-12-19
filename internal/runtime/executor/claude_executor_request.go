@@ -1480,13 +1480,14 @@ func copyClaudeCallerFingerprintHeaders(dst, src http.Header, confirmedClaudeCod
 			lowerName != "x-app" && lowerName != "x-client-request-id" &&
 			!strings.HasPrefix(lowerName, "anthropic-") &&
 			!strings.HasPrefix(lowerName, "x-stainless-") &&
+			lowerName != "x-claude-1p-request-class" &&
 			!strings.HasPrefix(lowerName, "x-claude-code-") &&
 			!strings.HasPrefix(lowerName, "x-claude-remote-") &&
 			lowerName != "x-client-app" &&
 			lowerName != "x-anthropic-additional-protection" {
 			continue
 		}
-		if !confirmedClaudeCode && (strings.HasPrefix(lowerName, "x-claude-code-") || strings.HasPrefix(lowerName, "x-claude-remote-")) {
+		if !confirmedClaudeCode && (lowerName == "x-claude-1p-request-class" || strings.HasPrefix(lowerName, "x-claude-code-") || strings.HasPrefix(lowerName, "x-claude-remote-")) {
 			continue
 		}
 		if uncloak {
@@ -1496,6 +1497,7 @@ func copyClaudeCallerFingerprintHeaders(dst, src http.Header, confirmedClaudeCod
 				lowerName == "x-anthropic-additional-protection" ||
 				lowerName == "anthropic-dangerous-direct-browser-access" ||
 				strings.HasPrefix(lowerName, "x-stainless-") ||
+				lowerName == "x-claude-1p-request-class" ||
 				strings.HasPrefix(lowerName, "x-claude-code-") ||
 				strings.HasPrefix(lowerName, "x-claude-remote-") {
 				continue
@@ -2000,6 +2002,7 @@ func applyClaudeHeadersWithDeviceProfile(
 	// confirmed native client; an unconfirmed caller must not spoof its class.
 	if confirmedClaudeCode {
 		for _, hdr := range []string{
+			"X-Claude-1P-Request-Class",
 			"X-Claude-Code-Request-Class",
 			"X-Claude-Code-Prompt-Id",
 			"X-Claude-Code-Sandy-Plover",
@@ -2023,7 +2026,7 @@ func applyClaudeHeadersWithDeviceProfile(
 	// identity headers: every case variant is dropped first, so only the values
 	// CPA sets below reach the wire.
 	if !confirmedClaudeCode {
-		for _, name := range []string{"X-Claude-Code-Request-Class", "X-Claude-Code-Prompt-Id", "X-Claude-Code-Sandy-Plover"} {
+		for _, name := range []string{"X-Claude-1P-Request-Class", "X-Claude-Code-Request-Class", "X-Claude-Code-Prompt-Id", "X-Claude-Code-Sandy-Plover"} {
 			deleteHeaderCaseInsensitive(r.Header, name)
 		}
 	}
@@ -2032,6 +2035,7 @@ func applyClaudeHeadersWithDeviceProfile(
 	labelled := !countTokens && !probeOrHelper
 	if labelled {
 		if !helps.IsClaudeSubagentRequest(incomingHeaders, body) {
+			identityHeader("X-Claude-1P-Request-Class", "main")
 			identityHeader("X-Claude-Code-Request-Class", "main")
 		}
 		if billingPromptID != "" {
@@ -2138,6 +2142,9 @@ func applyClaudeHeadersWithDeviceProfile(
 	// The body is identity until the send boundary decides on gzip, so no
 	// custom header may declare a content encoding for it.
 	r.Header.Del("Content-Encoding")
+	if outboundVersion, okOutboundVersion := helps.ParseClaudeCodeVersion(r.Header.Get("User-Agent")); !okOutboundVersion || outboundVersion < 345 {
+		r.Header.Del("X-Claude-1P-Request-Class")
+	}
 	// Custom credential headers are a configuration escape hatch for third-party
 	// gateways, so they keep the last word there. On api.anthropic.com they must
 	// not rewrite the reconstructed identity: an overridden Anthropic-Beta yields a
@@ -2306,6 +2313,7 @@ var claudeWireHeaderCasing = map[string]string{
 	"Anthropic-Beta":              "anthropic-beta",
 	"Anthropic-Version":           "anthropic-version",
 	"X-App":                       "x-app",
+	"X-Claude-1p-Request-Class":   "x-claude-1p-request-class",
 	"X-Claude-Code-Prompt-Id":     "x-claude-code-prompt-id",
 	"X-Claude-Code-Request-Class": "x-claude-code-request-class",
 	"X-Client-Request-Id":         "x-client-request-id",

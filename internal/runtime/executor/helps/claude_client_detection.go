@@ -329,9 +329,19 @@ func measuredClaudeCodeHaiku55HelperSessionMatches(headers http.Header, payload 
 	if errUnmarshal := json.Unmarshal([]byte(userID.String()), &identityMap); errUnmarshal != nil {
 		return false
 	}
-	for key := range identityMap {
+	for key, raw := range identityMap {
 		switch key {
-		case "device_id", "account_uuid", "session_id", "parent_session_id":
+		case "device_id", "account_uuid", "session_id", "parent_session_id", "cc_entrypoint":
+			if key == "cc_entrypoint" {
+				var entrypoint string
+				if errUnmarshal := json.Unmarshal(raw, &entrypoint); errUnmarshal != nil || entrypoint == "" {
+					return false
+				}
+				uaEntrypoint, _ := parseClaudeCodeUserAgentDetails(headerValue(headers, "User-Agent"))
+				if entrypoint != uaEntrypoint {
+					return false
+				}
+			}
 		default:
 			return false
 		}
@@ -529,8 +539,16 @@ func measuredClaudeCodeHelperSessionMatches(headers http.Header, payload []byte)
 	// optional trailing key for sub-agent and forked sessions. Rejecting it would
 	// cloak the helper requests those sessions issue.
 	identityRaw := []byte(userID.String())
+	if identityEntrypoint := ojson.GetBytesNoCopy(identityRaw, "cc_entrypoint"); identityEntrypoint.Exists() {
+		uaEntrypoint, _ := parseClaudeCodeUserAgentDetails(headerValue(headers, "User-Agent"))
+		if identityEntrypoint.Type != ojson.String || identityEntrypoint.String() == "" || identityEntrypoint.String() != uaEntrypoint {
+			return false
+		}
+	}
 	if !claudeJSONObjectHasKeys(identityRaw, []string{"device_id", "account_uuid", "session_id"}) &&
-		!claudeJSONObjectHasKeys(identityRaw, []string{"device_id", "account_uuid", "session_id", "parent_session_id"}) {
+		!claudeJSONObjectHasKeys(identityRaw, []string{"device_id", "account_uuid", "session_id", "parent_session_id"}) &&
+		!claudeJSONObjectHasKeys(identityRaw, []string{"device_id", "account_uuid", "session_id", "cc_entrypoint"}) &&
+		!claudeJSONObjectHasKeys(identityRaw, []string{"device_id", "account_uuid", "session_id", "parent_session_id", "cc_entrypoint"}) {
 		return false
 	}
 	return headerValue(headers, ClaudeCodeSessionHeader) == ojson.GetBytesNoCopy(identityRaw, "session_id").String()
@@ -719,8 +737,15 @@ func plausibleClaudeCodeUserAgent(userAgent string, cfg *config.Config) bool {
 
 func plausibleClaudeCodeVersion(candidate claudeCLIVersion, cfg *config.Config) bool {
 	baseline, okBaseline := parseClaudeCLIVersion(nativeClaudeDetectionProfile(cfg).UserAgent)
+	if !okBaseline {
+		return false
+	}
+	// The measured 2.1.351 baseline still accepts native clients from 2.1.321 (upstream measurement).
+	if baseline == (claudeCLIVersion{major: 2, minor: 1, patch: 351}) {
+		baseline.patch = 321
+	}
 	// Patch releases (>= baseline.patch) within the release line preserve native passthrough.
-	return okBaseline && plausibleClaudeCLIVersion(candidate, baseline)
+	return plausibleClaudeCLIVersion(candidate, baseline)
 }
 
 func parseClaudeCodeUserAgentDetails(userAgent string) (entrypoint, agentSDKVersion string) {

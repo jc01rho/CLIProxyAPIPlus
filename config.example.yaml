@@ -360,6 +360,9 @@ routing:
     # When true, skip the slow-response cooldown if the provider+model has no other
     # available candidate to serve the next request. Defaults to true.
     slow-response-cooldown-skip-single-candidate: true
+    # HTTP status code returned to clients when all eligible credentials for a model are cooling down.
+    # Set to 0 (default) to keep HTTP 429; values in 400-599 are honored as-is (e.g. 529 for Claude Code overloaded retries).
+    status-code: 0
 
 # Shared request/response behavior.
 requests:
@@ -725,7 +728,7 @@ upstream:
     # the same exact software baseline rather than learning newer client versions (unless the
     # credential resolves to cloak_mode: never, which preserves the confirmed caller's headers).
     # header-defaults:
-    #   user-agent: "claude-cli/2.1.321 (external, cli)"
+    #   user-agent: "claude-cli/2.1.351 (external, cli)"
     #   package-version: "0.128.0"
     #   runtime-version: "v26.12.1"
     #   os: "MacOS"
