@@ -179,3 +179,22 @@ func TestResolveNestedCredentialConfigPicksTheMatchingGroup(t *testing.T) {
 		t.Fatalf("config_index pointing at a non-matching group resolved to %q, want none", got)
 	}
 }
+
+func TestConfiguredModelAliasEntriesNilConfigAndAuth(t *testing.T) {
+	auth := &Auth{Provider: "minimax", Attributes: map[string]string{AttributeAPIKey: "k"}}
+	for _, provider := range []string{"minimax", "mimocode", "deepai"} {
+		auth.Provider = provider
+		if got := configuredModelAliasEntries(nil, auth); got != nil {
+			t.Fatalf("%s with nil config = %v, want none", provider, got)
+		}
+		if got := resolveConfiguredUpstreamModelPool(nil, auth, "pool"); got != nil {
+			t.Fatalf("%s pool with nil config = %v, want none", provider, got)
+		}
+		if got := configuredModelAliasEntries(&internalconfig.Config{}, nil); got != nil {
+			t.Fatalf("%s with nil auth = %v, want none", provider, got)
+		}
+		if got := configuredModelAliasEntries(&internalconfig.Config{}, auth); got != nil {
+			t.Fatalf("%s with empty config = %v, want none", provider, got)
+		}
+	}
+}
