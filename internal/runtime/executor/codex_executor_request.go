@@ -745,15 +745,18 @@ func applyCodexHeadersWithSIWC(r *http.Request, auth *cliproxyauth.Auth, useSIWC
 	}
 	r.Header.Set("Connection", "Keep-Alive")
 
+	// A caller-supplied Originator wins over a pre-set one, matching the WebSocket path.
+	if originator := strings.TrimSpace(ginHeaders.Get("Originator")); originator != "" {
+		r.Header.Set("Originator", originator)
+	} else if !codexAuthUsesAPIKey(auth) {
+		ensureHeaderWithPriority(r.Header, nil, "Originator", codexOriginator, "")
+	}
 	if !codexAuthUsesAPIKey(auth) {
-		ensureHeaderWithPriority(r.Header, ginHeaders, "Originator", codexOriginator, "")
 		if auth != nil && auth.Metadata != nil {
 			if accountID, ok := auth.Metadata["account_id"].(string); ok {
 				r.Header.Set("Chatgpt-Account-Id", accountID)
 			}
 		}
-	} else {
-		ensureHeaderWithPriority(r.Header, ginHeaders, "Originator", "", "")
 	}
 	var attrs map[string]string
 	if auth != nil {
