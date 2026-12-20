@@ -124,6 +124,10 @@ func translateCodexRequestPairWithUpdateIntentContext(ctx context.Context, from,
 		translated := sdktranslator.TranslateRequestEnvelope(ctx, from, to, sdktranslator.RequestEnvelope{Format: from, Model: model, Stream: stream, Body: raw})
 		return translated.Body, translated.ConfigurationUpdatesChanged, translated.Err
 	}
+	if len(originalPayload) == 0 {
+		body, changed, err := translate(payload)
+		return nil, body, changed, err
+	}
 	if bytes.Equal(originalPayload, payload) {
 		body, changed, err := translate(payload)
 		return body, body, changed, err
@@ -235,21 +239,13 @@ func (e *CodexExecutor) cacheHelper(ctx context.Context, from sdktranslator.Form
 }
 
 func (e *CodexExecutor) cacheHelperDoc(ctx context.Context, from sdktranslator.Format, url string, req cliproxyexecutor.Request, doc *ojson.Doc, auth *cliproxyauth.Auth, headerSets ...http.Header) (*http.Request, []byte, error) {
-	return e.cacheHelperDocMovingInstructions(ctx, from, url, req, doc, auth, false, headerSets...)
+	return e.cacheHelperDocMovingInstructions(ctx, from, url, req, doc, nil, auth, false, headerSets...)
 }
 
-// cacheHelperDocMovingInstructions builds the upstream request. With
-// moveInstructions set, a ChatGPT-backend OAuth body that is not Responses Lite
-// has its top-level instructions moved into a developer input message the way
-// cortexkit/openai-auth moveInstructionsToDeveloperMessage does, after payload
-// rules ran so rules on instructions still apply.
-func (e *CodexExecutor) cacheHelperDocMovingInstructions(ctx context.Context, from sdktranslator.Format, url string, req cliproxyexecutor.Request, doc *ojson.Doc, auth *cliproxyauth.Auth, moveInstructions bool, headerSets ...http.Header) (*http.Request, []byte, error) {
-	var headers http.Header
-	if len(headerSets) > 0 {
-		headers = headerSets[0]
-	}
-	var cache helps.CodexCache
-	if sourceFormatEqual(from, sdktranslator.FormatClaude) {
+func codexPromptCacheID(ctx context.Context, from sdktranslator.Format, req cliproxyexecutor.Request, doc *ojson.Doc, headers http.Header) (string, error) {
+	isChat := sourceFormatEqual(from, sdktranslator.FormatOpenAI)
+	isClaude := sourceFormatEqual(from, sdktranslator.FormatClaude)
+	if isClaude {
 		modelName := ""
 		if doc != nil {
 			modelName = strings.TrimSpace(doc.Get("model").String())
@@ -259,45 +255,71 @@ func (e *CodexExecutor) cacheHelperDocMovingInstructions(ctx context.Context, fr
 		}
 		cached, ok, errCache := helps.ClaudeCodePromptCache(ctx, modelName, req.Payload, headers)
 		if errCache != nil {
-			return nil, nil, errCache
+			return "", errCache
 		}
-		if ok {
-			cache = cached
-		}
-	} else if sourceFormatEqual(from, sdktranslator.FormatOpenAIResponse) {
-		promptCacheKey := ojson.GetBytesNoCopy(req.Payload, "prompt_cache_key")
-		if promptCacheKey.Exists() {
-			cache.ID = strings.Clone(promptCacheKey.String())
-		}
-	} else if sourceFormatEqual(from, sdktranslator.FormatOpenAI) {
-		if promptCacheKey := ojson.GetBytesNoCopy(req.Payload, "prompt_cache_key"); promptCacheKey.Exists() {
-			cache.ID = strings.Clone(strings.TrimSpace(promptCacheKey.String()))
-		}
-		if cache.ID == "" {
-			cache.ID = helps.ProviderSessionUUID("codex", req.Metadata)
-		}
-		if cache.ID == "" {
-			if apiKey := strings.TrimSpace(helps.APIKeyFromContext(ctx)); apiKey != "" {
-				cache.ID = uuid.NewSHA1(uuid.NameSpaceOID, []byte("cli-proxy-api:codex:prompt-cache:"+apiKey)).String()
-			}
+		if ok && cached.ID != "" {
+			return cached.ID, nil
 		}
 	}
-	if cache.ID == "" {
-		cache.ID = helps.ProviderSessionUUID("codex", req.Metadata)
+	if isChat || isClaude || sourceFormatEqual(from, sdktranslator.FormatOpenAIResponse) {
+		key := ojson.GetBytesNoCopy(req.Payload, "prompt_cache_key").String()
+		if isChat || isClaude {
+			key = strings.TrimSpace(key)
+		}
+		if key != "" {
+			return strings.Clone(key), nil
+		}
 	}
+	if sessionID := helps.ProviderSessionUUID("codex", req.Metadata); sessionID != "" {
+		return sessionID, nil
+	}
+	if isChat || isClaude {
+		if sessionID := helps.CodexHeaderSessionUUID(ctx, req.Metadata); sessionID != "" {
+			return sessionID, nil
+		}
+	}
+	if isChat {
+		if apiKey := strings.TrimSpace(helps.APIKeyFromContext(ctx)); apiKey != "" {
+			return uuid.NewSHA1(uuid.NameSpaceOID, []byte("cli-proxy-api:codex:prompt-cache:"+apiKey)).String(), nil
+		}
+	}
+	return "", nil
+}
 
-	if cache.ID != "" {
-		helps.SetStringIfDifferentDoc(doc, "prompt_cache_key", cache.ID)
+func (e *CodexExecutor) cacheHelperDocWithInputItems(ctx context.Context, from sdktranslator.Format, url string, req cliproxyexecutor.Request, doc *ojson.Doc, inputItems []ojson.Result, auth *cliproxyauth.Auth, headerSets ...http.Header) (*http.Request, []byte, error) {
+	return e.cacheHelperDocMovingInstructions(ctx, from, url, req, doc, inputItems, auth, false, headerSets...)
+}
+
+// cacheHelperDocMovingInstructions builds the upstream request. With
+// moveInstructions set, a ChatGPT-backend OAuth body that is not Responses Lite
+// has its top-level instructions moved into a developer input message the way
+// cortexkit/openai-auth moveInstructionsToDeveloperMessage does, after payload
+// rules ran so rules on instructions still apply.
+func (e *CodexExecutor) cacheHelperDocMovingInstructions(ctx context.Context, from sdktranslator.Format, url string, req cliproxyexecutor.Request, doc *ojson.Doc, inputItems []ojson.Result, auth *cliproxyauth.Auth, moveInstructions bool, headerSets ...http.Header) (*http.Request, []byte, error) {
+	var headers http.Header
+	if len(headerSets) > 0 {
+		headers = headerSets[0]
+	}
+	cacheID, errCache := codexPromptCacheID(ctx, from, req, doc, headers)
+	if errCache != nil {
+		return nil, nil, errCache
+	}
+	if cacheID != "" {
+		helps.SetStringIfDifferentDoc(doc, "prompt_cache_key", cacheID)
 	}
 	referenceBody := codexUsesReferenceBody(ctx, auth, headers, url)
 	if referenceBody {
 		windowID := ""
-		if cache.ID != "" {
-			windowID = codexWindowIdentity(http.Header{"Session-Id": {cache.ID}}, headers, cache.ID)
+		if cacheID != "" {
+			windowID = codexWindowIdentity(http.Header{"Session-Id": {cacheID}}, headers, cacheID)
 		}
 		applyCodexReferenceBodyDoc(doc, codexInstallationID(auth.ID), windowID, isCodexResponsesLiteRequest(doc.Bytes(), headers))
 	}
-	helps.SanitizeCodexInputItemIDsDoc(doc)
+	if inputItems != nil {
+		helps.SanitizeCodexInputItemIDsDocWithItems(doc, inputItems)
+	} else {
+		helps.SanitizeCodexInputItemIDsDoc(doc)
+	}
 	helps.FinalizePayloadDoc(ctx, doc)
 	if moveInstructions && referenceBody && doc != nil && !isCodexResponsesLiteRequest(doc.Bytes(), headers) {
 		moveCodexInstructionsToDeveloperMessageDoc(doc)
@@ -345,8 +367,8 @@ func (e *CodexExecutor) cacheHelperDocMovingInstructions(ctx context.Context, fr
 	if httpReq.Header.Get("Accept-Encoding") == "" {
 		httpReq.Header.Set("Accept-Encoding", "gzip, deflate, br, zstd")
 	}
-	if cache.ID != "" {
-		httpReq.Header.Set("Session-Id", cache.ID)
+	if cacheID != "" {
+		httpReq.Header.Set("Session-Id", cacheID)
 	}
 	return httpReq, rawJSON, nil
 }
@@ -888,7 +910,11 @@ func applyCodexCloakingHeaders(headers http.Header, cfg *config.Config, auth *cl
 	if headers == nil || cfg == nil || isCodexCloakingDisabled(cfg, auth) {
 		return
 	}
-	headers.Set("User-Agent", codexUserAgent)
+	userAgent := codexUserAgent
+	if cfgUserAgent, _ := codexHeaderDefaults(cfg, auth); cfgUserAgent != "" {
+		userAgent = cfgUserAgent
+	}
+	headers.Set("User-Agent", userAgent)
 	headers.Set("Originator", codexOriginator)
 }
 
@@ -983,14 +1009,18 @@ func ensureWebSearchToolForHistoryDoc(doc *ojson.Doc, headers http.Header) bool 
 
 	if isCodexResponsesLiteRequestDoc(doc, headers) {
 		items := input.Array()
-		rebuilt := make([]string, 0, len(items))
-		for _, item := range items {
+		var dropIndices []int
+		for idx, item := range items {
 			if strings.TrimSpace(item.Get("type").String()) == "web_search_call" {
-				continue
+				dropIndices = append(dropIndices, idx)
 			}
-			rebuilt = append(rebuilt, item.Raw)
 		}
-		return doc.SetRawBytes("input", []byte("["+strings.Join(rebuilt, ",")+"]")) == nil
+		for i := len(dropIndices) - 1; i >= 0; i-- {
+			if errDel := doc.Delete("input." + strconv.Itoa(dropIndices[i])); errDel != nil {
+				return false
+			}
+		}
+		return len(dropIndices) > 0
 	}
 
 	if !tools.Exists() || !tools.IsArray() {
@@ -1186,7 +1216,7 @@ func normalizeCodexImageGenerationToolsDoc(doc *ojson.Doc) bool {
 	}
 	stripAtPath("tools")
 	input := doc.Get("input")
-	if input.IsArray() {
+	if input.IsArray() && (strings.Contains(input.Raw, "additional_tools") || strings.Contains(input.Raw, "\\u")) {
 		for idx, item := range input.Array() {
 			if strings.TrimSpace(item.Get("type").String()) != "additional_tools" {
 				continue
@@ -1268,41 +1298,4 @@ func codexImageGenerationToolModel(body []byte) string {
 
 func shouldNormalizeCodexInputAudioToDataURL(ctx context.Context, auth *cliproxyauth.Auth, baseURL string, headers http.Header) bool {
 	return !shouldPreserveFullCodexOpenAIInclude(ctx, auth, baseURL, headers)
-}
-
-func codexPromptCacheID(ctx context.Context, from sdktranslator.Format, req cliproxyexecutor.Request, doc *ojson.Doc, headers http.Header) (string, error) {
-	isChat := sourceFormatEqual(from, sdktranslator.FormatOpenAI)
-	if sourceFormatEqual(from, sdktranslator.FormatClaude) {
-		modelName := ""
-		if doc != nil {
-			modelName = strings.TrimSpace(doc.Get("model").String())
-		}
-		if modelName == "" {
-			modelName = thinking.ParseSuffix(req.Model).ModelName
-		}
-		cached, ok, errCache := helps.ClaudeCodePromptCache(ctx, modelName, req.Payload, headers)
-		if errCache != nil {
-			return "", errCache
-		}
-		if ok && cached.ID != "" {
-			return cached.ID, nil
-		}
-	} else if isChat || sourceFormatEqual(from, sdktranslator.FormatOpenAIResponse) {
-		key := ojson.GetBytesNoCopy(req.Payload, "prompt_cache_key").String()
-		if isChat {
-			key = strings.TrimSpace(key)
-		}
-		if key != "" {
-			return strings.Clone(key), nil
-		}
-	}
-	if sessionID := helps.ProviderSessionUUID("codex", req.Metadata); sessionID != "" {
-		return sessionID, nil
-	}
-	if isChat {
-		if apiKey := strings.TrimSpace(helps.APIKeyFromContext(ctx)); apiKey != "" {
-			return uuid.NewSHA1(uuid.NameSpaceOID, []byte("cli-proxy-api:codex:prompt-cache:"+apiKey)).String(), nil
-		}
-	}
-	return "", nil
 }
