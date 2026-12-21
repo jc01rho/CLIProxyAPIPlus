@@ -1086,6 +1086,22 @@ func collectAvailableByPriorityForRequest(ctx context.Context, auths []*Auth, mo
 	return available, cooldownCount, earliest
 }
 
+// fallbackAuths narrows the available candidate set to the priority tier the
+// fallback selector should see for a cold binding, failover, or promotion.
+//
+// Tier-based selectors (weighted-round-robin, round-robin, fill-first) only
+// distribute among the highest available priority tier, so the highest tier is
+// selected. The fork's weight-robin strategy treats priority as a weight and
+// distributes across every available tier, so it receives the full candidate
+// set; narrowing it to one tier would collapse the configured weight ratio
+// into "highest priority only".
+func (s *SessionAffinitySelector) fallbackAuths(available []*Auth) []*Auth {
+	if _, weighted := s.fallback.(*WeightedRobinSelector); weighted {
+		return available
+	}
+	return highestPriorityAuths(available)
+}
+
 func getAvailableAuths(auths []*Auth, provider, model string, now time.Time) ([]*Auth, error) {
 	return getAvailableAuthsWithPriorityMode(auths, provider, model, now, false)
 }
@@ -2168,6 +2184,12 @@ func (s *SessionAffinitySelector) shouldPromoteBoundAuth(bound *Auth, available 
 	if s == nil || !s.promotePriority || bound == nil {
 		return false
 	}
+	// weight-robin treats priority as a weight, not a tier: a binding is not
+	// "outranked" by a higher-priority credential, so promotion would only
+	// destabilize session stickiness.
+	if _, weighted := s.fallback.(*WeightedRobinSelector); weighted {
+		return false
+	}
 	top := highestPriorityAuths(available)
 	return len(top) > 0 && authPriority(top[0]) > authPriority(bound)
 }
@@ -2723,7 +2745,11 @@ func (s *SessionAffinitySelector) Pick(ctx context.Context, provider, model stri
 		if _, weighted := s.fallback.(*WeightedRoundRobinSelector); weighted {
 			availabilityCandidates = positiveWeightAuths(auths)
 		}
-		fallbackAuths, errAvailable := getSelectorAvailableAuths(ctx, availabilityCandidates, provider, model, now)
+		getAvailable := getSelectorAvailableAuths
+		if _, weighted := s.fallback.(*WeightedRobinSelector); weighted {
+			getAvailable = getSelectorAvailableAuthsAcrossPriorities
+		}
+		fallbackAuths, errAvailable := getAvailable(ctx, availabilityCandidates, provider, model, now)
 		if errAvailable != nil {
 			return nil, errAvailable
 		}
@@ -2800,7 +2826,8 @@ func (s *SessionAffinitySelector) Pick(ctx context.Context, provider, model stri
 	}
 	// Preserve the legacy weighted-robin prefilter; otherwise trust the manager's
 	// credential-aware validation. Affinity membership spans every priority tier,
-	// while fallback selection below remains scoped to the highest available tier.
+	// while fallback selection below stays on the highest available tier unless
+	// the fallback is weight-robin, which weights every tier (see fallbackAuths).
 	var available []*Auth
 	var err error
 	if authCandidatesPrefiltered(opts) {
@@ -2823,11 +2850,11 @@ func (s *SessionAffinitySelector) Pick(ctx context.Context, provider, model stri
 		if err != nil {
 			return nil, err
 		}
-		fallbackAuths := highestPriorityAuths(available)
+		fallbackAuths := s.fallbackAuths(available)
 		entry.Debugf("session-affinity: no session ID extracted, falling back to default selector | provider=%s model=%s", provider, model)
 		return s.pickWithAffinityReservation(ctx, provider, model, opts, fallbackAuths, nil, &reservation)
 	}
-	fallbackAuths := highestPriorityAuths(available)
+	fallbackAuths := s.fallbackAuths(available)
 
 	modelKey := canonicalModelKey(model)
 	callerScope := sessionMetadataString(opts.Metadata, cliproxyexecutor.CallerScopeMetadataKey)
@@ -3459,7 +3486,7 @@ func (s *SessionAffinitySelector) Pick(ctx context.Context, provider, model stri
 			return errRefresh
 		}
 		available = freshAvailable
-		fallbackAuths = highestPriorityAuths(available)
+		fallbackAuths = s.fallbackAuths(available)
 		return nil
 	}
 
@@ -4321,7 +4348,7 @@ func (s *SessionAffinitySelector) pickLCP(ctx context.Context, provider, model s
 	if errAvailable != nil {
 		return nil, true, errAvailable
 	}
-	fallbackAuths := highestPriorityAuths(available)
+	fallbackAuths := s.fallbackAuths(available)
 	var (
 		auth          *Auth
 		calledAdvisor bool
