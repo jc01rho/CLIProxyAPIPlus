@@ -3,11 +3,14 @@ package auth
 import (
 	"bytes"
 	"context"
+
 	"errors"
 	"net/http"
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/pluginwire"
 
 	"github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/ojson"
@@ -1110,6 +1113,7 @@ func (m *Manager) executeStreamWithModelPoolAndAttemptHook(ctx context.Context, 
 			activeAuth = attemptActiveAuth
 			var attemptCtx context.Context
 			attemptCtx, cancelAttempt = context.WithCancel(parent)
+			attemptCtx = pluginwire.WithAttempt(attemptCtx)
 			attemptCtx = m.withExecutionAuthRefresh(attemptCtx, executionAuthRefreshOptions{
 				ephemeral: ephemeralResult,
 				onAuthUpdated: func(updated *Auth) {

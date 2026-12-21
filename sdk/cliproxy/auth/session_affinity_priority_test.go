@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -1973,5 +1974,146 @@ func TestManagerSessionAffinityRebindOnModelsAntigravityLCPSameSessionAlternatin
 	}
 	if calls[authAID] != 1 || calls[authBID] != 0 {
 		t.Fatalf("LCP turn 6 listed 429 calls = (A=%d, B=%d), want (1, 0)", calls[authAID], calls[authBID])
+	}
+}
+
+// weight-robin treats priority as a weight, so a cold binding must distribute
+// across every priority tier instead of collapsing to the highest tier. The
+// manager marks weight-robin candidates as prefiltered, so mirror that here.
+func TestSessionAffinityWeightRobinDistributesNewSessionsAcrossPriorityTiers(t *testing.T) {
+	selector := NewSessionAffinitySelectorWithConfig(SessionAffinityConfig{
+		Fallback: &WeightedRobinSelector{},
+		TTL:      time.Hour,
+	})
+	defer selector.Stop()
+
+	heavy := &Auth{ID: "a-heavy", Provider: "test", Status: StatusActive, Attributes: map[string]string{"priority": "3"}}
+	light := &Auth{ID: "z-light", Provider: "test", Status: StatusActive, Attributes: map[string]string{"priority": "1"}}
+	auths := []*Auth{heavy, light}
+
+	coldOpts := func(i int) cliproxyexecutor.Options {
+		opts := cliproxyexecutor.Options{Metadata: map[string]any{
+			cliproxyexecutor.DerivedSessionIDMetadataKey: fmt.Sprintf("cold-session-%d", i),
+		}}
+		return markAuthCandidatesPrefiltered(opts)
+	}
+	pick := func(opts cliproxyexecutor.Options) *Auth {
+		t.Helper()
+		got, errPick := selector.Pick(context.Background(), "test", "model", opts, auths)
+		if errPick != nil {
+			t.Fatalf("Pick: %v", errPick)
+		}
+		if got == nil {
+			t.Fatal("Pick returned nil auth")
+		}
+		return got
+	}
+
+	// One full cycle (3+1 slots) of cold bindings must follow the 3:1 weight ratio.
+	counts := map[string]int{}
+	bound := make(map[int]string, 4)
+	for i := 0; i < 4; i++ {
+		got := pick(coldOpts(i))
+		counts[got.ID]++
+		bound[i] = got.ID
+	}
+	if counts[heavy.ID] != 3 || counts[light.ID] != 1 {
+		t.Fatalf("cold binding distribution = %v, want %s=3 %s=1 (weight 3:1 across tiers)", counts, heavy.ID, light.ID)
+	}
+
+	// Existing sessions keep their binding while the shared cycle moves on.
+	for i := 0; i < 4; i++ {
+		for repeat := 0; repeat < 3; repeat++ {
+			if got := pick(coldOpts(i)); got.ID != bound[i] {
+				t.Fatalf("session %d rebinding = %q, want sticky %q", i, got.ID, bound[i])
+			}
+		}
+	}
+}
+
+// Priority promotion is meaningless for weight-robin (priority is a weight, not
+// a tier), so an existing binding must not be moved to a "higher" credential.
+func TestSessionAffinityWeightRobinDoesNotPromoteBoundAuth(t *testing.T) {
+	selector := NewSessionAffinitySelectorWithConfig(SessionAffinityConfig{
+		Fallback:        &WeightedRobinSelector{},
+		TTL:             time.Hour,
+		PromotePriority: true,
+	})
+	defer selector.Stop()
+
+	heavy := &Auth{ID: "a-heavy", Provider: "test", Status: StatusActive, Attributes: map[string]string{"priority": "3"}}
+	light := &Auth{ID: "z-light", Provider: "test", Status: StatusActive, Attributes: map[string]string{"priority": "1"}}
+	auths := []*Auth{heavy, light}
+
+	var lightOpts cliproxyexecutor.Options
+	for i := 0; i < 4 && lightOpts.Metadata == nil; i++ {
+		opts := cliproxyexecutor.Options{Metadata: map[string]any{
+			cliproxyexecutor.DerivedSessionIDMetadataKey: fmt.Sprintf("promote-session-%d", i),
+		}}
+		got, errPick := selector.Pick(context.Background(), "test", "model", opts, auths)
+		if errPick != nil {
+			t.Fatalf("Pick: %v", errPick)
+		}
+		if got.ID == light.ID {
+			lightOpts = opts
+		}
+	}
+	if lightOpts.Metadata == nil {
+		t.Fatal("no cold session bound to the lower-weight auth within one cycle")
+	}
+	for repeat := 0; repeat < 3; repeat++ {
+		got, errPick := selector.Pick(context.Background(), "test", "model", lightOpts, auths)
+		if errPick != nil {
+			t.Fatalf("Pick: %v", errPick)
+		}
+		if got.ID != light.ID {
+			t.Fatalf("bound session promoted to %q, want sticky %q", got.ID, light.ID)
+		}
+	}
+}
+
+func TestManagerSessionAffinityWeightRobinDistributesNewSessionsAcrossPriorityTiers(t *testing.T) {
+	ctx := context.Background()
+	provider := "affinity-weight-robin"
+	model := "affinity-weight-robin-model"
+	heavyID := provider + "-heavy"
+	lightID := provider + "-light"
+
+	manager := NewManager(nil, nil, nil)
+	affinity := NewSessionAffinitySelectorWithConfig(SessionAffinityConfig{
+		Fallback: &WeightedRobinSelector{},
+		TTL:      time.Hour,
+	})
+	defer affinity.Stop()
+	manager.SetSelector(affinity)
+	manager.RegisterExecutor(schedulerTestExecutor{provider: provider})
+
+	for _, auth := range []*Auth{
+		{ID: heavyID, Provider: provider, Status: StatusActive, Attributes: map[string]string{"priority": "3"}},
+		{ID: lightID, Provider: provider, Status: StatusActive, Attributes: map[string]string{"priority": "1"}},
+	} {
+		if _, errRegister := manager.Register(WithSkipPersist(ctx), auth); errRegister != nil {
+			t.Fatalf("Register(%s): %v", auth.ID, errRegister)
+		}
+		registry.GetGlobalRegistry().RegisterClient(auth.ID, provider, []*registry.ModelInfo{{ID: model}})
+		t.Cleanup(func() { registry.GetGlobalRegistry().UnregisterClient(auth.ID) })
+	}
+
+	counts := map[string]int{}
+	for i := 0; i < 4; i++ {
+		opts := cliproxyexecutor.Options{Metadata: map[string]any{
+			cliproxyexecutor.DerivedSessionIDMetadataKey: fmt.Sprintf("manager-cold-%d", i),
+		}}
+		got, _, errPick := manager.pickNext(ctx, provider, model, opts, nil)
+		if errPick != nil {
+			t.Fatalf("pickNext: %v", errPick)
+		}
+		if got == nil {
+			t.Fatal("pickNext returned nil auth")
+		}
+		counts[got.ID]++
+	}
+	if counts[heavyID] != 3 || counts[lightID] != 1 {
+		t.Fatalf("new session distribution = %v, want %s=3 %s=1", counts, heavyID, lightID)
 	}
 }

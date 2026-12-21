@@ -147,6 +147,7 @@ func buildV8Paths() []configPath {
 		{"max-retry-interval", "routing.retry.max-retry-interval"},
 		{"disable-cooling", "routing.cooldown.disable-cooling"}, {"save-cooldown-status", "routing.cooldown.save-cooldown-status"},
 		{"transient-error-cooldown-seconds", "routing.cooldown.transient-error-cooldown-seconds"},
+		{"cooldown-status-code", "routing.cooldown.status-code"},
 		{"slow-response-cooldown-enabled", "routing.cooldown.slow-response-cooldown-enabled"},
 		{"slow-response-cooldown-threshold-seconds", "routing.cooldown.slow-response-cooldown-threshold-seconds"},
 		{"slow-response-cooldown-seconds", "routing.cooldown.slow-response-cooldown-seconds"},

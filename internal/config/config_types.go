@@ -243,9 +243,11 @@ const (
 	ClaudeClientRequestIDPassthrough = "passthrough"
 )
 
-// CodexHeaderDefaults configures fallback header values injected into Codex
-// model requests for OAuth/file-backed auth when the client omits them.
-// UserAgent applies to HTTP and websocket requests; BetaFeatures only applies to websockets.
+// CodexHeaderDefaults configures header values injected into Codex
+// model requests for OAuth/file-backed auth.
+// UserAgent applies to HTTP/SSE and websocket requests (used as the forced User-Agent
+// while cloaking is enabled, and preferred over client headers when cloaking is disabled);
+// BetaFeatures only applies to websockets when the client omits it.
 type CodexHeaderDefaults struct {
 	UserAgent    string `yaml:"user-agent" json:"user-agent"`
 	BetaFeatures string `yaml:"beta-features" json:"beta-features"`
@@ -1177,7 +1179,7 @@ type ClaudeKey struct {
 	RequestRetry *int `yaml:"request-retry,omitempty" json:"request-retry,omitempty"`
 
 	// QuotaCooldownSeconds sets the minimum cooldown applied after a quota (429) failure
-	// for this credential. Nil or zero keeps the default exponential backoff (5m start);
+	// for this credential. Nil or zero keeps the default exponential backoff (15s start);
 	// a positive value makes the very first quota failure cool down for at least that long.
 	QuotaCooldownSeconds *int `yaml:"quota-cooldown-seconds,omitempty" json:"quota-cooldown-seconds,omitempty"`
 
@@ -1319,7 +1321,7 @@ type CodexKey struct {
 	RequestRetry *int `yaml:"request-retry,omitempty" json:"request-retry,omitempty"`
 
 	// QuotaCooldownSeconds sets the minimum cooldown applied after a quota (429) failure
-	// for this credential. Nil or zero keeps the default exponential backoff (5m start);
+	// for this credential. Nil or zero keeps the default exponential backoff (15s start);
 	// a positive value makes the very first quota failure cool down for at least that long.
 	QuotaCooldownSeconds *int `yaml:"quota-cooldown-seconds,omitempty" json:"quota-cooldown-seconds,omitempty"`
 
@@ -1906,7 +1908,7 @@ type GeminiKey struct {
 	RequestRetry *int `yaml:"request-retry,omitempty" json:"request-retry,omitempty"`
 
 	// QuotaCooldownSeconds sets the minimum cooldown applied after a quota (429) failure
-	// for this credential. Nil or zero keeps the default exponential backoff (5m start);
+	// for this credential. Nil or zero keeps the default exponential backoff (15s start);
 	// a positive value makes the very first quota failure cool down for at least that long.
 	QuotaCooldownSeconds *int `yaml:"quota-cooldown-seconds,omitempty" json:"quota-cooldown-seconds,omitempty"`
 
@@ -2018,7 +2020,7 @@ type OpenAICompatibility struct {
 	MaxConcurrency int `yaml:"max-concurrency,omitempty" json:"max-concurrency,omitempty"`
 
 	// QuotaCooldownSeconds sets the minimum cooldown applied after a quota (429) failure
-	// for this credential. Nil or zero keeps the default exponential backoff (5m start);
+	// for this credential. Nil or zero keeps the default exponential backoff (15s start);
 	// a positive value makes the very first quota failure cool down for at least that long.
 	QuotaCooldownSeconds *int `yaml:"quota-cooldown-seconds,omitempty" json:"quota-cooldown-seconds,omitempty"`
 

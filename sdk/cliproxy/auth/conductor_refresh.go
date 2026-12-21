@@ -71,9 +71,9 @@ const (
 	// wasn't updated). Without this guard, the auto-refresh loop can tight-loop and
 	// burn CPU at idle.
 	refreshIneffectiveBackoff = 30 * time.Second
-	quotaBackoffBase          = 5 * time.Minute
+	quotaBackoffBase          = 15 * time.Second
 	quotaBackoffMax           = 24 * time.Hour
-	maxQuotaBackoffLevel      = 9
+	maxQuotaBackoffLevel      = 13
 	minQuotaCooldownFloor     = 10 * time.Second
 
 	transientErrorCooldown = time.Minute
@@ -3083,6 +3083,12 @@ func (m *Manager) invalidateDisabledSessionAffinity(snapshot *Auth) {
 	sel := m.selector
 	m.mu.RUnlock()
 	if !stillCurrent || sel == nil {
+		return
+	}
+	if affinity, okAffinity := sel.(*SessionAffinitySelector); okAffinity && affinity != nil {
+		if released, protectedModels := affinity.invalidateDisabledAuthWithProtectedModels(snapshot.ID); released {
+			m.releasePluginSessionBindingsForAuth(snapshot.ID, protectedModels...)
+		}
 		return
 	}
 	if invalidator, ok := sel.(interface{ InvalidateDisabledAuth(string) }); ok && invalidator != nil {

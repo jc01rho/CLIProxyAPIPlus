@@ -74,6 +74,9 @@ func TestApplyClaudeHeaders_LeavesHeadersCanonicalForThePipeline(t *testing.T) {
 		if canonical == "X-Claude-Code-Prompt-Id" {
 			continue // only sent when the body carries a billing cc_prompt_id
 		}
+		if canonical == "X-Claude-1p-Request-Class" {
+			continue // only sent when the outbound Claude Code version is 2.1.345 or newer
+		}
 		if req.Header.Get(canonical) == "" {
 			t.Fatalf("%s is unreadable through Header.Get right after applyClaudeHeaders", canonical)
 		}

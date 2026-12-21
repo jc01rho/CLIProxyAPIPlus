@@ -64,7 +64,7 @@ type VertexCompatKey struct {
 	RequestRetry *int `yaml:"request-retry,omitempty" json:"request-retry,omitempty"`
 
 	// QuotaCooldownSeconds sets the minimum cooldown applied after a quota (429) failure
-	// for this credential. Nil or zero keeps the default exponential backoff (5m start);
+	// for this credential. Nil or zero keeps the default exponential backoff (15s start);
 	// a positive value makes the very first quota failure cool down for at least that long.
 	QuotaCooldownSeconds *int `yaml:"quota-cooldown-seconds,omitempty" json:"quota-cooldown-seconds,omitempty"`
 

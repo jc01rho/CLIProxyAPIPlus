@@ -79,7 +79,11 @@ func (h *BaseAPIHandler) executeWithAuthManagerFormats(ctx context.Context, entr
 		providers, errMsg = h.decisionsModelProviders(modelName, execOptions.ForcedProvider)
 	} else {
 		providers, normalizedModel, errMsg = h.providersForExecution(ctx, modelName, originalRequestedModel, allowImageModel, routeDecision, execOptions)
-		providers = adjustExecutionProvidersForEntryProtocol(entryProtocol, providers)
+		if errMsg == nil {
+			providers = adjustExecutionProvidersForEntryProtocol(entryProtocol, providers)
+			explicitProvider := strings.TrimSpace(execOptions.ForcedProvider) != "" || strings.TrimSpace(routeDecision.Provider) != ""
+			providers, errMsg = filterExecutionProvidersForOpenAIImage(entryProtocol, normalizedModel, originalRequestedModel, providers, explicitProvider)
+		}
 	}
 	if errMsg != nil {
 		attachUnknownProviderUpstreamHint(ctx, originalRequestedModel, modelName)

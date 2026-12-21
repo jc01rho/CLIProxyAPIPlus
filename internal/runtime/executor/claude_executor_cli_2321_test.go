@@ -78,10 +78,13 @@ func TestClaudeCodeCLIBetas_MatchesClaudeCode2321Captures(t *testing.T) {
 	}
 }
 
-// The 2.1.321 capture of the prompt "say ok" carried cc_version=2.1.321.20d.
+// The 2.1.321 capture of the prompt "say ok" carried cc_version=2.1.321.20d; the
+// 2.1.351 baseline uses the same 59cf53e54c78 fingerprint salt and yields 128.
 func TestComputeFingerprintMatchesClaudeCode2321Capture(t *testing.T) {
-	if got := computeFingerprint("say ok", "2.1.321"); got != "20d" {
-		t.Fatalf("computeFingerprint() = %q, want 20d", got)
+	for version, want := range map[string]string{"2.1.321": "20d", "2.1.351": "128"} {
+		if got := computeFingerprint("say ok", version); got != want {
+			t.Fatalf("computeFingerprint(%q) = %q, want %q", version, got, want)
+		}
 	}
 }
 
