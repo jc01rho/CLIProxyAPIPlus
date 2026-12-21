@@ -796,7 +796,7 @@ upstream:
 #       prefix: "test" # optional: require calls like "test/gemini-3-pro-preview" to target this credential
 #       disable-cooling: false # optional override: true disables cooling, false enables it; omit to inherit global
 #       request-retry: 3 # optional per-auth override; 0 disables additional rounds; omit or set < 0 to inherit global
-#       quota-cooldown-seconds: 43200 # optional minimum cooldown after a quota (429) failure, applied from the first failure (43200 = 12h); omit or 0 keeps the default 5m exponential backoff
+#       quota-cooldown-seconds: 43200 # optional minimum cooldown after a quota (429) failure, applied from the first failure (43200 = 12h); omit or 0 keeps the default 15s exponential backoff
 #       request-scoped-errors: # optional: custom rules to classify upstream errors by status and body patterns
 #         - status: 400        # HTTP status code to match
 #           match:             # optional: string contains matching
@@ -862,7 +862,7 @@ upstream:
 #       prefix: "native" # optional: require calls like "native/gemini-3-pro-preview" to target this credential
 #       disable-cooling: false # optional override: true disables cooling, false enables it; omit to inherit global
 #       request-retry: 3 # optional per-auth override; 0 disables additional rounds; omit or set < 0 to inherit global
-#       quota-cooldown-seconds: 43200 # optional minimum cooldown after a quota (429) failure, applied from the first failure (43200 = 12h); omit or 0 keeps the default 5m exponential backoff
+#       quota-cooldown-seconds: 43200 # optional minimum cooldown after a quota (429) failure, applied from the first failure (43200 = 12h); omit or 0 keeps the default 15s exponential backoff
 #       request-scoped-errors: # optional: custom rules to classify upstream errors by status and body patterns
 #         - status: 400
 #           match:
@@ -898,7 +898,7 @@ upstream:
 #       prefix: "test"                              # optional: require calls like "test/vertex-pro" to target this credential
 #       disable-cooling: false                       # optional override: true disables cooling, false enables it; omit to inherit global
 #       request-retry: 3                             # optional per-auth override; 0 disables additional rounds; omit or set < 0 to inherit global
-#       quota-cooldown-seconds: 43200 # optional minimum cooldown after a quota (429) failure, applied from the first failure (43200 = 12h); omit or 0 keeps the default 5m exponential backoff
+#       quota-cooldown-seconds: 43200 # optional minimum cooldown after a quota (429) failure, applied from the first failure (43200 = 12h); omit or 0 keeps the default 15s exponential backoff
 #       request-scoped-errors:                       # optional: custom rules to classify upstream errors by status and body patterns
 #         - status: 400
 #           match:
@@ -939,7 +939,7 @@ upstream:
 #       disable-cooling: false # optional override: true disables cooling, false enables it; omit to inherit global
 #       disable-image-generation: "chat" # optional override (false, true, "chat", "passthrough"); omit to inherit global multimedia.disable-image-generation (also supported per key)
 #       request-retry: 3 # optional per-auth override; 0 disables additional rounds; omit or set < 0 to inherit global
-#       quota-cooldown-seconds: 43200 # optional minimum cooldown after a quota (429) failure, applied from the first failure (43200 = 12h); omit or 0 keeps the default 5m exponential backoff
+#       quota-cooldown-seconds: 43200 # optional minimum cooldown after a quota (429) failure, applied from the first failure (43200 = 12h); omit or 0 keeps the default 15s exponential backoff
 #       request-scoped-errors: # optional: custom rules to classify upstream errors by status and body patterns
 #         - status: 400
 #           match:
@@ -1005,7 +1005,7 @@ upstream:
 #       prefix: "test" # optional: require calls like "test/claude-sonnet-latest" to target this credential
 #       disable-cooling: false # optional override: true disables cooling, false enables it; omit to inherit global
 #       request-retry: 3 # optional per-auth override; 0 disables additional rounds; omit or set < 0 to inherit global
-#       quota-cooldown-seconds: 43200 # optional minimum cooldown after a quota (429) failure, applied from the first failure (43200 = 12h); omit or 0 keeps the default 5m exponential backoff
+#       quota-cooldown-seconds: 43200 # optional minimum cooldown after a quota (429) failure, applied from the first failure (43200 = 12h); omit or 0 keeps the default 15s exponential backoff
 #       request-scoped-errors: # optional: custom rules to classify upstream errors by status and body patterns
 #         - status: 400
 #           match:
@@ -1133,7 +1133,7 @@ upstream:
 #       prefix: "xai" # optional: require calls like "xai/grok-4.5" to target this credential
 #       disable-cooling: false # optional override: true disables cooling, false enables it; omit to inherit global
 #       request-retry: 3 # optional per-auth override; 0 disables additional rounds; omit or set < 0 to inherit global
-#       quota-cooldown-seconds: 43200 # optional minimum cooldown after a quota (429) failure, applied from the first failure (43200 = 12h); omit or 0 keeps the default 5m exponential backoff
+#       quota-cooldown-seconds: 43200 # optional minimum cooldown after a quota (429) failure, applied from the first failure (43200 = 12h); omit or 0 keeps the default 15s exponential backoff
 #       request-scoped-errors: # optional: custom rules to classify upstream errors by status and body patterns
 #         - status: 400
 #           match:
@@ -1172,7 +1172,7 @@ upstream:
 #       prefix: "meta" # optional: require calls like "meta/muse-spark-1.3" to target this credential
 #       disable-cooling: false # optional override: true disables cooling, false enables it; omit to inherit global
 #       request-retry: 3 # optional per-auth override; 0 disables additional rounds; omit or set < 0 to inherit global
-#       quota-cooldown-seconds: 43200 # optional minimum cooldown after a quota (429) failure, applied from the first failure (43200 = 12h); omit or 0 keeps the default 5m exponential backoff
+#       quota-cooldown-seconds: 43200 # optional minimum cooldown after a quota (429) failure, applied from the first failure (43200 = 12h); omit or 0 keeps the default 15s exponential backoff
 #       base-url: "https://api.meta.ai/v1" # optional: defaults to https://api.meta.ai/v1
 #       proxy-url: "socks5://proxy.example.com:1080" # optional: per-key proxy override
 #       models:
@@ -1196,7 +1196,7 @@ upstream:
 #       tls-fingerprint: "chrome" # optional: present a Chrome TLS ClientHello (uTLS) to this provider; for upstreams behind Cloudflare bot protection. Empty keeps the standard transport
 #       disable-cooling: false # optional provider override: true disables cooling, false enables it; omit to inherit global
 #       request-retry: 3 # optional per-provider override; 0 disables additional rounds; omit or set < 0 to inherit global
-#       quota-cooldown-seconds: 43200 # optional minimum cooldown after a quota (429) failure, applied from the first failure (43200 = 12h); omit or 0 keeps the default 5m exponential backoff
+#       quota-cooldown-seconds: 43200 # optional minimum cooldown after a quota (429) failure, applied from the first failure (43200 = 12h); omit or 0 keeps the default 15s exponential backoff
 #       max-concurrency: 4 # optional: cap on requests in flight at once through each API key of this provider (every key gets its own count; a stream counts until it ends). At the cap a request is not queued: it goes to another key or provider serving the same alias, or fails with 429 when none is free. Omit or 0 for no limit
 #       request-scoped-errors: # optional: custom rules to classify upstream errors by status and body patterns
 #         - status: 400

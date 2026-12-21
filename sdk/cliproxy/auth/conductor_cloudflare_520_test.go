@@ -149,6 +149,7 @@ func TestManager_MarkResult_TencentWAFBlockPage_TreatedAsChallenge(t *testing.T)
 
 	wafPage := `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8" /><title>WAF Block Page</title></head><body><div class="wrapper"><p class="title">Your request has been interrupted</p><p>Request UUID: 0695fe28</p><div class="submit-btn">Submit feedback</div></div></body></html>`
 
+	before := time.Now()
 	m.MarkResult(context.Background(), Result{
 		AuthID:   auth.ID,
 		Provider: "workbuddy",
@@ -159,6 +160,7 @@ func TestManager_MarkResult_TencentWAFBlockPage_TreatedAsChallenge(t *testing.T)
 			Message:    wafPage,
 		},
 	})
+	after := time.Now()
 
 	updated, ok := m.GetByID(auth.ID)
 	if !ok || updated == nil {
@@ -177,9 +179,8 @@ func TestManager_MarkResult_TencentWAFBlockPage_TreatedAsChallenge(t *testing.T)
 	if state.StatusMessage != "cloudflare challenge" {
 		t.Fatalf("expected StatusMessage 'cloudflare challenge', got %q", state.StatusMessage)
 	}
-	diff := time.Until(state.NextRetryAfter)
-	if diff < 4*time.Minute || diff > 6*time.Minute {
-		t.Fatalf("expected challenge backoff cooldown of ~5m, got %v", diff)
+	if state.NextRetryAfter.Before(before.Add(15*time.Second)) || state.NextRetryAfter.After(after.Add(15*time.Second)) {
+		t.Fatalf("expected challenge backoff cooldown of 15s, got %v", state.NextRetryAfter)
 	}
 }
 
