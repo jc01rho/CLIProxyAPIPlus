@@ -26,6 +26,22 @@ func TestQuotaCooldownAfterFailureFloor(t *testing.T) {
 	}
 }
 
+func TestQuotaCooldownReachesCapAtLevel13(t *testing.T) {
+	for _, tc := range []struct {
+		level int
+		want  time.Duration
+	}{
+		{level: 12, want: 17*time.Hour + 4*time.Minute},
+		{level: 13, want: 24 * time.Hour},
+		{level: 64, want: 24 * time.Hour},
+	} {
+		got, nextLevel := nextQuotaCooldown(tc.level, false)
+		if got != tc.want || nextLevel != tc.level+1 {
+			t.Errorf("level %d: cooldown=%v next level=%d, want %v and %d", tc.level, got, nextLevel, tc.want, tc.level+1)
+		}
+	}
+}
+
 func TestMarkResultQuotaCooldownOverride(t *testing.T) {
 	retryAfter := 30 * time.Second
 	tests := []struct {
