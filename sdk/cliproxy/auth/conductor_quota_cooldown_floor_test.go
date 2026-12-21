@@ -11,8 +11,8 @@ func TestQuotaCooldownAfterFailureFloor(t *testing.T) {
 	now := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
 
 	next, level := quotaCooldownAfterFailure(QuotaState{}, now, 0)
-	if got := next.Sub(now); got != quotaBackoffBase || level != 1 {
-		t.Fatalf("no floor: cooldown=%v level=%d, want %v level 1", got, level, quotaBackoffBase)
+	if got := next.Sub(now); got != 15*time.Second || level != 1 {
+		t.Fatalf("no floor: cooldown=%v level=%d, want 15s level 1", got, level)
 	}
 
 	next, level = quotaCooldownAfterFailure(QuotaState{}, now, 12*time.Hour)
@@ -33,15 +33,14 @@ func TestMarkResultQuotaCooldownOverride(t *testing.T) {
 		metadata   map[string]any
 		model      string
 		retryAfter *time.Duration
-		wantMin    time.Duration
-		wantMax    time.Duration
+		want       time.Duration
 	}{
-		{name: "default model scope", model: "m", wantMin: quotaBackoffBase - time.Minute, wantMax: quotaBackoffBase + time.Minute},
-		{name: "override model scope", model: "m", metadata: map[string]any{"quota_cooldown_seconds": 43200}, wantMin: 12*time.Hour - time.Minute, wantMax: 12*time.Hour + time.Minute},
-		{name: "override auth scope", metadata: map[string]any{"quota_cooldown_seconds": 43200}, wantMin: 12*time.Hour - time.Minute, wantMax: 12*time.Hour + time.Minute},
-		{name: "override beats short Retry-After", model: "m", retryAfter: &retryAfter, metadata: map[string]any{"quota_cooldown_seconds": 43200}, wantMin: 12*time.Hour - time.Minute, wantMax: 12*time.Hour + time.Minute},
-		{name: "Retry-After kept without override", model: "m", retryAfter: &retryAfter, wantMin: 25 * time.Second, wantMax: time.Minute},
-		{name: "non-positive override ignored", model: "m", metadata: map[string]any{"quota_cooldown_seconds": 0}, wantMin: quotaBackoffBase - time.Minute, wantMax: quotaBackoffBase + time.Minute},
+		{name: "default model scope", model: "m", want: 15 * time.Second},
+		{name: "override model scope", model: "m", metadata: map[string]any{"quota_cooldown_seconds": 43200}, want: 12 * time.Hour},
+		{name: "override auth scope", metadata: map[string]any{"quota_cooldown_seconds": 43200}, want: 12 * time.Hour},
+		{name: "override beats short Retry-After", model: "m", retryAfter: &retryAfter, metadata: map[string]any{"quota_cooldown_seconds": 43200}, want: 12 * time.Hour},
+		{name: "Retry-After kept without override", model: "m", retryAfter: &retryAfter, want: 30 * time.Second},
+		{name: "non-positive override ignored", model: "m", metadata: map[string]any{"quota_cooldown_seconds": 0}, want: 15 * time.Second},
 	}
 
 	for _, tc := range tests {
@@ -60,6 +59,7 @@ func TestMarkResultQuotaCooldownOverride(t *testing.T) {
 				RetryAfter: tc.retryAfter,
 				Error:      &Error{HTTPStatus: http.StatusTooManyRequests, Message: "quota exhausted"},
 			})
+			after := time.Now()
 
 			updated, ok := manager.GetByID(auth.ID)
 			if !ok || updated == nil {
@@ -73,9 +73,8 @@ func TestMarkResultQuotaCooldownOverride(t *testing.T) {
 				}
 				next = state.NextRetryAfter
 			}
-			got := next.Sub(before)
-			if got < tc.wantMin || got > tc.wantMax {
-				t.Fatalf("cooldown = %v, want within [%v, %v]", got, tc.wantMin, tc.wantMax)
+			if next.Before(before.Add(tc.want)) || next.After(after.Add(tc.want)) {
+				t.Fatalf("cooldown deadline = %v, want %v after failure", next, tc.want)
 			}
 		})
 	}

@@ -71,9 +71,9 @@ const (
 	// wasn't updated). Without this guard, the auto-refresh loop can tight-loop and
 	// burn CPU at idle.
 	refreshIneffectiveBackoff = 30 * time.Second
-	quotaBackoffBase          = 5 * time.Minute
+	quotaBackoffBase          = 15 * time.Second
 	quotaBackoffMax           = 24 * time.Hour
-	maxQuotaBackoffLevel      = 9
+	maxQuotaBackoffLevel      = 13
 	minQuotaCooldownFloor     = 10 * time.Second
 
 	transientErrorCooldown = time.Minute

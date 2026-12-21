@@ -2051,6 +2051,7 @@ func TestManager_MarkResult_CloudflareChallenge_On403(t *testing.T) {
 	reg.RegisterClient(auth.ID, "claude", []*registry.ModelInfo{{ID: model}})
 	t.Cleanup(func() { reg.UnregisterClient(auth.ID) })
 
+	before := time.Now()
 	m.MarkResult(context.Background(), Result{
 		AuthID:   auth.ID,
 		Provider: "claude",
@@ -2058,6 +2059,7 @@ func TestManager_MarkResult_CloudflareChallenge_On403(t *testing.T) {
 		Success:  false,
 		Error:    &Error{HTTPStatus: http.StatusForbidden, Message: "cf-mitigated: challenge"},
 	})
+	after := time.Now()
 
 	updated, ok := m.GetByID(auth.ID)
 	if !ok || updated == nil {
@@ -2070,9 +2072,8 @@ func TestManager_MarkResult_CloudflareChallenge_On403(t *testing.T) {
 	if state.NextRetryAfter.IsZero() {
 		t.Fatalf("expected NextRetryAfter to be non-zero for cloudflare challenge")
 	}
-	diff := time.Until(state.NextRetryAfter)
-	if diff < 4*time.Minute || diff > 6*time.Minute {
-		t.Fatalf("expected NextRetryAfter to be ~5 minutes (quotaBackoffBase), got %v", diff)
+	if state.NextRetryAfter.Before(before.Add(15*time.Second)) || state.NextRetryAfter.After(after.Add(15*time.Second)) {
+		t.Fatalf("expected NextRetryAfter 15 seconds after failure, got %v", state.NextRetryAfter)
 	}
 	if state.StatusMessage != "cloudflare challenge" {
 		t.Fatalf("expected StatusMessage to be 'cloudflare challenge', got %s", state.StatusMessage)
