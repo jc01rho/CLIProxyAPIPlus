@@ -1788,6 +1788,7 @@ type MinimaxKey struct {
 	ExcludedModels []string                    `yaml:"excluded-models,omitempty" json:"excluded-models,omitempty"`
 	DisableCooling bool                        `yaml:"disable-cooling,omitempty" json:"disable-cooling,omitempty"`
 	APIKeyEntries  []OpenAICompatibilityAPIKey `yaml:"api-key-entries,omitempty" json:"api-key-entries,omitempty"`
+	ConnectionPool *ProxyConnectionPoolConfig  `yaml:"connection-pool,omitempty" json:"connection-pool,omitempty"`
 	// Weight applies to the single top-level api-key under weighted-round-robin;
 	// grouped credentials carry their own weight in api-key-entries.
 	Weight *int `yaml:"weight,omitempty" json:"weight,omitempty"`

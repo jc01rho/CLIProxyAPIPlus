@@ -552,7 +552,41 @@ func expandV8Groups(groups *yaml.Node, provider string) (*yaml.Node, error) {
 						setYAMLPath(item, field, group.Content[i+1])
 					}
 				}
-				setYAMLPath(item, "api-key-entries", &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Content: []*yaml.Node{deepCopyNode(key)}})
+				nestedKey := deepCopyNode(key)
+				if provider == "minimax" {
+					if comment := yamlPath(key, "comment"); comment == nil || comment.Tag == "!!null" {
+						if groupComment := yamlPath(group, "comment"); groupComment != nil {
+							setYAMLPath(nestedKey, "comment", groupComment)
+						}
+					}
+					if proxy := yamlPath(key, "proxy-url"); proxy == nil || proxy.Tag == "!!null" {
+						if groupProxy := yamlPath(group, "proxy-url"); groupProxy != nil {
+							setYAMLPath(nestedKey, "proxy-url", groupProxy)
+						}
+					}
+					basePool, keyPool := yamlPath(group, "connection-pool"), yamlPath(key, "connection-pool")
+					if keyPool == nil || keyPool.Tag == "!!null" {
+						if basePool != nil {
+							setYAMLPath(nestedKey, "connection-pool", basePool)
+						}
+					} else {
+						setYAMLPath(nestedKey, "connection-pool", mergeConnectionPoolNode(basePool, keyPool))
+					}
+					for i := 0; i < len(key.Content); i += 2 {
+						field, value := key.Content[i].Value, key.Content[i+1]
+						if sharedKeyFields[field] && field != "proxy-url" && field != "connection-pool" {
+							if value.Tag != "!!null" {
+								setYAMLPath(item, field, value)
+							}
+							if field != "comment" {
+								deleteYAMLPath(nestedKey, field)
+							}
+						}
+					}
+					deleteYAMLPath(nestedKey, "auth_index")
+					deleteYAMLPath(nestedKey, "auth-index")
+				}
+				setYAMLPath(item, "api-key-entries", &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Content: []*yaml.Node{nestedKey}})
 				out.Content = append(out.Content, item)
 				continue
 			}
