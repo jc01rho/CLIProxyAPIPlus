@@ -781,7 +781,7 @@ func (s *ConfigSynthesizer) synthesizeMinimaxKeys(ctx *SynthesisContext) []Confi
 			}
 			continue
 		}
-		add(dk.APIKey, dk.ProxyURL, dk.Weight, dk.Comment, nil, -1)
+		add(dk.APIKey, dk.ProxyURL, dk.Weight, dk.Comment, dk.ConnectionPool, -1)
 	}
 	return out
 }

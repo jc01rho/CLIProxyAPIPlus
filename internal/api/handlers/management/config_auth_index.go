@@ -977,7 +977,11 @@ func (h *Handler) minimaxKeysWithAuthIndex() []minimaxKeyWithAuthIndex {
 		prefix := strings.TrimSpace(entry.Prefix)
 		if len(entry.APIKeyEntries) == 0 {
 			if key := strings.TrimSpace(entry.APIKey); key != "" {
-				id, _ := idGen.Next("minimax:apikey", key, baseURL, strings.TrimSpace(entry.ProxyURL), prefix, config.FormatSortedHeaders(headers))
+				idParts := []string{key, baseURL, strings.TrimSpace(entry.ProxyURL), prefix, config.FormatSortedHeaders(headers)}
+				if poolID := config.FormatConnectionPoolDedupID(entry.ConnectionPool); poolID != "" {
+					idParts = append(idParts, poolID)
+				}
+				id, _ := idGen.Next("minimax:apikey", idParts...)
 				response.AuthIndex = liveIndexByID[id]
 			}
 		} else {

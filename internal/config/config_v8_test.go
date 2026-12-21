@@ -398,6 +398,55 @@ func TestV8ForkCredentialGroupsPreserveSharedSettingsAndLegacyKeyEntries(t *test
 	}
 }
 
+func TestV8MinimaxWeightedKeyOverrides(t *testing.T) {
+	raw := []byte(`config-version: 8
+api-keys:
+  minimax:
+    - name: example
+      base-url: https://example.invalid
+      priority: 7
+      prefix: group
+      proxy-url: https://group.example.invalid
+      headers: {X-Group: group}
+      models: [{name: group-model, alias: group-alias}]
+      keys:
+        - api-key: first
+          weight: 0
+          proxy-url: https://key.example.invalid
+          priority: 0
+          headers: {X-Key: key}
+          models: [{name: key-model, alias: key-alias}]
+        - api-key: second
+          weight: 2
+          priority: null
+          headers: null
+          models: null
+`)
+	cfg, err := ParseConfigBytes(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.MinimaxKey) != 2 {
+		t.Fatalf("got %d entries, want 2", len(cfg.MinimaxKey))
+	}
+	first, second := cfg.MinimaxKey[0], cfg.MinimaxKey[1]
+	if first.Priority != 0 || !reflect.DeepEqual(first.Headers, map[string]string{"X-Key": "key"}) || len(first.Models) != 1 || first.Models[0].Name != "key-model" {
+		t.Errorf("weighted key overrides lost: priority=%d headers=%v models=%v", first.Priority, first.Headers, first.Models)
+	}
+	if second.Priority != 7 || !reflect.DeepEqual(second.Headers, map[string]string{"X-Group": "group"}) || len(second.Models) != 1 || second.Models[0].Name != "group-model" {
+		t.Errorf("null overrides did not inherit: priority=%d headers=%v models=%v", second.Priority, second.Headers, second.Models)
+	}
+	if first.BaseURL != "https://example.invalid" || first.Prefix != "group" || len(first.APIKeyEntries) != 1 || first.APIKeyEntries[0].APIKey != "first" || first.APIKeyEntries[0].Weight == nil || *first.APIKeyEntries[0].Weight != 0 || first.APIKeyEntries[0].ProxyURL != "https://key.example.invalid" {
+		t.Error("group fields or nested credential weight/proxy lost")
+	}
+	if len(second.APIKeyEntries) != 1 || second.APIKeyEntries[0].Weight == nil || *second.APIKeyEntries[0].Weight != 2 || second.ProxyURL != "https://group.example.invalid" || second.APIKeyEntries[0].ProxyURL != "https://group.example.invalid" {
+		t.Error("second credential or group proxy lost")
+	}
+	if err = ValidateV8Config(raw); err != nil {
+		t.Fatalf("validate v8 config: %v", err)
+	}
+}
+
 func TestV8ForkSettingsKeepLegacyOnlyLayoutUntilExplicitWrite(t *testing.T) {
 	// Upstream v8.1 persists a missing server.server-id on every load, also into
 	// legacy layouts (TestServerIDPreservesLegacyLayoutAndStream). The fixture

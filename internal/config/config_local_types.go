@@ -390,11 +390,12 @@ func FoldMinimaxLegacyAPIKey(entry *MinimaxKey) {
 			return
 		}
 	}
-	// The folded credential keeps the weight that was set beside the top-level key.
+	// The folded credential keeps the weight and pool set beside the top-level key.
 	entry.APIKeyEntries = append([]OpenAICompatibilityAPIKey{{
-		APIKey:   legacy,
-		Weight:   entry.Weight,
-		ProxyURL: strings.TrimSpace(entry.ProxyURL),
+		APIKey:         legacy,
+		Weight:         entry.Weight,
+		ProxyURL:       strings.TrimSpace(entry.ProxyURL),
+		ConnectionPool: entry.ConnectionPool,
 	}}, entry.APIKeyEntries...)
 	entry.APIKey = ""
 	entry.Weight = nil
