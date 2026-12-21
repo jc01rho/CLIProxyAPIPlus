@@ -3257,7 +3257,14 @@ func (m *Manager) pickNextLegacy(ctx context.Context, provider, model string, op
 			}
 			now = time.Now()
 			m.mu.RLock()
-			_, selectorAuths, errAvailable = m.availableAuthsForSelector(ctx, selector, candidates, provider, model, now, schedulerAcross, opts.Headers)
+			if isWeightedRobin {
+				available, errAvailable = m.availableAuthsForRouteModelForRequest(ctx, candidates, provider, model, now, true, opts.Headers)
+				if errAvailable == nil {
+					selectorAuths = cloneAuthSlice(available)
+				}
+			} else {
+				_, selectorAuths, errAvailable = m.availableAuthsForSelector(ctx, selector, candidates, provider, model, now, schedulerAcross, opts.Headers)
+			}
 			if errAvailable != nil {
 				m.mu.RUnlock()
 				m.warnLogAuthUnavailable(ctx, []string{provider}, model, opts, effectiveTried, errAvailable)
@@ -3919,7 +3926,14 @@ func (m *Manager) pickNextMixedLegacy(ctx context.Context, providers []string, m
 			}
 			now = time.Now()
 			m.mu.RLock()
-			_, selectorAuths, errAvailable = m.availableAuthsForSelector(ctx, selector, candidates, "mixed", model, now, schedulerAcross, opts.Headers)
+			if weightedRobin {
+				available, errAvailable = m.availableAuthsForRouteModelForRequest(ctx, candidates, "mixed", model, now, true, opts.Headers)
+				if errAvailable == nil {
+					selectorAuths = cloneAuthSlice(available)
+				}
+			} else {
+				_, selectorAuths, errAvailable = m.availableAuthsForSelector(ctx, selector, candidates, "mixed", model, now, schedulerAcross, opts.Headers)
+			}
 			if errAvailable != nil {
 				m.mu.RUnlock()
 				m.warnLogAuthUnavailable(ctx, providers, model, opts, effectiveTried, errAvailable)
