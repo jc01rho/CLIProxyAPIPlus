@@ -10,6 +10,7 @@ import (
 	"net/http"
 	neturl "net/url"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -75,32 +76,64 @@ var codexBodyKeyOrder = []string{
 
 // orderCodexBody reorders top-level JSON keys to match codexBodyKeyOrder,
 // appending any keys not in the canonical list afterwards (in their original
-// order). Mirrors orderCodexBody() in cortexkit/openai-auth.
+// order). Mirrors orderCodexBody() in cortexkit/openai-auth. A body already in
+// order is returned as is; otherwise it is copied exactly once.
 func orderCodexBody(body []byte) []byte {
 	if len(body) == 0 || !ojson.ValidBytes(body) {
 		return body
 	}
-	root := ojson.ParseBytes(body)
+	root := util.ParseGJSONBytesNoCopy(body)
 	if !root.IsObject() {
 		return body
 	}
 
-	ordered := []byte("{}")
-	seen := make(map[string]bool, len(codexBodyKeyOrder))
-	for _, key := range codexBodyKeyOrder {
-		if v := root.Get(key); v.Exists() {
-			ordered, _ = ojson.SetRawBytes(ordered, key, []byte(v.Raw))
-			seen[key] = true
-		}
+	type member struct {
+		rank     int
+		key      string
+		rawKey   string
+		rawValue string
 	}
+	members := make([]member, 0, len(codexBodyKeyOrder))
+	inOrder := true
 	root.ForEach(func(k, v ojson.Result) bool {
 		key := k.String()
-		if !seen[key] {
-			ordered, _ = ojson.SetRawBytes(ordered, key, []byte(v.Raw))
+		rank := slices.Index(codexBodyKeyOrder, key)
+		if rank < 0 {
+			rank = len(codexBodyKeyOrder)
 		}
+		for i := range members {
+			if members[i].key != key {
+				continue
+			}
+			// Canonical keys keep the first duplicate, other keys the last one.
+			inOrder = false
+			if rank == len(codexBodyKeyOrder) {
+				members[i].rawValue = v.Raw
+			}
+			return true
+		}
+		if len(members) > 0 && members[len(members)-1].rank > rank {
+			inOrder = false
+		}
+		members = append(members, member{rank: rank, key: key, rawKey: k.Raw, rawValue: v.Raw})
 		return true
 	})
-	return ordered
+	if inOrder {
+		return body
+	}
+	slices.SortStableFunc(members, func(a, b member) int { return a.rank - b.rank })
+
+	ordered := make([]byte, 0, len(body))
+	ordered = append(ordered, '{')
+	for i, m := range members {
+		if i > 0 {
+			ordered = append(ordered, ',')
+		}
+		ordered = append(ordered, m.rawKey...)
+		ordered = append(ordered, ':')
+		ordered = append(ordered, m.rawValue...)
+	}
+	return append(ordered, '}')
 }
 
 func translateCodexRequestPair(from, to sdktranslator.Format, model string, originalPayload, payload []byte, stream bool, preserveEmptyThinkingBlocks ...bool) ([]byte, []byte) {

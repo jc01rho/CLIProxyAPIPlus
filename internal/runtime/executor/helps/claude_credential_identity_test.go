@@ -314,11 +314,11 @@ func TestApplyClaudeCredentialMetadataUsesLastDuplicateIdentityContainer(t *test
 		},
 		{
 			name: "duplicate top-level metadata",
-			body: `{"messages":[],"metadata":{"user_id":"{\"source\":\"first\"}"},"metadata":{"user_id":"{\"source\":\"last\"}"}}`,
+			body: `{"messages":[],"metadata":{"user_id":"{\"parent_session_id\":\"first\"}"},"metadata":{"user_id":"{\"parent_session_id\":\"last\"}"}}`,
 		},
 		{
 			name: "duplicate metadata user ID",
-			body: `{"messages":[],"metadata":{"user_id":"{\"source\":\"first\"}","user_id":"{\"source\":\"last\"}"}}`,
+			body: `{"messages":[],"metadata":{"user_id":"{\"parent_session_id\":\"first\"}","user_id":"{\"parent_session_id\":\"last\"}"}}`,
 		},
 		{
 			name: "duplicate encoded account UUID",
@@ -350,8 +350,8 @@ func TestApplyClaudeCredentialMetadataUsesLastDuplicateIdentityContainer(t *test
 				if got := ojson.Get(userID, "account_uuid").String(); got != auth.Metadata["account_uuid"] {
 					t.Fatalf("account_uuid = %q, want credential UUID", got)
 				}
-			} else if got := ojson.Get(userID, "source").String(); got != "last" {
-				t.Fatalf("source = %q, want last duplicate value", got)
+			} else if got := ojson.Get(userID, "parent_session_id").String(); got != "last" {
+				t.Fatalf("parent_session_id = %q, want last duplicate value", got)
 			}
 
 			doc := ojson.NewDoc([]byte(test.body))
@@ -441,7 +441,7 @@ func TestApplyClaudeCredentialMetadataDocMutatesInPlace(t *testing.T) {
 	})
 
 	t.Run("remaining duplicate metadata on split tree uses last value", func(t *testing.T) {
-		dupDoc := ojson.NewDoc([]byte(`{"metadata":{"user_id":"{\"extra\":\"a\"}"},"metadata":{"user_id":"{\"extra\":\"b\"}"}}`))
+		dupDoc := ojson.NewDoc([]byte(`{"metadata":{"user_id":"{\"parent_session_id\":\"a\"}"},"metadata":{"user_id":"{\"parent_session_id\":\"b\"}"}}`))
 		if errSet := dupDoc.Set("model", "claude-3"); errSet != nil {
 			t.Fatalf("Set(model): %v", errSet)
 		}
@@ -449,8 +449,8 @@ func TestApplyClaudeCredentialMetadataDocMutatesInPlace(t *testing.T) {
 			t.Fatalf("ApplyClaudeCredentialMetadataDoc() error = %v, want last duplicate value", errApply)
 		}
 		userID := ojson.GetBytesNoCopy(dupDoc.Bytes(), "metadata.user_id").String()
-		if got := ojson.Get(userID, "extra").String(); got != "b" {
-			t.Fatalf("metadata.user_id extra = %q, want b (last duplicate): %s", got, dupDoc.Bytes())
+		if got := ojson.Get(userID, "parent_session_id").String(); got != "b" {
+			t.Fatalf("metadata.user_id parent_session_id = %q, want b (last duplicate): %s", got, dupDoc.Bytes())
 		}
 	})
 

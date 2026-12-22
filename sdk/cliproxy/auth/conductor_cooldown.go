@@ -1841,6 +1841,7 @@ func (m *Manager) ResetQuota(ctx context.Context, authID string) (*Auth, []strin
 			models = append(models, key)
 		}
 	}
+	sort.Strings(models)
 	if clearCooldownStateForAuth(auth, now) {
 		if len(models) == 0 {
 			models = append(models, registeredModels...)

@@ -84,7 +84,8 @@ func TestFrameCodexWebsocketRequestBodyNormalizesNonCanonicalType(t *testing.T) 
 		{
 			name: "missing_type",
 			body: []byte(`{"model":"gpt-5.4","input":[]}`),
-			want: []byte(`{"model":"gpt-5.4","input":[],"type":"response.create"}`),
+			// The fork orders newly framed bodies by codexBodyKeyOrder, so type comes first.
+			want: []byte(`{"type":"response.create","model":"gpt-5.4","input":[]}`),
 		},
 		{
 			name: "other_event_type",
@@ -109,12 +110,13 @@ func TestFrameCodexWebsocketRequestBodyNormalizesNonCanonicalType(t *testing.T) 
 		{
 			name: "nested_type_only",
 			body: []byte(`{"model":"gpt-5.4","input":[{"type":"response.create"}]}`),
-			want: []byte(`{"model":"gpt-5.4","input":[{"type":"response.create"}],"type":"response.create"}`),
+			want: []byte(`{"type":"response.create","model":"gpt-5.4","input":[{"type":"response.create"}]}`),
 		},
 		{
 			name: "duplicate_first_non_canonical",
 			body: []byte(`{"type":"response.append","type":"response.create","model":"gpt-5.4"}`),
-			want: []byte(`{"type":"response.create","type":"response.create","model":"gpt-5.4"}`),
+			// Canonical ordering also drops duplicate top-level keys.
+			want: []byte(`{"type":"response.create","model":"gpt-5.4"}`),
 		},
 		{
 			name: "json_array",

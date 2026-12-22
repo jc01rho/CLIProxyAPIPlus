@@ -171,7 +171,7 @@ func (l *FileRequestLogger) LogRequestInput(input NonStreamingLogInput) error {
 		}
 	}
 
-	if input.Force && !l.enabled {
+	if input.Force {
 		if errCleanup := l.cleanupOldErrorLogs(); errCleanup != nil {
 			log.WithError(errCleanup).Warn("failed to clean up old error logs")
 		}

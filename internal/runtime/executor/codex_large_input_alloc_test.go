@@ -352,7 +352,8 @@ func newCodexMockSSEServer(captureBody func([]byte)) *httptest.Server {
 
 func TestCodexResponsesSingleSerializationAvoidsDoubleImageCopy(t *testing.T) {
 	const imageBytes = 4 << 20
-	const maxSingleSerializationBytes = 6 << 20
+	// One full-body serialization plus the fork's single-copy canonical key ordering (orderCodexBody).
+	const maxSingleSerializationBytes = 10 << 20
 
 	drainStream := func(t *testing.T, res *cliproxyexecutor.StreamResult) {
 		t.Helper()

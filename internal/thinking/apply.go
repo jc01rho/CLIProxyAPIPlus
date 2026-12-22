@@ -29,6 +29,7 @@ var nativeProviderAppliers = map[string]ProviderApplier{
 	"openai":      nil,
 	"codex":       nil,
 	"antigravity": nil,
+	"gemini-cli":  nil,
 	"kimi":        nil,
 	"kimi-ai":     nil,
 	"kimi.ai":     nil,
@@ -870,7 +871,7 @@ func extractThinkingConfigFromGetter(get func(string) ojson.Result, provider str
 	switch provider {
 	case "claude":
 		return extractClaudeConfigFromGetter(get)
-	case "gemini", "antigravity":
+	case "gemini", "antigravity", "gemini-cli":
 		return extractGeminiConfigFromGetter(get, provider)
 	case "interactions":
 		return extractInteractionsConfigFromGetter(get)
