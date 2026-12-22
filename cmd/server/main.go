@@ -1205,7 +1205,7 @@ func registerServerFlags(fs *flag.FlagSet, opts *serverFlagPointers) {
 	fs.BoolVar(opts.codexDeviceLogin, "codex-device-login", false, "Login to Codex using device code flow")
 	fs.BoolVar(opts.claudeLogin, "claude-login", false, "Login to Claude using OAuth")
 	fs.BoolVar(opts.noBrowser, "no-browser", false, "Don't open browser automatically for OAuth")
-	fs.IntVar(opts.oauthCallbackPort, "oauth-callback-port", 0, "Override OAuth callback port (defaults to provider-specific port)")
+	fs.IntVar(opts.oauthCallbackPort, "oauth-callback-port", 0, "Override OAuth callback port (defaults to provider-specific port; ignored for antigravity, which requires the Google-registered port 51121)")
 	fs.StringVar(opts.loginProxyURL, "login-proxy", "", "Proxy URL used for the OAuth login flow and saved as the new credential's proxy_url (http, https, socks5, socks5h)")
 	fs.BoolVar(opts.antigravityLogin, "antigravity-login", false, "Login to Antigravity using OAuth")
 	fs.BoolVar(opts.kimiLogin, "kimi-login", false, "Login to Kimi (.com) using OAuth")
@@ -1232,7 +1232,7 @@ func registerServerFlags(fs *flag.FlagSet, opts *serverFlagPointers) {
 	fs.BoolVar(opts.tuiMode, "tui", false, "Start with terminal management UI")
 	fs.BoolVar(opts.standalone, "standalone", false, "In TUI mode, start an embedded local server")
 	fs.StringVar(opts.managementBaseURL, "management-base-url", "", "Base URL of remote management API for TUI client mode (e.g. https://proxy.example.com)")
-	fs.BoolVar(opts.localModel, "local-model", false, "Use embedded model catalogs unless models.catalog, models.codex-catalog, or models.devin-catalog explicitly overrides the source")
+	fs.BoolVar(opts.localModel, "local-model", false, "Use embedded model catalogs unless models.catalog, models.codex-catalog, or models.devin-catalog explicitly overrides the source; still fetch models.dev limits on each server start")
 	// Fork-only flags.
 	fs.BoolVar(opts.login, "login", false, "Login Google Account")
 	fs.BoolVar(opts.kiloLogin, "kilo-login", false, "Login to Kilo AI using device flow")

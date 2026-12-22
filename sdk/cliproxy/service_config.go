@@ -93,11 +93,6 @@ func normalizedRoutingRuntimeState(cfg *config.Config) routingRuntimeState {
 
 	if strategy, ok := config.NormalizeRoutingStrategy(cfg.Routing.Strategy); ok {
 		state.strategy = strategy
-	} else {
-		switch strings.ToLower(strings.TrimSpace(cfg.Routing.Strategy)) {
-		case "weight-robin", "weightrobin", "wr":
-			state.strategy = "weight-robin"
-		}
 	}
 	state.sessionAffinity = cfg.Routing.SessionAffinity
 	if ttl := strings.TrimSpace(cfg.Routing.SessionAffinityTTL); ttl != "" {

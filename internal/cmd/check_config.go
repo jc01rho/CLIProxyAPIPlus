@@ -503,7 +503,7 @@ func normalizeCheckRoutingStrategy(raw string) (string, error) {
 	if strategy, ok := config.NormalizeRoutingStrategy(raw); ok {
 		return strategy, nil
 	}
-	return "", fmt.Errorf("invalid routing.strategy (supported: round-robin, weighted-round-robin, fill-first)")
+	return "", fmt.Errorf("invalid routing.strategy (supported: round-robin, weighted-round-robin, fill-first, weight-robin)")
 }
 
 func validateProxySetting(raw string) error {

@@ -1003,6 +1003,7 @@ upstream:
 #         - api-key: "sk-atSM..." # use the official claude API key, no need to set the base url
 #     - name: claude-2
 #       prefix: "test" # optional: require calls like "test/claude-sonnet-latest" to target this credential
+#       account-id: "team-a" # optional logical account identifier propagated to usage records and request events; also accepted per key under keys
 #       disable-cooling: false # optional override: true disables cooling, false enables it; omit to inherit global
 #       request-retry: 3 # optional per-auth override; 0 disables additional rounds; omit or set < 0 to inherit global
 #       quota-cooldown-seconds: 43200 # optional minimum cooldown after a quota (429) failure, applied from the first failure (43200 = 12h); omit or 0 keeps the default 15s exponential backoff

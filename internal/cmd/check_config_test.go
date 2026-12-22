@@ -272,6 +272,9 @@ func TestCheckConfigSupportsAllRoutingStrategyAliases(t *testing.T) {
 		{raw: "fill-first", want: "fill-first"},
 		{raw: "fillfirst", want: "fill-first"},
 		{raw: "ff", want: "fill-first"},
+		{raw: "weight-robin", want: "weight-robin"},
+		{raw: "weightrobin", want: "weight-robin"},
+		{raw: "wr", want: "weight-robin"},
 	}
 
 	for _, tc := range cases {

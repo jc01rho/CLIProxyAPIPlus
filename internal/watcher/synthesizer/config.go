@@ -194,7 +194,6 @@ func (s *ConfigSynthesizer) synthesizeGeminiKeyEntries(ctx *SynthesisContext, en
 		}
 		credentials.ApplyAccountID(entry.AccountID, attrs)
 		credentials.ApplyWeight(entry.Weight, attrs)
-		addWeightToAttrs(entry.Weight, attrs)
 		if entry.BillingClass != "" {
 			attrs["billing_class"] = string(entry.BillingClass)
 		}
@@ -269,7 +268,6 @@ func (s *ConfigSynthesizer) synthesizeClaudeKeys(ctx *SynthesisContext) []Config
 		}
 		credentials.ApplyAccountID(ck.AccountID, attrs)
 		credentials.ApplyWeight(ck.Weight, attrs)
-		addWeightToAttrs(ck.Weight, attrs)
 		if ck.BillingClass != "" {
 			attrs["billing_class"] = string(ck.BillingClass)
 		}
@@ -360,7 +358,6 @@ func (s *ConfigSynthesizer) synthesizeCodexStyleKeys(ctx *SynthesisContext, entr
 		}
 		credentials.ApplyAccountID(entry.AccountID, attrs)
 		credentials.ApplyWeight(entry.Weight, attrs)
-		addWeightToAttrs(entry.Weight, attrs)
 		if entry.BillingClass != "" {
 			attrs["billing_class"] = string(entry.BillingClass)
 		}
@@ -1000,7 +997,6 @@ func (s *ConfigSynthesizer) synthesizeOpenAICompat(ctx *SynthesisContext) []Conf
 			}
 			credentials.ApplyAccountID(accountID, attrs)
 			credentials.ApplyWeight(entry.Weight, attrs)
-			addWeightToAttrs(entry.Weight, attrs)
 			if compat.BillingClass != "" {
 				attrs["billing_class"] = string(compat.BillingClass)
 			}
@@ -1117,7 +1113,6 @@ func (s *ConfigSynthesizer) synthesizeVertexCompat(ctx *SynthesisContext) []Conf
 		}
 		credentials.ApplyAccountID(compat.AccountID, attrs)
 		credentials.ApplyWeight(compat.Weight, attrs)
-		addWeightToAttrs(compat.Weight, attrs)
 		if compat.BillingClass != "" {
 			attrs["billing_class"] = string(compat.BillingClass)
 		}

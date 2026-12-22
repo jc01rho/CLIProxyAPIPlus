@@ -568,7 +568,7 @@ func applyThinkingDocCore(ctx context.Context, doc *ojson.Doc, docValid bool, in
 	}
 
 	// 5. Validate and normalize configuration
-	validated, err := ValidateConfig(config, modelInfo, fromFormat, providerFormat, suffixResult.HasSuffix)
+	validated, err := ValidateConfigWithContext(ctx, config, modelInfo, fromFormat, providerFormat, suffixResult.HasSuffix)
 	if err != nil {
 		log.WithFields(log.Fields{
 			"provider": providerFormat,
@@ -797,9 +797,13 @@ func applyUserDefinedModelDocWithItems(doc *ojson.Doc, docValid bool, inputItems
 			}
 		}
 		config = normalizeUserDefinedConfig(config, modelInfo, fromFormat, toFormat)
-		if config.Mode == ModeLevel && modelInfo != nil && modelInfo.Thinking != nil && len(modelInfo.Thinking.Levels) > 0 {
-			config.Level = ClampLevel(config.Level, modelInfo, toFormat)
-		}
+	}
+	// Clamp level-mode configs to the model's declared supported levels. The
+	// user-defined path skips ValidateConfig, so an unsupported level (e.g.
+	// "xhigh" on a low/medium/high model like minimax-m3) would otherwise reach
+	// the upstream verbatim and be rejected as an invalid reasoning enum.
+	if config.Mode == ModeLevel && modelInfo != nil && modelInfo.Thinking != nil && len(modelInfo.Thinking.Levels) > 0 {
+		config.Level = ClampLevel(config.Level, modelInfo, toFormat)
 	}
 	log.WithFields(log.Fields{
 		"provider": providerKey,
