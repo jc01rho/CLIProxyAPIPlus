@@ -1003,14 +1003,13 @@ func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStream(ctx context.Contex
 		translateOriginalPayload = originalPayload
 	}
 	targetModel := resolveResponsesSignatureTargetModel(baseModel, req, opts)
-	originalTranslated, body, updatesChanged, err := translateCodexRequestPairWithUpdateIntentContext(ctx, from, to, targetModel, translateOriginalPayload, req.Payload, true, isCompat)
+	originalTranslated, doc, inputItems, updatesChanged, err := translateCodexRequestPairDocWithUpdateIntentContext(ctx, from, to, targetModel, translateOriginalPayload, req.Payload, true, isCompat)
 	if err != nil {
 		return nil, err
 	}
 	if hasPayloadRules {
 		originalTranslated = helps.SetStringIfDifferent(originalTranslated, "model", baseModel)
 	}
-	doc := ojson.NewDoc(body)
 	if shouldPreserveFullCodexOpenAIInclude(ctx, auth, baseURL, opts.Headers) {
 		if hasPayloadRules {
 			originalTranslated = helps.PreserveCodexOpenAIResponsesInclude(originalTranslated, originalPayload, from)
@@ -1021,12 +1020,13 @@ func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStream(ctx context.Contex
 		if hasPayloadRules {
 			originalTranslated = helps.NormalizeCodexInputAudio(originalTranslated)
 		}
-		helps.NormalizeCodexInputAudioDoc(doc)
+		inputItems, _ = helps.NormalizeCodexInputAudioDocWithItems(doc, inputItems)
 	}
 	applyCodexOutputBudgetDoc(ctx, auth, opts.Headers, baseURL, doc)
 	helps.SetStringIfDifferentDoc(doc, "model", baseModel)
 
-	if err = helps.ApplyRequestThinkingWithContextDoc(ctx, doc, req, opts, from.String(), to.String(), e.Identifier(), updatesChanged); err != nil {
+	persistent, inputItems, err := helps.ApplyCodexRequestThinkingDocWithItems(ctx, doc, inputItems, req, opts, to, codexTargetsChatGPTBackend(ctx, auth, baseURL, opts.Headers), updatesChanged)
+	if err != nil {
 		return nil, err
 	}
 
@@ -1042,7 +1042,7 @@ func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStream(ctx context.Contex
 	if !cliproxyexecutor.DownstreamWebsocket(ctx) && codexHTTPToWebsocketsEnabled(auth) {
 		normalizeCodexHTTPOptionsDoc(doc, true)
 	}
-	ensureWebSearchToolForHistoryDoc(doc, opts.Headers)
+	inputItems, _ = ensureWebSearchToolForHistoryDocWithItems(doc, inputItems, opts.Headers)
 	// Do not let a built-in empty default become caller-provided on the next turn.
 	hadUnconfiguredInstructions := doc.Get("instructions").Exists()
 	if !useSIWC {
@@ -1055,9 +1055,9 @@ func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStream(ctx context.Contex
 			if strings.TrimSpace(checkModel) == "" {
 				checkModel = baseModel
 			}
-			ensureImageGenerationToolDoc(doc, checkModel, auth, opts.Headers)
+			ensureImageGenerationToolDocWithItems(doc, inputItems, checkModel, auth, opts.Headers)
 			if !codexAuthUsesAPIKey(auth) {
-				normalizeCodexImageGenerationToolsDoc(doc)
+				inputItems, _ = normalizeCodexImageGenerationToolsDocWithItems(doc, inputItems)
 			}
 		}
 	} else {
@@ -1065,13 +1065,17 @@ func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStream(ctx context.Contex
 	}
 	normalizeCodexWebsocketParallelToolCallsDoc(doc, opts.Headers)
 	helps.NormalizeCodexToolSchemasDoc(doc)
-	multiAgentV2Conflict := helps.HasCodexMultiAgentV2NamespaceConflictDoc(doc)
-	optimizeMultiAgentV2 := helps.OptimizeCodexMultiAgentV2RequestForAuthDoc(doc, ctx, opts.Headers, e.cfg, auth, isCompat)
-	replayScope, _, errReplay := applyCodexReasoningReplayCacheRequiredDoc(ctx, from, req, opts, doc)
+	multiAgentV2Conflict := helps.HasCodexMultiAgentV2NamespaceConflictDocWithItems(doc, inputItems)
+	inputItems, optimizeMultiAgentV2 := helps.OptimizeCodexMultiAgentV2RequestForAuthDocWithItems(doc, inputItems, ctx, opts.Headers, e.cfg, auth, isCompat)
+	replayScope, replayChanged, errReplay := applyCodexReasoningReplayCacheRequiredDocWithItems(ctx, from, req, opts, doc, inputItems)
 	if errReplay != nil {
 		return nil, errReplay
 	}
-	inputItems, _ := sanitizeOpenAIResponsesReasoningEncryptedContentWithCompatModelAndBaseURLItemsDoc(ctx, "codex websockets executor", doc, isCompat, targetModel, baseURL)
+	if replayChanged {
+		inputItems = nil
+	}
+	replayScope.persistent = persistent
+	inputItems, _ = sanitizeOpenAIResponsesReasoningEncryptedContentWithCompatModelAndBaseURLItemsDocWithItems(ctx, "codex websockets executor", doc, inputItems, isCompat, targetModel, baseURL)
 
 	httpURL := strings.TrimSuffix(baseURL, "/") + "/responses"
 	wsURL, err := buildCodexResponsesWebsocketURL(httpURL)
@@ -1083,10 +1087,14 @@ func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStream(ctx context.Contex
 	if errPromptCache != nil {
 		return nil, errPromptCache
 	}
+	var idsChanged bool
 	if inputItems != nil {
-		helps.SanitizeCodexInputItemIDsDocWithItems(doc, inputItems)
+		idsChanged = helps.SanitizeCodexInputItemIDsDocWithItems(doc, inputItems)
 	} else {
-		helps.SanitizeCodexInputItemIDsDoc(doc)
+		idsChanged = helps.SanitizeCodexInputItemIDsDoc(doc)
+	}
+	if idsChanged {
+		inputItems = nil
 	}
 	// Retain explicit clearing intent before SIWC removes empty instructions.
 	// The outbound body still follows SIWC cleanup; only inheritance keeps the value.
@@ -1095,7 +1103,7 @@ func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStream(ctx context.Contex
 		unconfiguredInstructions = strings.Clone(doc.Get("instructions").Raw)
 	}
 	if useSIWC {
-		applyCodexSIWCWebsocketBodyRulesDoc(doc, hasExplicitInstructions, cliproxyexecutor.Options{KeepTopLevelEffort: thinking.HasThinkingSuffix(req.Model)})
+		inputItems, _ = applyCodexSIWCWebsocketBodyRulesDocWithItems(doc, inputItems, hasExplicitInstructions, cliproxyexecutor.Options{KeepTopLevelEffort: thinking.HasThinkingSuffix(req.Model)})
 	}
 	var sess *codexWebsocketSession
 	if len(sessions) > 0 {
@@ -1105,8 +1113,11 @@ func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStream(ctx context.Contex
 	if errSession != nil {
 		return nil, errSession
 	}
+	if err = persistent.Apply(ctx, doc, req, opts, false); err != nil {
+		return nil, err
+	}
 	helps.FinalizePayloadDoc(ctx, doc)
-	body = doc.Bytes()
+	body := doc.Bytes()
 	if errMarker := helps.ValidateCodexSessionInstructionMarker(body, from); errMarker != nil {
 		return nil, errMarker
 	}

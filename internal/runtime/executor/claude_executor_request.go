@@ -1947,7 +1947,7 @@ func applyClaudeHeadersWithDeviceProfile(
 	identityHeader("Anthropic-Version", "2023-06-01")
 	identityHeader("Anthropic-Dangerous-Direct-Browser-Access", "true")
 	identityHeader("X-App", "cli")
-	// Values below match Claude Code 2.1.280 / @anthropic-ai/sdk 0.112.1.
+	// Values below match Claude Code 2.1.351 / @anthropic-ai/sdk 0.128.0.
 	identityHeader("X-Stainless-Retry-Count", "0")
 	identityHeader("X-Stainless-Runtime", "node")
 	identityHeader("X-Stainless-Lang", "js")
@@ -2016,7 +2016,7 @@ func applyClaudeHeadersWithDeviceProfile(
 			}
 		}
 	}
-	// Claude Code 2.1.302 labels each main-thread Messages request with
+	// Claude Code 2.1.351 labels each main-thread Messages request with
 	// X-Claude-Code-Request-Class "main" and repeats the billing block's
 	// cc_prompt_id in X-Claude-Code-Prompt-Id. Count-token, quota-probe and helper
 	// requests carry neither header (as upstream), and a subagent turn is never

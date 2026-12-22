@@ -140,12 +140,7 @@ func TestClaudeExecutorContinuityAdvancesRequestIDAndPromptIDInBillingHeader(t *
 			claudeauth.ClaudeDeviceIDsMetadataKey: deviceIDs,
 		},
 	}
-	// Exercise the 2.1.258 continuity protocol without changing the fork's default version.
-	executor := NewClaudeExecutor(&config.Config{
-		ClaudeHeaderDefaults: config.ClaudeHeaderDefaults{
-			UserAgent: "claude-cli/2.1.258 (external, cli)",
-		},
-	})
+	executor := NewClaudeExecutor(&config.Config{})
 	options := cliproxyexecutor.Options{
 		SourceFormat: sdktranslator.FormatClaude,
 		Metadata:     map[string]any{cliproxyexecutor.ExecutionSessionMetadataKey: "continuity-conv-" + testID},
@@ -198,7 +193,7 @@ func TestClaudeExecutorContinuityAdvancesRequestIDAndPromptIDInBillingHeader(t *
 
 	// Verify Turn 1:
 	h1 := capturedBillingHeaders[0]
-	if !strings.Contains(h1, "cc_version=2.1.258.") || !strings.Contains(h1, "cc_entrypoint=cli;") || !strings.Contains(h1, "cch=") {
+	if !strings.Contains(h1, "cc_version=2.1.351.") || !strings.Contains(h1, "cc_entrypoint=cli;") || !strings.Contains(h1, "cch=") {
 		t.Fatalf("h1 invalid: %s", h1)
 	}
 	if strings.Contains(h1, "cc_prev_req=") {
@@ -240,10 +235,8 @@ func TestClaudeExecutorContinuityAdvancesRequestIDAndPromptIDInBillingHeader(t *
 
 	// Verify Turn 4 (subagent):
 	hSubagent := capturedBillingHeaders[4]
-	// The reference billing block never carries cc_is_subagent (anthropic-auth
-	// cch.ts buildBillingHeaderValue), so a subagent is told apart by headers only.
-	if strings.Contains(hSubagent, "cc_is_subagent=") {
-		t.Fatalf("hSubagent must not contain cc_is_subagent, got: %s", hSubagent)
+	if !strings.Contains(hSubagent, "cc_is_subagent=true;") {
+		t.Fatalf("hSubagent must contain cc_is_subagent=true;, got: %s", hSubagent)
 	}
 	if !strings.Contains(hSubagent, "cc_prompt_id=") {
 		t.Fatalf("hSubagent must contain cc_prompt_id: %s", hSubagent)

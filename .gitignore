@@ -32,6 +32,7 @@ auths/*
 # Documentation
 docs/*
 !docs/keeper-export.md
+!docs/codex-persistent.md
 !docs/management-api-v8.md
 !docs/kiro-login.md
 !docs/websocket-tunnel.md

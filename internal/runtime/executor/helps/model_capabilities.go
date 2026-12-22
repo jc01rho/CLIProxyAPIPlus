@@ -96,6 +96,62 @@ func ApplyRequestThinkingWithModelInfoDoc(doc *ojson.Doc, req cliproxyexecutor.R
 	return ApplyRequestThinkingWithModelInfoContextDoc(context.Background(), doc, req, opts, fromFormat, toFormat, provider, fallbackModelInfo, normalizedUpdatesChanged...)
 }
 
+// ApplyRequestThinkingDocWithInputItems applies request thinking onto doc in place
+// while reusing a caller-supplied input items slice.
+func ApplyRequestThinkingDocWithInputItems(doc *ojson.Doc, inputItems []ojson.Result, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, fromFormat, toFormat, providerKey string, PreserveConfigurationUpdates ...bool) ([]ojson.Result, error) {
+	return ApplyRequestThinkingWithModelInfoDocWithInputItems(doc, inputItems, req, opts, fromFormat, toFormat, providerKey, nil, PreserveConfigurationUpdates...)
+}
+
+// ApplyRequestThinkingWithContextDocWithInputItems is the request-context variant
+// of ApplyRequestThinkingDocWithInputItems.
+func ApplyRequestThinkingWithContextDocWithInputItems(ctx context.Context, doc *ojson.Doc, inputItems []ojson.Result, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, fromFormat, toFormat, provider string, normalizedUpdatesChanged ...bool) ([]ojson.Result, error) {
+	return ApplyRequestThinkingWithModelInfoContextDocWithInputItems(ctx, doc, inputItems, req, opts, fromFormat, toFormat, provider, nil, normalizedUpdatesChanged...)
+}
+
+// ApplyRequestThinkingWithModelInfoDocWithInputItems applies request thinking onto
+// doc in place while reusing inputItems to avoid re-materializing doc's input array.
+func ApplyRequestThinkingWithModelInfoDocWithInputItems(doc *ojson.Doc, inputItems []ojson.Result, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, fromFormat, toFormat, provider string, fallbackModelInfo *registry.ModelInfo, normalizedUpdatesChanged ...bool) ([]ojson.Result, error) {
+	return ApplyRequestThinkingWithModelInfoContextDocWithInputItems(context.Background(), doc, inputItems, req, opts, fromFormat, toFormat, provider, fallbackModelInfo, normalizedUpdatesChanged...)
+}
+
+// ApplyRequestThinkingWithModelInfoContextDocWithInputItems combines request-log
+// metadata with inputItems reuse while applying request thinking onto doc in place.
+func ApplyRequestThinkingWithModelInfoContextDocWithInputItems(ctx context.Context, doc *ojson.Doc, inputItems []ojson.Result, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, fromFormat, toFormat, provider string, fallbackModelInfo *registry.ModelInfo, normalizedUpdatesChanged ...bool) ([]ojson.Result, error) {
+	if doc == nil {
+		return inputItems, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx = thinking.WithRequestLogMetadata(
+		ctx,
+		internallogging.GetRequestID(ctx),
+		internallogging.GetClientRequestMetadata(ctx).APIKey,
+	)
+	originalSource := opts.OriginalRequest
+	if len(originalSource) == 0 {
+		originalSource = req.Payload
+	}
+	source := req.Payload
+	if len(source) == 0 {
+		source = opts.OriginalRequest
+	}
+	summaryConfig := translatedRequestSummaryConfigDoc(sdktranslator.Default(), doc, req.Payload, originalSource, req.Model, fromFormat, toFormat)
+	var err error
+	if modelInfo, ok := cliproxyauth.ResolvedModelInfo(req); ok {
+		inputItems, err = thinking.ApplyThinkingWithModelInfoAndSummaryContextDocWithInputItems(ctx, doc, inputItems, source, req.Model, fromFormat, toFormat, provider, modelInfo, summaryConfig, normalizedUpdatesChanged...)
+	} else {
+		inputItems, err = thinking.ApplyThinkingWithFallbackModelInfoAndSummaryContextDocWithInputItems(ctx, doc, inputItems, source, req.Model, fromFormat, toFormat, provider, fallbackModelInfo, summaryConfig, normalizedUpdatesChanged...)
+	}
+	if err != nil {
+		return inputItems, err
+	}
+	if shouldReconcileClaudeOpenAICompatToolCallReasoning(req, fromFormat, toFormat) {
+		reconcileClaudeOpenAICompatToolCallReasoningDoc(doc)
+	}
+	return inputItems, nil
+}
+
 // ApplyRequestThinkingWithModelInfoContextDoc combines request-log metadata with
 // the fallback model definition and applies request thinking onto doc in place.
 func ApplyRequestThinkingWithModelInfoContextDoc(ctx context.Context, doc *ojson.Doc, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, fromFormat, toFormat, provider string, fallbackModelInfo *registry.ModelInfo, normalizedUpdatesChanged ...bool) error {

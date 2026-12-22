@@ -2,16 +2,42 @@ package responses
 
 import (
 	"bytes"
+	"context"
 	"strconv"
 	"strings"
 
 	"github.com/MoeForge/moego/ojson"
 	translatorcommon "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/common"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
+	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 	log "github.com/sirupsen/logrus"
 )
 
-func ConvertOpenAIResponsesRequestToCodex(modelName string, inputRawJSON []byte, _ bool) ([]byte, error) {
+func ConvertOpenAIResponsesRequestToCodex(modelName string, inputRawJSON []byte, stream bool) ([]byte, error) {
+	doc, _, errConvert := convertOpenAIResponsesRequestToCodexDoc(modelName, inputRawJSON, stream)
+	if errConvert != nil || doc == nil {
+		return inputRawJSON, errConvert
+	}
+	return doc.Bytes(), nil
+}
+
+// ConvertOpenAIResponsesRequestToCodexDoc performs OpenAI Responses to Codex
+// request normalization in place on an *ojson.Doc without serializing the full
+// body when downstream stages continue mutating the document.
+func ConvertOpenAIResponsesRequestToCodexDoc(_ context.Context, req sdktranslator.RequestEnvelope) sdktranslator.RequestDocEnvelope {
+	doc, inputItems, errConvert := convertOpenAIResponsesRequestToCodexDoc(req.Model, req.Body, req.Stream)
+	return sdktranslator.RequestDocEnvelope{
+		Format:     req.Format,
+		Model:      req.Model,
+		Stream:     req.Stream,
+		Doc:        doc,
+		InputItems: inputItems,
+		ModelInfo:  req.ModelInfo,
+		Err:        errConvert,
+	}
+}
+
+func convertOpenAIResponsesRequestToCodexDoc(modelName string, inputRawJSON []byte, _ bool) (*ojson.Doc, []ojson.Result, error) {
 	rawJSON := inputRawJSON
 	var doc *ojson.Doc
 	ensureDoc := func() *ojson.Doc {
@@ -59,40 +85,31 @@ func ConvertOpenAIResponsesRequestToCodex(modelName string, inputRawJSON []byte,
 	// Delete the user field as it is not supported by the Codex upstream.
 	deleteCodexRequestFieldsDoc(rawJSON, ensureDoc, "user")
 
+	var editedInputIndices []int
+	markInputEdited := func(idx int) {
+		editedInputIndices = append(editedInputIndices, idx)
+	}
+
 	// Convert role "system" to "developer" in input array to comply with Codex API requirements.
-	convertSystemRoleToDeveloperDoc(inputResult, ensureDoc)
+	convertSystemRoleToDeveloperDocWithCallback(inputResult, ensureDoc, markInputEdited)
 	normalizeCodexBuiltinToolsDoc(rawJSON, ensureDoc)
-	normalizeEmptyFunctionCallArgumentsDoc(inputResult, ensureDoc)
-	sanitizeHistoryToolCallNamesDoc(inputResult, ensureDoc)
-	translatorcommon.SanitizeOrphanResponsesToolOutputsInputDoc(inputResult, ensureDoc)
+	normalizeEmptyFunctionCallArgumentsDocWithCallback(inputResult, ensureDoc, markInputEdited)
+	sanitizeHistoryToolCallNamesDocWithCallback(inputResult, ensureDoc, markInputEdited)
+	translatorcommon.SanitizeOrphanResponsesToolOutputsInputDocWithCallback(inputResult, ensureDoc, markInputEdited)
 
-	if doc != nil {
-		return doc.Bytes(), nil
+	if doc == nil {
+		return nil, nil, nil
 	}
-	return rawJSON, nil
-}
-
-// normalizeEmptyFunctionCallArgumentsDoc rewrites blank string arguments on
-// history function_call items to "{}". Some Responses clients serialize
-// parameter-less tool calls as an empty string, which strict Codex Responses
-// upstreams reject with "`arguments` must be valid JSON". Only blank strings
-// are touched: non-empty strings (even invalid JSON) pass through unchanged
-// so other errors keep their original shape, and custom_tool_call items use
-// the separate input field and are never affected.
-func normalizeEmptyFunctionCallArgumentsDoc(inputResult ojson.Result, ensureDoc func() *ojson.Doc) {
-	if !inputResult.IsArray() {
-		return
-	}
-	idx := 0
-	inputResult.ForEach(func(_, item ojson.Result) bool {
-		if item.IsObject() && item.Get("type").String() == "function_call" {
-			if args := item.Get("arguments"); args.Type == ojson.String && strings.TrimSpace(args.String()) == "" {
-				_ = ensureDoc().Set("input."+strconv.Itoa(idx)+".arguments", "{}")
+	var inputItems []ojson.Result
+	if len(editedInputIndices) > 0 && inputResult.IsArray() {
+		inputItems = inputResult.Array()
+		for _, idx := range editedInputIndices {
+			if idx >= 0 && idx < len(inputItems) {
+				inputItems[idx] = doc.Get("input." + strconv.Itoa(idx))
 			}
 		}
-		idx++
-		return true
-	})
+	}
+	return doc, inputItems, nil
 }
 
 // sanitizeHistoryToolCallNamesDoc replaces characters outside [a-zA-Z0-9_.-] in
@@ -102,6 +119,10 @@ func normalizeEmptyFunctionCallArgumentsDoc(inputResult ojson.Result, ensureDoc 
 // server can carry them (tool names with spaces, colons, etc.). Tool
 // declarations are left as the client sent them.
 func sanitizeHistoryToolCallNamesDoc(inputResult ojson.Result, ensureDoc func() *ojson.Doc) {
+	sanitizeHistoryToolCallNamesDocWithCallback(inputResult, ensureDoc, nil)
+}
+
+func sanitizeHistoryToolCallNamesDocWithCallback(inputResult ojson.Result, ensureDoc func() *ojson.Doc, onEdit func(index int)) {
 	if !inputResult.IsArray() {
 		return
 	}
@@ -110,7 +131,9 @@ func sanitizeHistoryToolCallNamesDoc(inputResult ojson.Result, ensureDoc func() 
 		if item.IsObject() {
 			if name := item.Get("name"); name.Type == ojson.String {
 				if clean := sanitizeCodexInputName(name.String()); clean != name.String() {
-					_ = ensureDoc().Set("input."+strconv.Itoa(idx)+".name", clean)
+					if errSet := ensureDoc().Set("input."+strconv.Itoa(idx)+".name", clean); errSet == nil && onEdit != nil {
+						onEdit(idx)
+					}
 				}
 			}
 		}
@@ -126,6 +149,35 @@ func sanitizeCodexInputName(name string) string {
 		}
 		return '_'
 	}, name)
+}
+
+// normalizeEmptyFunctionCallArgumentsDoc rewrites blank string arguments on
+// history function_call items to "{}". Some Responses clients serialize
+// parameter-less tool calls as an empty string, which strict Codex Responses
+// upstreams reject with "`arguments` must be valid JSON". Only blank strings
+// are touched: non-empty strings (even invalid JSON) pass through unchanged
+// so other errors keep their original shape, and custom_tool_call items use
+// the separate input field and are never affected.
+func normalizeEmptyFunctionCallArgumentsDoc(inputResult ojson.Result, ensureDoc func() *ojson.Doc) {
+	normalizeEmptyFunctionCallArgumentsDocWithCallback(inputResult, ensureDoc, nil)
+}
+
+func normalizeEmptyFunctionCallArgumentsDocWithCallback(inputResult ojson.Result, ensureDoc func() *ojson.Doc, onEdit func(index int)) {
+	if !inputResult.IsArray() {
+		return
+	}
+	idx := 0
+	inputResult.ForEach(func(_, item ojson.Result) bool {
+		if item.IsObject() && item.Get("type").String() == "function_call" {
+			if args := item.Get("arguments"); args.Type == ojson.String && strings.TrimSpace(args.String()) == "" {
+				if errSet := ensureDoc().Set("input."+strconv.Itoa(idx)+".arguments", "{}"); errSet == nil && onEdit != nil {
+					onEdit(idx)
+				}
+			}
+		}
+		idx++
+		return true
+	})
 }
 
 func setCodexRequiredBoolDoc(rawJSON []byte, ensureDoc func() *ojson.Doc, path string, value bool) {
@@ -356,13 +408,19 @@ func convertSystemRoleToDeveloper(rawJSON []byte) []byte {
 }
 
 func convertSystemRoleToDeveloperDoc(inputResult ojson.Result, ensureDoc func() *ojson.Doc) {
+	convertSystemRoleToDeveloperDocWithCallback(inputResult, ensureDoc, nil)
+}
+
+func convertSystemRoleToDeveloperDocWithCallback(inputResult ojson.Result, ensureDoc func() *ojson.Doc, onEdit func(index int)) {
 	if !inputResult.IsArray() {
 		return
 	}
 	idx := 0
 	inputResult.ForEach(func(_, item ojson.Result) bool {
 		if item.IsObject() && item.Get("role").String() == "system" {
-			_ = ensureDoc().Set("input."+strconv.Itoa(idx)+".role", "developer")
+			if errSet := ensureDoc().Set("input."+strconv.Itoa(idx)+".role", "developer"); errSet == nil && onEdit != nil {
+				onEdit(idx)
+			}
 		}
 		idx++
 		return true

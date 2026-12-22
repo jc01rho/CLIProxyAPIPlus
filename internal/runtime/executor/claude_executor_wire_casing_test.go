@@ -13,17 +13,14 @@ import (
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
-// claudeCode2_1_302WireHeaderOrder is the application header name sequence the
-// reference client sends on an OAuth POST /v1/messages over HTTP/1.1, minus the
-// transport-owned names (Connection, Host, Accept-Encoding, Content-Length) and
-// User-Agent. X-Claude-Code-Session-Id and the X-Stainless-* names survive
-// canonicalisation unchanged (Go already renders them this way); only
-// anthropic-*, x-app, the x-claude-code-request-class/prompt-id/sandy-plover
-// trio, and x-client-request-id are lowercase on the wire. The probe body
-// carries no billing prompt id, so x-claude-code-prompt-id is absent here and
-// checked per vector below. Go sorts header names bytewise, which is exactly
-// the reference order.
-var claudeCode2_1_302WireHeaderOrder = []string{
+// claudeCode2_1_220WireHeaderOrder is the header name sequence captured from a
+// real Claude Code 2.1.220 OAuth POST /v1/messages over HTTP/1.1, minus the four
+// names the Node HTTP layer appends after the sorted block (Connection, Host,
+// Accept-Encoding, Content-Length) and minus User-Agent. Go hardcodes Host,
+// User-Agent and Content-Length ahead of the sorted block, so those four
+// positions cannot be matched without replacing the request serialiser; the real
+// client carries User-Agent inside the sorted block at index 3.
+var claudeCode2_1_220WireHeaderOrder = []string{
 	"Accept",
 	"Authorization",
 	"Content-Type",
@@ -40,7 +37,10 @@ var claudeCode2_1_302WireHeaderOrder = []string{
 	"anthropic-dangerous-direct-browser-access",
 	"anthropic-version",
 	"x-app",
+	"x-claude-1p-request-class",
+	"x-claude-code-prompt-id",
 	"x-claude-code-request-class",
+	"x-claude-code-sandy-plover",
 	"x-client-request-id",
 }
 
@@ -71,12 +71,6 @@ func TestApplyClaudeHeaders_LeavesHeadersCanonicalForThePipeline(t *testing.T) {
 		t.Fatalf("applyClaudeHeaders: %v", err)
 	}
 	for canonical := range claudeWireHeaderCasing {
-		if canonical == "X-Claude-Code-Prompt-Id" {
-			continue // only sent when the body carries a billing cc_prompt_id
-		}
-		if canonical == "X-Claude-1p-Request-Class" {
-			continue // only sent when the outbound Claude Code version is 2.1.345 or newer
-		}
 		if req.Header.Get(canonical) == "" {
 			t.Fatalf("%s is unreadable through Header.Get right after applyClaudeHeaders", canonical)
 		}
@@ -127,7 +121,7 @@ func TestApplyClaudeHeaders_WireCasingMatchesRealClient(t *testing.T) {
 		}
 	}
 
-	want := claudeCode2_1_302WireHeaderOrder
+	want := claudeCode2_1_220WireHeaderOrder
 	if len(sdkNames) != len(want) {
 		t.Fatalf("header count = %d, want %d\n got %v", len(sdkNames), len(want), sdkNames)
 	}
@@ -167,11 +161,11 @@ func TestApplyClaudeHeaders_UserAgentStillHoistedByGo(t *testing.T) {
 // Guards the property that makes the casing fix sufficient: the real client's
 // order is a plain bytewise sort, which is also what Go emits.
 func TestClaudeWireHeaderOrderIsBytewiseSorted(t *testing.T) {
-	sorted := append([]string(nil), claudeCode2_1_302WireHeaderOrder...)
+	sorted := append([]string(nil), claudeCode2_1_220WireHeaderOrder...)
 	sort.Strings(sorted)
 	for i := range sorted {
-		if sorted[i] != claudeCode2_1_302WireHeaderOrder[i] {
-			t.Fatalf("captured order is not a bytewise sort at %d: %q vs %q", i, claudeCode2_1_302WireHeaderOrder[i], sorted[i])
+		if sorted[i] != claudeCode2_1_220WireHeaderOrder[i] {
+			t.Fatalf("captured order is not a bytewise sort at %d: %q vs %q", i, claudeCode2_1_220WireHeaderOrder[i], sorted[i])
 		}
 	}
 }
@@ -196,11 +190,6 @@ func TestApplyClaudeHeaders_WireCasingPreservesValues(t *testing.T) {
 	for canonical, wire := range claudeWireHeaderCasing {
 		if _, stillCanonical := req.Header[canonical]; stillCanonical {
 			t.Fatalf("%s was not rewritten to %s", canonical, wire)
-		}
-		// x-claude-code-prompt-id is omitted when the body carries no billing
-		// prompt id, so an absent header here is correct, not a lost value.
-		if _, present := req.Header[wire]; !present {
-			continue
 		}
 		if len(req.Header[wire]) == 0 || req.Header[wire][0] == "" {
 			t.Fatalf("%s lost its value during the rewrite", wire)
@@ -227,8 +216,8 @@ func TestClaudeExecutorHasSingleUpstreamSendBoundary(t *testing.T) {
 		if strings.Contains(text, "httpClient.Do(") {
 			t.Errorf("%s bypasses the send boundary with a direct httpClient.Do", name)
 		}
-		if !strings.Contains(text, "doClaudeUpstreamRequestWithBody(") {
-			t.Errorf("%s does not route through doClaudeUpstreamRequestWithBody", name)
+		if !strings.Contains(text, "doClaudeUpstreamRequest(") {
+			t.Errorf("%s does not route through doClaudeUpstreamRequest", name)
 		}
 	}
 }

@@ -440,7 +440,7 @@ func flattenV8(node *yaml.Node) (*yaml.Node, error) {
 }
 
 var sharedKeyFields = map[string]bool{
-	"priority": true, "prefix": true, "proxy-url": true, "headers": true,
+	"account-id": true, "priority": true, "prefix": true, "proxy-url": true, "headers": true,
 	"models": true, "excluded-models": true, "disable-cooling": true,
 	"request-retry": true, "quota-cooldown-seconds": true, "request-scoped-errors": true,
 	"billing-class": true, "comment": true, "wire": true,
