@@ -1112,7 +1112,7 @@ func rebuildClaudeMetadataUserID(existing, deviceID, accountUUID, sessionID stri
 			}
 			switch key {
 			case "device_id", "account_uuid", "session_id":
-			case "parent_session_id":
+			default:
 				if index, exists := seen[key]; exists {
 					extras[index].value = value
 				} else {

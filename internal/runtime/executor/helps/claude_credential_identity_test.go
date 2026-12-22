@@ -234,30 +234,7 @@ func TestEnsureClaudeCredentialDevicePoolRequiredMigratesHomeKVToOne(t *testing.
 	}
 }
 
-func TestApplyClaudeCredentialMetadataFiltersUnmeasuredIdentityKeys(t *testing.T) {
-	deviceID := "0000000000000000000000000000000000000000000000000000000000000000"
-	auth := &cliproxyauth.Auth{Metadata: map[string]any{
-		"account_uuid":                        "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-		claudeauth.ClaudeDeviceIDsMetadataKey: []string{deviceID},
-	}}
-	body := []byte(`{"messages":[{"role":"user","content":"x"}],"metadata":{"user_id":"{\"device_id\":\"downstream-device\",\"account_uuid\":\"downstream-account\",\"session_id\":\"downstream-session\",\"parent_session_id\":\"parent-1\",\"cc_entrypoint\":\"cli\",\"extra\":true}"}}`)
-
-	updated, _, errApply := ApplyClaudeCredentialMetadata(body, auth, "11111111-2222-4333-8444-555555555555")
-	if errApply != nil {
-		t.Fatalf("ApplyClaudeCredentialMetadata() error = %v", errApply)
-	}
-	userID := ojson.GetBytes(updated, "metadata.user_id").String()
-	if got := ojson.Get(userID, "parent_session_id").String(); got != "parent-1" {
-		t.Errorf("parent_session_id = %q, want preserved", got)
-	}
-	for _, key := range []string{"cc_entrypoint", "extra"} {
-		if ojson.Get(userID, key).Exists() {
-			t.Errorf("metadata.user_id unexpectedly preserved %s: %s", key, userID)
-		}
-	}
-}
-
-func TestApplyClaudeCredentialMetadataUsesCredentialDeviceAndPreservesAllowedExtras(t *testing.T) {
+func TestApplyClaudeCredentialMetadataUsesCredentialDeviceAndPreservesExtras(t *testing.T) {
 	deviceIDs := []string{
 		"0000000000000000000000000000000000000000000000000000000000000000",
 	}
@@ -285,8 +262,8 @@ func TestApplyClaudeCredentialMetadataUsesCredentialDeviceAndPreservesAllowedExt
 	if got := ojson.Get(userID, "parent_session_id").String(); got != "parent-1" {
 		t.Fatalf("parent_session_id = %q, want preserved", got)
 	}
-	if ojson.Get(userID, "extra").Exists() {
-		t.Fatal("unmeasured extra metadata was preserved")
+	if !ojson.Get(userID, "extra").Bool() {
+		t.Fatal("extra metadata was not preserved")
 	}
 	wantPrefix := `{"device_id":"` + selectedDevice + `","account_uuid":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","session_id":"` + sessionID + `"`
 	if !strings.HasPrefix(userID, wantPrefix) {
@@ -314,11 +291,11 @@ func TestApplyClaudeCredentialMetadataUsesLastDuplicateIdentityContainer(t *test
 		},
 		{
 			name: "duplicate top-level metadata",
-			body: `{"messages":[],"metadata":{"user_id":"{\"parent_session_id\":\"first\"}"},"metadata":{"user_id":"{\"parent_session_id\":\"last\"}"}}`,
+			body: `{"messages":[],"metadata":{"user_id":"{\"source\":\"first\"}"},"metadata":{"user_id":"{\"source\":\"last\"}"}}`,
 		},
 		{
 			name: "duplicate metadata user ID",
-			body: `{"messages":[],"metadata":{"user_id":"{\"parent_session_id\":\"first\"}","user_id":"{\"parent_session_id\":\"last\"}"}}`,
+			body: `{"messages":[],"metadata":{"user_id":"{\"source\":\"first\"}","user_id":"{\"source\":\"last\"}"}}`,
 		},
 		{
 			name: "duplicate encoded account UUID",
@@ -350,8 +327,8 @@ func TestApplyClaudeCredentialMetadataUsesLastDuplicateIdentityContainer(t *test
 				if got := ojson.Get(userID, "account_uuid").String(); got != auth.Metadata["account_uuid"] {
 					t.Fatalf("account_uuid = %q, want credential UUID", got)
 				}
-			} else if got := ojson.Get(userID, "parent_session_id").String(); got != "last" {
-				t.Fatalf("parent_session_id = %q, want last duplicate value", got)
+			} else if got := ojson.Get(userID, "source").String(); got != "last" {
+				t.Fatalf("source = %q, want last duplicate value", got)
 			}
 
 			doc := ojson.NewDoc([]byte(test.body))
@@ -435,13 +412,13 @@ func TestApplyClaudeCredentialMetadataDocMutatesInPlace(t *testing.T) {
 		}
 		dedupOut := dedupDoc.Bytes()
 		userID := ojson.GetBytesNoCopy(dedupOut, "metadata.user_id").String()
-		if ojson.Get(userID, "extra").Exists() {
-			t.Fatalf("metadata.user_id preserved unmeasured extra: %s", dedupOut)
+		if got := ojson.Get(userID, "extra").String(); got != "b" {
+			t.Fatalf("metadata.user_id extra = %q, want b (from remaining metadata): %s", got, dedupOut)
 		}
 	})
 
 	t.Run("remaining duplicate metadata on split tree uses last value", func(t *testing.T) {
-		dupDoc := ojson.NewDoc([]byte(`{"metadata":{"user_id":"{\"parent_session_id\":\"a\"}"},"metadata":{"user_id":"{\"parent_session_id\":\"b\"}"}}`))
+		dupDoc := ojson.NewDoc([]byte(`{"metadata":{"user_id":"{\"extra\":\"a\"}"},"metadata":{"user_id":"{\"extra\":\"b\"}"}}`))
 		if errSet := dupDoc.Set("model", "claude-3"); errSet != nil {
 			t.Fatalf("Set(model): %v", errSet)
 		}
@@ -449,8 +426,8 @@ func TestApplyClaudeCredentialMetadataDocMutatesInPlace(t *testing.T) {
 			t.Fatalf("ApplyClaudeCredentialMetadataDoc() error = %v, want last duplicate value", errApply)
 		}
 		userID := ojson.GetBytesNoCopy(dupDoc.Bytes(), "metadata.user_id").String()
-		if got := ojson.Get(userID, "parent_session_id").String(); got != "b" {
-			t.Fatalf("metadata.user_id parent_session_id = %q, want b (last duplicate): %s", got, dupDoc.Bytes())
+		if got := ojson.Get(userID, "extra").String(); got != "b" {
+			t.Fatalf("metadata.user_id extra = %q, want b (last duplicate): %s", got, dupDoc.Bytes())
 		}
 	})
 
