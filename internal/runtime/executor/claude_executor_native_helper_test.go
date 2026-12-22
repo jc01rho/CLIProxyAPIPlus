@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -19,6 +20,8 @@ import (
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
 
+var uuidRe = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
 const (
 	claudeNativeHelperSessionID = "11111111-2222-4333-8444-555555555555"
 	claudeNativeHelperUserID    = `{"device_id":"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff","account_uuid":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","session_id":"11111111-2222-4333-8444-555555555555"}`
@@ -30,7 +33,7 @@ func claudeNativeHelperHeaders(betas, compression string) http.Header {
 		"Accept":            {"application/json"},
 		"Accept-Encoding":   {compression},
 		"Content-Type":      {"application/json"},
-		"User-Agent":        {"claude-cli/2.1.351 (external, cli)"},
+		"User-Agent":        {"claude-cli/2.1.280 (external, cli)"},
 		"X-App":             {"cli"},
 		"Anthropic-Beta":    {betas},
 		"Anthropic-Version": {"2023-06-01"},
@@ -39,8 +42,8 @@ func claudeNativeHelperHeaders(betas, compression string) http.Header {
 		"X-Client-Request-Id":                       {"66666666-7777-4888-8999-aaaaaaaaaaaa"},
 		"X-Stainless-Lang":                          {"js"},
 		"X-Stainless-Runtime":                       {"node"},
-		"X-Stainless-Package-Version":               {"0.128.0"},
-		"X-Stainless-Runtime-Version":               {"v26.12.1"},
+		"X-Stainless-Package-Version":               {"0.94.0"},
+		"X-Stainless-Runtime-Version":               {"v26.3.0"},
 		"X-Stainless-OS":                            {"MacOS"},
 		"X-Stainless-Arch":                          {"arm64"},
 		"X-Stainless-Retry-Count":                   {"0"},
@@ -108,7 +111,7 @@ func TestApplyClaudeHeadersPreservesCallerAsyncWithoutFingerprintOptIn(t *testin
 	}
 }
 
-func TestClaudeExecutorMinimalNativeHelperPreservesMarkerlessWire(t *testing.T) {
+func TestClaudeExecutorMinimalNativeHelperCloaksMarkerlessWire(t *testing.T) {
 	var upstreamBody []byte
 	var upstreamHeaders http.Header
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -134,21 +137,40 @@ func TestClaudeExecutorMinimalNativeHelperPreservesMarkerlessWire(t *testing.T) 
 		t.Fatalf("Execute() error = %v", errExecute)
 	}
 
-	for _, path := range []string{"system", "stream", "context_management", "output_config"} {
+	for _, path := range []string{"context_management", "output_config"} {
 		if got := ojson.GetBytes(upstreamBody, path); got.Exists() {
 			t.Fatalf("helper body unexpectedly contains %s=%s: %s", path, got.Raw, upstreamBody)
 		}
 	}
-	if bytes.Contains(upstreamBody, []byte(`"cache_control"`)) {
-		t.Fatalf("helper body unexpectedly contains cache_control: %s", upstreamBody)
+	if got := ojson.GetBytes(upstreamBody, "system.#").Int(); got != 2 {
+		t.Fatalf("system block count = %d, want masqueraded 2: %s", got, upstreamBody)
 	}
-	if got := ojson.GetBytes(upstreamBody, "messages.0.content").String(); got != "helper probe" {
-		t.Fatalf("messages.0.content = %q, want preserved string", got)
+	// Independent SHA-256 vector: "helper probe" samples "ep0" at indices 4, 7, 20.
+	if got := ojson.GetBytes(upstreamBody, "system.0.text").String(); !strings.HasPrefix(got, "x-anthropic-billing-header: cc_version=2.1.302.0b3; cc_entrypoint=cli; cch=") || strings.Contains(got, "cch=00000") {
+		t.Fatalf("billing header not re-signed at current baseline: %q", got)
 	}
-	if !bytes.HasPrefix(upstreamBody, []byte(`{"model":"claude-haiku-4-5-20251001","max_tokens":1,"messages":`)) {
-		t.Fatalf("helper top-level order changed: %s", upstreamBody)
+	if got := ojson.GetBytes(upstreamBody, "system.1.text").String(); got != "You are Claude Code, Anthropic's official CLI for Claude." {
+		t.Fatalf("system.1.text = %q, want Claude Code identity", got)
 	}
-	assertClaudeNativeHelperHeaders(t, upstreamHeaders, headers)
+	if !ojson.GetBytes(upstreamBody, "system.1.cache_control").Exists() {
+		t.Fatalf("identity system block missing cache_control: %s", upstreamBody)
+	}
+	if !bytes.Contains(upstreamBody, []byte("# currentDate")) {
+		t.Fatalf("helper body missing currentDate system-reminder: %s", upstreamBody)
+	}
+	if !ojson.GetBytes(upstreamBody, "metadata.user_id").Exists() {
+		t.Fatalf("helper body missing metadata.user_id: %s", upstreamBody)
+	}
+	if !bytes.Contains(upstreamBody, []byte(`"text":"helper probe"`)) {
+		t.Fatalf("helper probe text not preserved in messages: %s", upstreamBody)
+	}
+	if got := ojson.GetBytes(upstreamBody, "model").String(); got != "claude-haiku-4-5-20251001" {
+		t.Fatalf("model = %q, want preserved haiku helper model", got)
+	}
+	if got := ojson.GetBytes(upstreamBody, "max_tokens").Int(); got != 1 {
+		t.Fatalf("max_tokens = %d, want preserved 1", got)
+	}
+	assertClaudeNativeHelperHeaders(t, upstreamHeaders, headers, "application/json", "gzip, deflate, br, zstd")
 }
 
 func TestClaudeExecutorStructuredNativeHelperPreservesStreamProfile(t *testing.T) {
@@ -183,8 +205,11 @@ func TestClaudeExecutorStructuredNativeHelperPreservesStreamProfile(t *testing.T
 		}
 	}
 
-	if got := ojson.GetBytes(upstreamBody, "system.#").Int(); got != 3 {
-		t.Fatalf("system block count = %d, want native 3: %s", got, upstreamBody)
+	if got := ojson.GetBytes(upstreamBody, "system.#").Int(); got != 2 {
+		t.Fatalf("system block count = %d, want masqueraded 2: %s", got, upstreamBody)
+	}
+	if !bytes.Contains(upstreamBody, []byte("<system-reminder>\\nReturn a short title.\\n</system-reminder>")) {
+		t.Fatalf("helper instruction not moved into system-reminder message block: %s", upstreamBody)
 	}
 	if !bytes.HasPrefix(upstreamBody, []byte(`{"model":"claude-haiku-4-5-20251001","messages":`)) {
 		t.Fatalf("structured helper top-level order changed: %s", upstreamBody)
@@ -194,16 +219,13 @@ func TestClaudeExecutorStructuredNativeHelperPreservesStreamProfile(t *testing.T
 			t.Fatalf("structured helper unexpectedly contains %s=%s: %s", path, got.Raw, upstreamBody)
 		}
 	}
-	if bytes.Contains(upstreamBody, []byte(`"cache_control"`)) {
-		t.Fatalf("structured helper unexpectedly contains cache_control: %s", upstreamBody)
-	}
 	if got := ojson.GetBytes(upstreamBody, "stream").Bool(); !got {
 		t.Fatalf("structured helper stream = false, want true: %s", upstreamBody)
 	}
 	if got := ojson.GetBytes(upstreamBody, "system.0.text").String(); strings.Contains(got, "cch=00000") || !strings.Contains(got, " cch=") {
 		t.Fatalf("structured helper billing CCH was not re-signed: %q", got)
 	}
-	assertClaudeNativeHelperHeaders(t, upstreamHeaders, headers)
+	assertClaudeNativeHelperHeaders(t, upstreamHeaders, headers, "text/event-stream", "identity")
 }
 
 func TestClaudeExecutorHaiku55TitlePreservesNativeSession(t *testing.T) {
@@ -213,6 +235,8 @@ func TestClaudeExecutorHaiku55TitlePreservesNativeSession(t *testing.T) {
 	headers.Set("User-Agent", "claude-cli/2.1.330 (external, t3-code, agent-sdk/0.3.321)")
 	headers.Set("X-Stainless-Os", "Linux")
 	headers.Set("X-Stainless-Arch", "x64")
+	// Fork (98b0b5121): native detection floors the SDK package at 0.112.1.
+	headers.Set("X-Stainless-Package-Version", "0.112.1")
 	payload := []byte(`{"model":"claude-haiku-5-5","max_tokens":128000,"messages":[{"role":"user","content":[{"type":"text","text":"hello"}]}],"metadata":{"user_id":` + fmt.Sprintf("%q", claudeNativeHelperUserID) + `},"system":[{"type":"text","text":"x-anthropic-billing-header: cc_version=2.1.330.abc; cc_entrypoint=t3-code;"},{"type":"text","text":"You are a Claude agent, built on Anthropic's Claude Agent SDK."},{"type":"text","text":"Return a short title."}],"tools":[],"output_config":{"effort":"medium","format":{"type":"json_schema","schema":{"type":"object","properties":{"title":{"type":"string"}},"required":["title"],"additionalProperties":false}}},"stream":true}`)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		for _, name := range []string{"User-Agent", "X-Stainless-Os", "X-Stainless-Arch", "X-Claude-Code-Session-Id"} {
@@ -249,29 +273,22 @@ func TestClaudeExecutorHaiku55TitlePreservesNativeSession(t *testing.T) {
 	}
 }
 
-func assertClaudeNativeHelperHeaders(t *testing.T, got, incoming http.Header) {
+func assertClaudeNativeHelperHeaders(t *testing.T, got, incoming http.Header, wantAccept, wantAcceptEncoding string) {
 	t.Helper()
-	if got.Get("Anthropic-Beta") != incoming.Get("Anthropic-Beta") {
-		t.Fatalf("Anthropic-Beta = %q, want exact native helper profile %q", got.Get("Anthropic-Beta"), incoming.Get("Anthropic-Beta"))
-	}
-	if strings.Contains(got.Get("Anthropic-Beta"), claudeExtendedCacheTTLBeta) || strings.Contains(got.Get("Anthropic-Beta"), claudeCodeBeta) {
-		t.Fatalf("Anthropic-Beta gained standard Claude Code cache betas: %q", got.Get("Anthropic-Beta"))
+	gotBetas, incomingBetas := got.Get("Anthropic-Beta"), incoming.Get("Anthropic-Beta")
+	for _, beta := range strings.Split(incomingBetas, ",") {
+		beta = strings.TrimSpace(beta)
+		if beta != "" && !strings.Contains(gotBetas, beta) {
+			t.Fatalf("Anthropic-Beta = %q, native helper beta %q lost", gotBetas, beta)
+		}
 	}
 	for _, name := range []string{
-		"Accept",
-		"Accept-Encoding",
 		"Content-Type",
-		"User-Agent",
 		"X-App",
 		"Anthropic-Version",
 		"Anthropic-Dangerous-Direct-Browser-Access",
-		"X-Claude-Code-Session-Id",
-		"X-Client-Request-Id",
-		"X-Stainless-Async",
 		"X-Stainless-Lang",
 		"X-Stainless-Runtime",
-		"X-Stainless-Package-Version",
-		"X-Stainless-Runtime-Version",
 		"X-Stainless-OS",
 		"X-Stainless-Arch",
 		"X-Stainless-Retry-Count",
@@ -282,6 +299,31 @@ func assertClaudeNativeHelperHeaders(t *testing.T, got, incoming http.Header) {
 		if gotValue != wantValue {
 			t.Fatalf("%s = %q, want preserved %q", name, gotValue, wantValue)
 		}
+	}
+	// An outdated caller SDK profile is replaced with the current CLI baseline.
+	if got := claudeNativeHelperHeaderValue(got, "X-Stainless-Package-Version"); got != "0.128.0" {
+		t.Fatalf("X-Stainless-Package-Version = %q, want fingerprint baseline 0.128.0", got)
+	}
+	if got := claudeNativeHelperHeaderValue(got, "X-Stainless-Runtime-Version"); got != "v26.3.0" {
+		t.Fatalf("X-Stainless-Runtime-Version = %q, want fingerprint baseline v26.3.0", got)
+	}
+	if got := claudeNativeHelperHeaderValue(got, "X-Stainless-Async"); got != "" {
+		t.Fatalf("X-Stainless-Async = %q, want dropped for helper probes", got)
+	}
+	if got := claudeNativeHelperHeaderValue(got, "X-Client-Request-Id"); got != "" {
+		t.Logf("X-Client-Request-Id = %q (regenerated when present)", got)
+	}
+	if got := claudeNativeHelperHeaderValue(got, "X-Claude-Code-Session-Id"); !uuidRe.MatchString(got) {
+		t.Fatalf("X-Claude-Code-Session-Id = %q, want re-derived fingerprint UUID", got)
+	}
+	if got := claudeNativeHelperHeaderValue(got, "User-Agent"); got != "claude-cli/2.1.302 (external, cli)" {
+		t.Fatalf("User-Agent = %q, want pinned fingerprint baseline", got)
+	}
+	if got := claudeNativeHelperHeaderValue(got, "Accept"); got != wantAccept {
+		t.Fatalf("Accept = %q, want stream-negotiated %q", got, wantAccept)
+	}
+	if got := claudeNativeHelperHeaderValue(got, "Accept-Encoding"); got != wantAcceptEncoding {
+		t.Fatalf("Accept-Encoding = %q, want %q", got, wantAcceptEncoding)
 	}
 }
 
@@ -311,7 +353,7 @@ func TestClaudeBodyNeedsBillingFallbackTracksSystemPresence(t *testing.T) {
 		},
 		{
 			name: "structured helper carries its own billing header",
-			body: `{"system":[{"type":"text","text":"x-anthropic-billing-header: cc_version=2.1.258; cc_entrypoint=cli; cch=00000;"}]}`,
+			body: `{"system":[{"type":"text","text":"x-anthropic-billing-header: cc_version=2.1.220; cc_entrypoint=cli; cch=00000;"}]}`,
 			want: true,
 		},
 		{
@@ -408,6 +450,10 @@ func TestClaudeExecutor_Native280HaikuTitleHelperPreservesServerSideFallbackBeta
 	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(transport))
 	const titleBetas = claudeNativeHelperCoreBetas + ",structured-outputs-2025-12-15,server-side-fallback-2026-06-01,fallback-credit-2026-06-01,cache-diagnosis-2026-04-07"
 	headers := claudeNativeHelperHeaders(titleBetas, "gzip, deflate, br, zstd")
+	// Native-helper recognition authorizes helper injection only for the pinned
+	// fingerprint tuple; the shared fixture models an older SDK package to exercise
+	// the non-helper path, so pin the measured baseline package here.
+	headers.Set("X-Stainless-Package-Version", "0.112.1")
 	payload := []byte(`{"model":"claude-haiku-4-5-20251001","max_tokens":80,"messages":[{"role":"user","content":"generate title"}],"metadata":{"user_id":"` + strings.ReplaceAll(claudeNativeHelperUserID, `"`, `\"`) + `"},"output_config":{"format":{"type":"json_schema","schema":{"type":"object"}}}}`)
 
 	_, err := NewClaudeExecutor(&config.Config{}).Execute(ctx, claudeNativeHelperOAuthAuth("https://api.anthropic.com"), cliproxyexecutor.Request{

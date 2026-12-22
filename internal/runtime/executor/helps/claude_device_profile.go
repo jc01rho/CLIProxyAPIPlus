@@ -22,7 +22,7 @@ import (
 const (
 	// DefaultClaudeCodeVersion is the Claude Code release the OAuth wire
 	// profile follows (cortexkit/anthropic-auth b9a8bd928 persona).
-	DefaultClaudeCodeVersion               = "2.1.351"
+	DefaultClaudeCodeVersion               = "2.1.302"
 	defaultClaudeFingerprintUserAgent      = "claude-cli/" + DefaultClaudeCodeVersion + " (external, cli)"
 	defaultClaudeFingerprintPackageVersion = "0.128.0"
 	defaultClaudeFingerprintRuntimeVersion = "v26.3.0"
