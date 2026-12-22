@@ -63,6 +63,7 @@ func ConvertOpenAIResponsesRequestToCodex(modelName string, inputRawJSON []byte,
 	convertSystemRoleToDeveloperDoc(inputResult, ensureDoc)
 	normalizeCodexBuiltinToolsDoc(rawJSON, ensureDoc)
 	normalizeEmptyFunctionCallArgumentsDoc(inputResult, ensureDoc)
+	sanitizeHistoryToolCallNamesDoc(inputResult, ensureDoc)
 	translatorcommon.SanitizeOrphanResponsesToolOutputsInputDoc(inputResult, ensureDoc)
 
 	if doc != nil {
@@ -92,6 +93,39 @@ func normalizeEmptyFunctionCallArgumentsDoc(inputResult ojson.Result, ensureDoc 
 		idx++
 		return true
 	})
+}
+
+// sanitizeHistoryToolCallNamesDoc replaces characters outside [a-zA-Z0-9_.-] in
+// the name field of every history input item with an underscore. The Codex
+// upstream rejects such names with "Invalid 'input[N].name': string does not
+// match pattern", and a long history replayed from another provider or MCP
+// server can carry them (tool names with spaces, colons, etc.). Tool
+// declarations are left as the client sent them.
+func sanitizeHistoryToolCallNamesDoc(inputResult ojson.Result, ensureDoc func() *ojson.Doc) {
+	if !inputResult.IsArray() {
+		return
+	}
+	idx := 0
+	inputResult.ForEach(func(_, item ojson.Result) bool {
+		if item.IsObject() {
+			if name := item.Get("name"); name.Type == ojson.String {
+				if clean := sanitizeCodexInputName(name.String()); clean != name.String() {
+					_ = ensureDoc().Set("input."+strconv.Itoa(idx)+".name", clean)
+				}
+			}
+		}
+		idx++
+		return true
+	})
+}
+
+func sanitizeCodexInputName(name string) string {
+	return strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '.' || r == '-' {
+			return r
+		}
+		return '_'
+	}, name)
 }
 
 func setCodexRequiredBoolDoc(rawJSON []byte, ensureDoc func() *ojson.Doc, path string, value bool) {
