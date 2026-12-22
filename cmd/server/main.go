@@ -49,9 +49,8 @@ var (
 	DefaultConfigPath = ""
 )
 
-// init initializes the shared logger setup.
+// init populates build metadata without starting logger background workers.
 func init() {
-	logging.SetupBaseLogger()
 	buildinfo.Version = Version
 	buildinfo.Commit = Commit
 	buildinfo.BuildDate = BuildDate
@@ -97,6 +96,8 @@ func logStartupErrorf(format string, args ...any) {
 // run finishes deferred cleanup before main applies the process exit status.
 func run() (exitStatus int) {
 	log.SetOutput(os.Stderr)
+	log.SetReportCaller(true)
+	log.SetFormatter(&logging.LogFormatter{})
 
 	if len(os.Args) > 1 && os.Args[1] == "discover" {
 		discoverFlags := flag.NewFlagSet("discover", flag.ExitOnError)
@@ -121,13 +122,6 @@ func run() (exitStatus int) {
 			Exclude:     exclude,
 		})
 		return code
-	}
-
-	// For legacy --discover-json flag or JSON requests, keep stdout clean
-	isJSONDiscover := argvEnablesBoolFlag(os.Args[1:], "discover-json")
-	isDiscoverMode := isJSONDiscover || argvEnablesBoolFlag(os.Args[1:], "discover")
-	if !isJSONDiscover {
-		fmt.Printf("CLIProxyAPI Version: %s, Commit: %s, BuiltAt: %s\n", buildinfo.Version, buildinfo.Commit, buildinfo.BuildDate)
 	}
 
 	// Command-line flags to control the application's behavior.
@@ -178,6 +172,7 @@ func run() (exitStatus int) {
 	var vertexImportPrefix string
 	var siwcBind string
 	var configPath string
+	var checkConfig bool
 	var password string
 	var homeJWT string
 	var homeDisableClusterDiscovery bool
@@ -188,63 +183,74 @@ func run() (exitStatus int) {
 	var managementBaseURL string
 	var localModel bool
 
-	// Define command-line flags for different operation modes.
-	flag.BoolVar(&login, "login", false, "Login Google Account")
-	flag.BoolVar(&codexLogin, "codex-login", false, "Login to Codex using OAuth")
-	flag.BoolVar(&codexDeviceLogin, "codex-device-login", false, "Login to Codex using device code flow")
-	flag.BoolVar(&claudeLogin, "claude-login", false, "Login to Claude using OAuth")
-	flag.BoolVar(&kiloLogin, "kilo-login", false, "Login to Kilo AI using device flow")
-	flag.BoolVar(&alysisLogin, "alysis-login", false, "Login to Alysis Code Pro using device flow")
-	flag.BoolVar(&iflowLogin, "iflow-login", false, "Login to iFlow using OAuth")
-	flag.BoolVar(&iflowCookie, "iflow-cookie", false, "Login to iFlow using Cookie")
-	flag.BoolVar(&gitlabLogin, "gitlab-login", false, "Login to GitLab Duo using OAuth")
-	flag.BoolVar(&gitlabTokenLogin, "gitlab-token-login", false, "Login to GitLab Duo using a personal access token")
-	flag.BoolVar(&noBrowser, "no-browser", false, "Don't open browser automatically for OAuth")
-	flag.IntVar(&oauthCallbackPort, "oauth-callback-port", 0, "Override OAuth callback port (defaults to provider-specific port; ignored for antigravity, which requires the Google-registered port 51121)")
-	flag.BoolVar(&useIncognito, "incognito", false, "Open browser in incognito/private mode for OAuth (useful for multiple accounts)")
-	flag.BoolVar(&noIncognito, "no-incognito", false, "Force disable incognito mode (uses existing browser session)")
-	flag.StringVar(&loginProxyURL, "login-proxy", "", "Proxy URL used for the OAuth login flow and saved as the new credential's proxy_url (http, https, socks5, socks5h)")
-	flag.BoolVar(&antigravityLogin, "antigravity-login", false, "Login to Antigravity using OAuth")
-	flag.BoolVar(&kimiLogin, "kimi-login", false, "Login to Kimi (.com) using OAuth")
-	flag.BoolVar(&kimiAILogin, "kimi-ai-login", false, "Login to Kimi.ai using OAuth")
-	flag.BoolVar(&xaiLogin, "xai-login", false, "Login to xAI using OAuth")
-	flag.BoolVar(&copilotLogin, "copilot-login", false, "Login to Copilot using device OAuth")
-	flag.BoolVar(&metaLogin, "meta-login", false, "Login to Meta using OAuth")
-	flag.BoolVar(&cursorLogin, "cursor-login", false, "Login to Cursor using OAuth")
-	flag.BoolVar(&kiroLogin, "kiro-login", false, "Login to Kiro using Google OAuth")
-	flag.BoolVar(&zcodeLogin, "zcode-login", false, "Login to GLM ZCode (UNOFFICIAL, opt-in; at your own risk)")
-	flag.BoolVar(&kiroGoogleLogin, "kiro-google-login", false, "Login to Kiro using Google OAuth (same as --kiro-login)")
-	flag.BoolVar(&kiroAWSLogin, "kiro-aws-login", false, "Login to Kiro using AWS Builder ID (device code flow)")
-	flag.BoolVar(&kiroAWSAuthCode, "kiro-aws-authcode", false, "Login to Kiro using AWS Builder ID (authorization code flow, better UX)")
-	flag.BoolVar(&kiroImport, "kiro-import", false, "Import Kiro credentials from Kiro CLI, KIRO_CREDS_FILE, or Kiro IDE")
-	flag.BoolVar(&kiroIDCLogin, "kiro-idc-login", false, "Login to Kiro using IAM Identity Center (IDC)")
-	flag.StringVar(&kiroIDCStartURL, "kiro-idc-start-url", "", "IDC start URL (required with --kiro-idc-login)")
-	flag.StringVar(&kiroIDCRegion, "kiro-idc-region", "", "IDC region (default: us-east-1)")
-	flag.StringVar(&kiroIDCFlow, "kiro-idc-flow", "", "IDC flow type: authcode (default) or device")
-	flag.BoolVar(&githubCopilotLogin, "github-copilot-login", false, "Login to GitHub Copilot using device flow")
-	flag.BoolVar(&clineLogin, "cline-login", false, "Login to Cline using OAuth")
-	flag.BoolVar(&codeBuddyLogin, "codebuddy-login", false, "Login to CodeBuddy using browser OAuth flow")
-	flag.BoolVar(&workBuddyLogin, "workbuddy-login", false, "Login to WorkBuddy global using browser OAuth flow")
-	flag.StringVar(&projectID, "project_id", "", "Project ID (Gemini only, not required)")
-	flag.BoolVar(&devinLogin, "devin-login", false, "Login to Devin using OAuth")
-	flag.BoolVar(&googleUltraLogin, "google-ultra-login", false, "Login to Google AI Ultra using OAuth")
-	flag.BoolVar(&discoverGateways, "discover", false, "Discover local AI gateways and CPA instances on the LAN")
-	flag.IntVar(&discoverTimeout, "discover-timeout", 3, "Timeout in seconds for LAN discovery (default 3s)")
-	flag.BoolVar(&discoverJSON, "discover-json", false, "Output discovered gateways in JSON format")
-	flag.StringVar(&discoverServiceType, "discover-service-type", "", "DNS-SD service type for LAN discovery (default _ai-gateway._tcp)")
-	flag.Func("discover-include", "Comma-separated interface names to scan during LAN discovery", appendCSV(&discoverInclude))
-	flag.Func("discover-exclude", "Comma-separated interface names to skip during LAN discovery", appendCSV(&discoverExclude))
-	flag.StringVar(&configPath, "config", DefaultConfigPath, "Configure File Path")
-	flag.StringVar(&vertexImport, "vertex-import", "", "Import Vertex service account key JSON file")
-	flag.StringVar(&vertexImportPrefix, "vertex-import-prefix", "", "Prefix for Vertex model namespacing (use with -vertex-import)")
-	flag.StringVar(&siwcBind, "siwc-bind", "", "Bind Sign in with ChatGPT (SIWC) credentials to a Codex credential file")
-	flag.StringVar(&password, "password", "", "")
-	flag.StringVar(&homeJWT, "home-jwt", "", "Home control plane JWT for mTLS certificate bootstrap and connection")
-	flag.BoolVar(&homeDisableClusterDiscovery, "home-disable-cluster-discovery", false, "Disable Home CLUSTER NODES discovery and keep using the configured -home-jwt address")
-	flag.BoolVar(&tuiMode, "tui", false, "Start with terminal management UI")
-	flag.BoolVar(&standalone, "standalone", false, "In TUI mode, start an embedded local server")
-	flag.StringVar(&managementBaseURL, "management-base-url", "", "Base URL of remote management API for TUI client mode (e.g. https://proxy.example.com)")
-	flag.BoolVar(&localModel, "local-model", false, "Use embedded model catalogs unless models.catalog, models.codex-catalog, or models.devin-catalog explicitly overrides the source; still fetch models.dev limits on each server start")
+	registerServerFlags(flag.CommandLine, &serverFlagPointers{
+		codexLogin:                  &codexLogin,
+		codexDeviceLogin:            &codexDeviceLogin,
+		claudeLogin:                 &claudeLogin,
+		noBrowser:                   &noBrowser,
+		oauthCallbackPort:           &oauthCallbackPort,
+		loginProxyURL:               &loginProxyURL,
+		antigravityLogin:            &antigravityLogin,
+		kimiLogin:                   &kimiLogin,
+		kimiAILogin:                 &kimiAILogin,
+		xaiLogin:                    &xaiLogin,
+		copilotLogin:                &copilotLogin,
+		devinLogin:                  &devinLogin,
+		metaLogin:                   &metaLogin,
+		googleUltraLogin:            &googleUltraLogin,
+		discoverGateways:            &discoverGateways,
+		discoverTimeout:             &discoverTimeout,
+		discoverJSON:                &discoverJSON,
+		discoverServiceType:         &discoverServiceType,
+		discoverInclude:             &discoverInclude,
+		discoverExclude:             &discoverExclude,
+		configPath:                  &configPath,
+		checkConfig:                 &checkConfig,
+		vertexImport:                &vertexImport,
+		vertexImportPrefix:          &vertexImportPrefix,
+		siwcBind:                    &siwcBind,
+		password:                    &password,
+		homeJWT:                     &homeJWT,
+		homeDisableClusterDiscovery: &homeDisableClusterDiscovery,
+		tuiMode:                     &tuiMode,
+		standalone:                  &standalone,
+		managementBaseURL:           &managementBaseURL,
+		localModel:                  &localModel,
+		// Fork-only flags.
+		login:              &login,
+		kiloLogin:          &kiloLogin,
+		alysisLogin:        &alysisLogin,
+		iflowLogin:         &iflowLogin,
+		iflowCookie:        &iflowCookie,
+		gitlabLogin:        &gitlabLogin,
+		gitlabTokenLogin:   &gitlabTokenLogin,
+		useIncognito:       &useIncognito,
+		noIncognito:        &noIncognito,
+		cursorLogin:        &cursorLogin,
+		zcodeLogin:         &zcodeLogin,
+		kiroLogin:          &kiroLogin,
+		kiroGoogleLogin:    &kiroGoogleLogin,
+		kiroAWSLogin:       &kiroAWSLogin,
+		kiroAWSAuthCode:    &kiroAWSAuthCode,
+		kiroImport:         &kiroImport,
+		kiroIDCLogin:       &kiroIDCLogin,
+		kiroIDCStartURL:    &kiroIDCStartURL,
+		kiroIDCRegion:      &kiroIDCRegion,
+		kiroIDCFlow:        &kiroIDCFlow,
+		githubCopilotLogin: &githubCopilotLogin,
+		clineLogin:         &clineLogin,
+		codeBuddyLogin:     &codeBuddyLogin,
+		workBuddyLogin:     &workBuddyLogin,
+		projectID:          &projectID,
+	})
+
+	// For legacy --discover-json, --discover, or --check-config requests, keep stdout clean.
+	isJSONDiscover := argvEnablesBoolFlagWithSet(flag.CommandLine, os.Args[1:], "discover-json")
+	isDiscoverMode := isJSONDiscover || argvEnablesBoolFlagWithSet(flag.CommandLine, os.Args[1:], "discover")
+	isCheckConfigMode := argvEnablesBoolFlagWithSet(flag.CommandLine, os.Args[1:], "check-config")
+	if !isJSONDiscover && !isCheckConfigMode {
+		fmt.Printf("CLIProxyAPI Version: %s, Commit: %s, BuiltAt: %s\n", buildinfo.Version, buildinfo.Commit, buildinfo.BuildDate)
+	}
 
 	flag.CommandLine.Usage = func() {
 		out := flag.CommandLine.Output()
@@ -274,7 +280,7 @@ func run() (exitStatus int) {
 	}
 
 	pluginHost := pluginhost.New()
-	if !isDiscoverMode {
+	if !isDiscoverMode && !isCheckConfigMode {
 		if bootstrapCfg := loadPluginBootstrapConfig(pluginBootstrapConfigPath(os.Args[1:], DefaultConfigPath)); bootstrapCfg != nil {
 			pluginHost.ApplyConfig(context.Background(), bootstrapCfg)
 			pluginHost.RegisterCommandLineFlags(context.Background(), flag.CommandLine)
@@ -283,6 +289,10 @@ func run() (exitStatus int) {
 
 	// Parse the command-line flags.
 	flag.Parse()
+
+	if checkConfig {
+		return cmd.DoCheckConfig(configPath)
+	}
 
 	if discoverGateways || discoverJSON {
 		cfgInclude, cfgExclude := cmd.LoadDiscoveryScanFilters(configPath)
@@ -296,6 +306,10 @@ func run() (exitStatus int) {
 		})
 		return code
 	}
+
+	// Initialize Gin log pipe writers only for non-preflight execution modes.
+	logging.SetupBaseLogger()
+	log.SetOutput(os.Stderr)
 
 	// Core application variables.
 	var err error
@@ -1062,7 +1076,198 @@ func appendCSV(dst *[]string) func(string) error {
 	}
 }
 
+type serverFlagPointers struct {
+	codexLogin                  *bool
+	codexDeviceLogin            *bool
+	claudeLogin                 *bool
+	noBrowser                   *bool
+	oauthCallbackPort           *int
+	loginProxyURL               *string
+	antigravityLogin            *bool
+	kimiLogin                   *bool
+	kimiAILogin                 *bool
+	xaiLogin                    *bool
+	copilotLogin                *bool
+	devinLogin                  *bool
+	metaLogin                   *bool
+	googleUltraLogin            *bool
+	discoverGateways            *bool
+	discoverTimeout             *int
+	discoverJSON                *bool
+	discoverServiceType         *string
+	discoverInclude             *[]string
+	discoverExclude             *[]string
+	configPath                  *string
+	checkConfig                 *bool
+	vertexImport                *string
+	vertexImportPrefix          *string
+	siwcBind                    *string
+	password                    *string
+	homeJWT                     *string
+	homeDisableClusterDiscovery *bool
+	tuiMode                     *bool
+	standalone                  *bool
+	managementBaseURL           *string
+	localModel                  *bool
+
+	// Fork-only flags.
+	login              *bool
+	kiloLogin          *bool
+	alysisLogin        *bool
+	iflowLogin         *bool
+	iflowCookie        *bool
+	gitlabLogin        *bool
+	gitlabTokenLogin   *bool
+	useIncognito       *bool
+	noIncognito        *bool
+	cursorLogin        *bool
+	zcodeLogin         *bool
+	kiroLogin          *bool
+	kiroGoogleLogin    *bool
+	kiroAWSLogin       *bool
+	kiroAWSAuthCode    *bool
+	kiroImport         *bool
+	kiroIDCLogin       *bool
+	kiroIDCStartURL    *string
+	kiroIDCRegion      *string
+	kiroIDCFlow        *string
+	githubCopilotLogin *bool
+	clineLogin         *bool
+	codeBuddyLogin     *bool
+	workBuddyLogin     *bool
+	projectID          *string
+}
+
+func newDiscardServerFlagPointers() *serverFlagPointers {
+	return &serverFlagPointers{
+		codexLogin:                  new(bool),
+		codexDeviceLogin:            new(bool),
+		claudeLogin:                 new(bool),
+		noBrowser:                   new(bool),
+		oauthCallbackPort:           new(int),
+		loginProxyURL:               new(string),
+		antigravityLogin:            new(bool),
+		kimiLogin:                   new(bool),
+		kimiAILogin:                 new(bool),
+		xaiLogin:                    new(bool),
+		copilotLogin:                new(bool),
+		devinLogin:                  new(bool),
+		metaLogin:                   new(bool),
+		googleUltraLogin:            new(bool),
+		discoverGateways:            new(bool),
+		discoverTimeout:             new(int),
+		discoverJSON:                new(bool),
+		discoverServiceType:         new(string),
+		discoverInclude:             new([]string),
+		discoverExclude:             new([]string),
+		configPath:                  new(string),
+		checkConfig:                 new(bool),
+		vertexImport:                new(string),
+		vertexImportPrefix:          new(string),
+		siwcBind:                    new(string),
+		password:                    new(string),
+		homeJWT:                     new(string),
+		homeDisableClusterDiscovery: new(bool),
+		tuiMode:                     new(bool),
+		standalone:                  new(bool),
+		managementBaseURL:           new(string),
+		localModel:                  new(bool),
+		login:                       new(bool),
+		kiloLogin:                   new(bool),
+		alysisLogin:                 new(bool),
+		iflowLogin:                  new(bool),
+		iflowCookie:                 new(bool),
+		gitlabLogin:                 new(bool),
+		gitlabTokenLogin:            new(bool),
+		useIncognito:                new(bool),
+		noIncognito:                 new(bool),
+		cursorLogin:                 new(bool),
+		zcodeLogin:                  new(bool),
+		kiroLogin:                   new(bool),
+		kiroGoogleLogin:             new(bool),
+		kiroAWSLogin:                new(bool),
+		kiroAWSAuthCode:             new(bool),
+		kiroImport:                  new(bool),
+		kiroIDCLogin:                new(bool),
+		kiroIDCStartURL:             new(string),
+		kiroIDCRegion:               new(string),
+		kiroIDCFlow:                 new(string),
+		githubCopilotLogin:          new(bool),
+		clineLogin:                  new(bool),
+		codeBuddyLogin:              new(bool),
+		workBuddyLogin:              new(bool),
+		projectID:                   new(string),
+	}
+}
+
+func registerServerFlags(fs *flag.FlagSet, opts *serverFlagPointers) {
+	fs.BoolVar(opts.codexLogin, "codex-login", false, "Login to Codex using OAuth")
+	fs.BoolVar(opts.codexDeviceLogin, "codex-device-login", false, "Login to Codex using device code flow")
+	fs.BoolVar(opts.claudeLogin, "claude-login", false, "Login to Claude using OAuth")
+	fs.BoolVar(opts.noBrowser, "no-browser", false, "Don't open browser automatically for OAuth")
+	fs.IntVar(opts.oauthCallbackPort, "oauth-callback-port", 0, "Override OAuth callback port (defaults to provider-specific port; ignored for antigravity, which requires the Google-registered port 51121)")
+	fs.StringVar(opts.loginProxyURL, "login-proxy", "", "Proxy URL used for the OAuth login flow and saved as the new credential's proxy_url (http, https, socks5, socks5h)")
+	fs.BoolVar(opts.antigravityLogin, "antigravity-login", false, "Login to Antigravity using OAuth")
+	fs.BoolVar(opts.kimiLogin, "kimi-login", false, "Login to Kimi (.com) using OAuth")
+	fs.BoolVar(opts.kimiAILogin, "kimi-ai-login", false, "Login to Kimi.ai using OAuth")
+	fs.BoolVar(opts.xaiLogin, "xai-login", false, "Login to xAI using OAuth")
+	fs.BoolVar(opts.copilotLogin, "copilot-login", false, "Login to Copilot using device OAuth")
+	fs.BoolVar(opts.devinLogin, "devin-login", false, "Login to Devin using OAuth")
+	fs.BoolVar(opts.metaLogin, "meta-login", false, "Login to Meta using OAuth")
+	fs.BoolVar(opts.googleUltraLogin, "google-ultra-login", false, "Login to Google AI Ultra using OAuth")
+	fs.BoolVar(opts.discoverGateways, "discover", false, "Discover local AI gateways and CPA instances on the LAN")
+	fs.IntVar(opts.discoverTimeout, "discover-timeout", 3, "Timeout in seconds for LAN discovery (default 3s)")
+	fs.BoolVar(opts.discoverJSON, "discover-json", false, "Output discovered gateways in JSON format")
+	fs.StringVar(opts.discoverServiceType, "discover-service-type", "", "DNS-SD service type for LAN discovery (default _ai-gateway._tcp)")
+	fs.Func("discover-include", "Comma-separated interface names to scan during LAN discovery", appendCSV(opts.discoverInclude))
+	fs.Func("discover-exclude", "Comma-separated interface names to skip during LAN discovery", appendCSV(opts.discoverExclude))
+	fs.StringVar(opts.configPath, "config", DefaultConfigPath, "Configure File Path")
+	fs.BoolVar(opts.checkConfig, "check-config", false, "Validate the configuration file in read-only mode, emit a JSON report, and exit")
+	fs.StringVar(opts.vertexImport, "vertex-import", "", "Import Vertex service account key JSON file")
+	fs.StringVar(opts.vertexImportPrefix, "vertex-import-prefix", "", "Prefix for Vertex model namespacing (use with -vertex-import)")
+	fs.StringVar(opts.siwcBind, "siwc-bind", "", "Bind Sign in with ChatGPT (SIWC) credentials to a Codex credential file")
+	fs.StringVar(opts.password, "password", "", "")
+	fs.StringVar(opts.homeJWT, "home-jwt", "", "Home control plane JWT for mTLS certificate bootstrap and connection")
+	fs.BoolVar(opts.homeDisableClusterDiscovery, "home-disable-cluster-discovery", false, "Disable Home CLUSTER NODES discovery and keep using the configured -home-jwt address")
+	fs.BoolVar(opts.tuiMode, "tui", false, "Start with terminal management UI")
+	fs.BoolVar(opts.standalone, "standalone", false, "In TUI mode, start an embedded local server")
+	fs.StringVar(opts.managementBaseURL, "management-base-url", "", "Base URL of remote management API for TUI client mode (e.g. https://proxy.example.com)")
+	fs.BoolVar(opts.localModel, "local-model", false, "Use embedded model catalogs unless models.catalog, models.codex-catalog, or models.devin-catalog explicitly overrides the source; still fetch models.dev limits on each server start")
+	// Fork-only flags.
+	fs.BoolVar(opts.login, "login", false, "Login Google Account")
+	fs.BoolVar(opts.kiloLogin, "kilo-login", false, "Login to Kilo AI using device flow")
+	fs.BoolVar(opts.alysisLogin, "alysis-login", false, "Login to Alysis Code Pro using device flow")
+	fs.BoolVar(opts.iflowLogin, "iflow-login", false, "Login to iFlow using OAuth")
+	fs.BoolVar(opts.iflowCookie, "iflow-cookie", false, "Login to iFlow using Cookie")
+	fs.BoolVar(opts.gitlabLogin, "gitlab-login", false, "Login to GitLab Duo using OAuth")
+	fs.BoolVar(opts.gitlabTokenLogin, "gitlab-token-login", false, "Login to GitLab Duo using a personal access token")
+	fs.BoolVar(opts.useIncognito, "incognito", false, "Open browser in incognito/private mode for OAuth (useful for multiple accounts)")
+	fs.BoolVar(opts.noIncognito, "no-incognito", false, "Force disable incognito mode (uses existing browser session)")
+	fs.BoolVar(opts.cursorLogin, "cursor-login", false, "Login to Cursor using OAuth")
+	fs.BoolVar(opts.zcodeLogin, "zcode-login", false, "Login to GLM ZCode (UNOFFICIAL, opt-in; at your own risk)")
+	fs.BoolVar(opts.kiroLogin, "kiro-login", false, "Login to Kiro using Google OAuth")
+	fs.BoolVar(opts.kiroGoogleLogin, "kiro-google-login", false, "Login to Kiro using Google OAuth (same as --kiro-login)")
+	fs.BoolVar(opts.kiroAWSLogin, "kiro-aws-login", false, "Login to Kiro using AWS Builder ID (device code flow)")
+	fs.BoolVar(opts.kiroAWSAuthCode, "kiro-aws-authcode", false, "Login to Kiro using AWS Builder ID (authorization code flow, better UX)")
+	fs.BoolVar(opts.kiroImport, "kiro-import", false, "Import Kiro credentials from Kiro CLI, KIRO_CREDS_FILE, or Kiro IDE")
+	fs.BoolVar(opts.kiroIDCLogin, "kiro-idc-login", false, "Login to Kiro using IAM Identity Center (IDC)")
+	fs.StringVar(opts.kiroIDCStartURL, "kiro-idc-start-url", "", "IDC start URL (required with --kiro-idc-login)")
+	fs.StringVar(opts.kiroIDCRegion, "kiro-idc-region", "", "IDC region (default: us-east-1)")
+	fs.StringVar(opts.kiroIDCFlow, "kiro-idc-flow", "", "IDC flow type: authcode (default) or device")
+	fs.BoolVar(opts.githubCopilotLogin, "github-copilot-login", false, "Login to GitHub Copilot using device flow")
+	fs.BoolVar(opts.clineLogin, "cline-login", false, "Login to Cline using OAuth")
+	fs.BoolVar(opts.codeBuddyLogin, "codebuddy-login", false, "Login to CodeBuddy using browser OAuth flow")
+	fs.BoolVar(opts.workBuddyLogin, "workbuddy-login", false, "Login to WorkBuddy global using browser OAuth flow")
+	fs.StringVar(opts.projectID, "project_id", "", "Project ID (Gemini only, not required)")
+}
+
 func argvEnablesBoolFlag(args []string, name string) bool {
+	fs := flag.NewFlagSet("cli-proxy-api", flag.ContinueOnError)
+	registerServerFlags(fs, newDiscardServerFlagPointers())
+	return argvEnablesBoolFlagWithSet(fs, args, name)
+}
+
+func argvEnablesBoolFlagWithSet(fs *flag.FlagSet, args []string, name string) bool {
 	enabled := false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -1080,7 +1285,7 @@ func argvEnablesBoolFlag(args []string, name string) bool {
 				enabled = parsed
 			}
 		}
-		if !hasValue && argvFlagConsumesValue(flagName) {
+		if !hasValue && flagSetFlagConsumesValue(fs, flagName) {
 			if i+1 < len(args) && args[i+1] != "--" {
 				i++
 			}
@@ -1089,16 +1294,19 @@ func argvEnablesBoolFlag(args []string, name string) bool {
 	return enabled
 }
 
-func argvFlagConsumesValue(name string) bool {
-	switch name {
-	case "codex-login", "codex-device-login", "claude-login", "no-browser",
-		"antigravity-login", "kimi-login", "kimi-ai-login", "xai-login", "copilot-login", "devin-login", "meta-login",
-		"discover", "discover-json", "home-disable-cluster-discovery",
-		"tui", "standalone", "local-model":
+func flagSetFlagConsumesValue(fs *flag.FlagSet, name string) bool {
+	if name == "" {
 		return false
-	default:
-		return name != ""
 	}
+	if fs != nil {
+		if registered := fs.Lookup(name); registered != nil {
+			if boolFlag, ok := registered.Value.(interface{ IsBoolFlag() bool }); ok && boolFlag.IsBoolFlag() {
+				return false
+			}
+			return true
+		}
+	}
+	return true
 }
 
 func splitArgvFlag(arg string) (name, value string, hasValue bool) {

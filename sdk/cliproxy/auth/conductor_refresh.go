@@ -1277,8 +1277,10 @@ func ApplyDevinQuotaRestoration(auth, existing *Auth, now time.Time) bool {
 		}
 		if shadow := state.credentialQuotaShadow; shadow != nil && isModelStateActiveCooldown(shadow, now) {
 			preservedSeq := shadow.cooldownRecordedSeq
+			prevState := state.cloneShallow()
 			*state = *shadow.cloneShallow()
 			state.cooldownRecordedSeq = preservedSeq
+			preserveModelStateRecoveryWatermarks(state, prevState)
 			state.credentialQuotaPropagated = false
 			state.credentialQuotaShadow = nil
 			state.UpdatedAt = now
@@ -1437,7 +1439,9 @@ func clearUnauthorizedModelStates(auth *Auth, now time.Time) []string {
 		if (state.credentialQuotaPropagated || state.Quota.Reason == "credential_quota") &&
 			(!state.Quota.Exceeded || (!state.Quota.NextRecoverAt.IsZero() && !state.Quota.NextRecoverAt.After(now))) {
 			if shadow := state.credentialQuotaShadow; shadow != nil && isModelStateActiveCooldown(shadow, now) {
+				prevState := state.cloneShallow()
 				*state = *shadow.cloneShallow()
+				preserveModelStateRecoveryWatermarks(state, prevState)
 				state.UpdatedAt = now
 				isUnauth = isUnauthorizedModelState(state)
 				shadowUnauth = false
@@ -1664,6 +1668,15 @@ func reconcileAuthGrantCooldownAfterRefresh(auth, existing *Auth, preserveNonAut
 				if existing.cooldownRecordedSeq > auth.cooldownRecordedSeq {
 					auth.cooldownRecordedSeq = existing.cooldownRecordedSeq
 				}
+				if existing.availabilityRecoveredSeq > auth.availabilityRecoveredSeq {
+					auth.availabilityRecoveredSeq = existing.availabilityRecoveredSeq
+				}
+				if existing.quotaResetSeq > auth.quotaResetSeq {
+					auth.quotaResetSeq = existing.quotaResetSeq
+				}
+				if existing.cooldownExpiredSeq > auth.cooldownExpiredSeq {
+					auth.cooldownExpiredSeq = existing.cooldownExpiredSeq
+				}
 				if auth.LastError == nil && existing.LastError != nil {
 					auth.LastError = cloneError(existing.LastError)
 				}
@@ -1686,6 +1699,15 @@ func reconcileAuthGrantCooldownAfterRefresh(auth, existing *Auth, preserveNonAut
 		auth.forceCooldownSeeded = existing.forceCooldownSeeded || auth.forceCooldownSeeded
 		if existing.cooldownRecordedSeq > auth.cooldownRecordedSeq {
 			auth.cooldownRecordedSeq = existing.cooldownRecordedSeq
+		}
+		if existing.availabilityRecoveredSeq > auth.availabilityRecoveredSeq {
+			auth.availabilityRecoveredSeq = existing.availabilityRecoveredSeq
+		}
+		if existing.quotaResetSeq > auth.quotaResetSeq {
+			auth.quotaResetSeq = existing.quotaResetSeq
+		}
+		if existing.cooldownExpiredSeq > auth.cooldownExpiredSeq {
+			auth.cooldownExpiredSeq = existing.cooldownExpiredSeq
 		}
 	}
 
@@ -1978,7 +2000,7 @@ func WithForceRefresh(ctx context.Context) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return context.WithValue(ctx, forceRefreshContextKey{}, true)
+	return baseauth.WithSkipRefreshReadiness(context.WithValue(ctx, forceRefreshContextKey{}, true))
 }
 
 // IsForceRefreshContext reports whether ctx carries an explicit forced credential refresh marker.
