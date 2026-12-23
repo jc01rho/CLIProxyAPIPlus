@@ -39,7 +39,10 @@ func TestManagerWeightedAliasesFallbackOnlyAfterRealQuotaFailure(t *testing.T) {
 					t.Fatalf("healthy alias unnecessarily fell back: %d fallback calls", got)
 				}
 				f.executor.mu.Lock()
-				f.executor.failFor = map[string]error{f.targets[0]: &Error{HTTPStatus: http.StatusTooManyRequests, Message: "real synthetic upstream quota"}}
+				f.executor.failFor = map[string]error{}
+				for _, target := range f.targets {
+					f.executor.failFor[target] = &Error{HTTPStatus: http.StatusTooManyRequests, Message: "real synthetic upstream quota"}
+				}
 				f.executor.mu.Unlock()
 				for attempt := 0; attempt < 2; attempt++ {
 					want = fallback.ID + ":higher-coding"
@@ -47,8 +50,8 @@ func TestManagerWeightedAliasesFallbackOnlyAfterRealQuotaFailure(t *testing.T) {
 						t.Fatalf("quota fallback attempt %d: payload=%q error=%v, want %q", attempt, got, err, want)
 					}
 				}
-				if got := len(f.executor.ExecuteCalls()) + len(f.executor.StreamCalls()); got != 2 {
-					t.Fatalf("primary calls=%d, want healthy call then real 429; later request must retain cooldown", got)
+				if got := len(f.executor.ExecuteCalls()) + len(f.executor.StreamCalls()); got != 1+len(f.targets) {
+					t.Fatalf("primary calls=%d, want healthy call then one real 429 per target; later request must retain cooldown", got)
 				}
 			})
 		}

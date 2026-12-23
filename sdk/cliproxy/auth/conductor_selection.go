@@ -3002,7 +3002,8 @@ func (m *Manager) routeAwareSelectionRequired(auth *Auth, routeModel string) boo
 	if auth == nil || strings.TrimSpace(routeModel) == "" {
 		return false
 	}
-	if len(m.configuredSelectionModelPool(auth, routeModel)) > 1 {
+	// An OAuth alias pool needs per-credential checks even when exclusions shrink it.
+	if pool := m.configuredSelectionModelPool(auth, routeModel); len(pool) > 1 || (pool != nil && !isConfiguredModelRoutingAuth(auth)) {
 		return true
 	}
 	if m.usesPublishedModelRoutes(auth) {

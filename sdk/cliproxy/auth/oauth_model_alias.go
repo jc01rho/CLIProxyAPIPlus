@@ -87,6 +87,9 @@ type OAuthModelAliasTable struct {
 	// precomputed at compile time so the "requested model is an upstream model"
 	// phase is a set lookup instead of a per-request scan over every alias entry.
 	upstreamIndex map[string]map[string]struct{}
+	// pools maps channel -> alias (lower) -> upstream models, only for aliases
+	// listed with more than one model.
+	pools map[string]map[string][]string
 
 	// cache is a snapshot-local memoization of the auth-independent alias table
 	// resolution. It is discarded automatically whenever SetOAuthModelAlias
@@ -114,6 +117,7 @@ func CompileOAuthModelAliasTable(aliases map[string][]internalconfig.OAuthModelA
 	out := &OAuthModelAliasTable{
 		reverse:       make(map[string]map[string]oauthModelAliasEntry, len(aliases)),
 		upstreamIndex: make(map[string]map[string]struct{}, len(aliases)),
+		pools:         make(map[string]map[string][]string),
 	}
 	for rawChannel, entries := range aliases {
 		channel := strings.ToLower(strings.TrimSpace(rawChannel))
@@ -121,6 +125,7 @@ func CompileOAuthModelAliasTable(aliases map[string][]internalconfig.OAuthModelA
 			continue
 		}
 		rev := make(map[string]oauthModelAliasEntry, len(entries))
+		pools := make(map[string][]string)
 		for _, entry := range entries {
 			name := strings.TrimSpace(entry.Name)
 			alias := strings.TrimSpace(entry.Alias)
@@ -131,7 +136,12 @@ func CompileOAuthModelAliasTable(aliases map[string][]internalconfig.OAuthModelA
 				continue
 			}
 			aliasKey := strings.ToLower(alias)
-			if _, exists := rev[aliasKey]; exists {
+			if first, exists := rev[aliasKey]; exists {
+				pool := pools[aliasKey]
+				if pool == nil {
+					pool = []string{first.upstreamModel}
+				}
+				pools[aliasKey] = appendPoolMember(pool, name)
 				continue
 			}
 			rev[aliasKey] = oauthModelAliasEntry{
@@ -143,12 +153,20 @@ func CompileOAuthModelAliasTable(aliases map[string][]internalconfig.OAuthModelA
 		}
 		if len(rev) > 0 {
 			out.reverse[channel] = rev
-			out.upstreamIndex[channel] = compileUpstreamModelIndex(rev)
+			index := compileUpstreamModelIndex(rev)
+			for _, pool := range pools {
+				for _, member := range pool {
+					index[strings.ToLower(member)] = struct{}{}
+				}
+			}
+			out.upstreamIndex[channel] = index
+			out.pools[channel] = pools
 		}
 	}
 	if len(out.reverse) == 0 {
 		out.reverse = nil
 		out.upstreamIndex = nil
+		out.pools = nil
 	}
 	return out
 }
@@ -976,7 +994,7 @@ func (m *Manager) resolveBlockedForkAliasTarget(auth *Auth, requestedModel strin
 }
 
 // OAuthModelAliasesForAuth merges account and channel aliases for model publication.
-// The first mapping for a visible alias wins, matching execution lookup.
+// Account mappings shadow channel mappings, matching execution lookup.
 func OAuthModelAliasesForAuth(attributes map[string]string, globalAliases []internalconfig.OAuthModelAlias) []internalconfig.OAuthModelAlias {
 	perAuthAliases := OAuthModelAliasesFromAttributes(attributes)
 	if len(perAuthAliases) == 0 {
@@ -987,7 +1005,10 @@ func OAuthModelAliasesForAuth(attributes map[string]string, globalAliases []inte
 	}
 	out := make([]internalconfig.OAuthModelAlias, 0, len(perAuthAliases)+len(globalAliases))
 	seenAlias := make(map[string]struct{}, len(perAuthAliases)+len(globalAliases))
+	// Rows of one layer that share an alias form a pool and are all kept; the
+	// account layer still shadows the channel layer.
 	add := func(aliases []internalconfig.OAuthModelAlias) {
+		added := make([]string, 0, len(aliases))
 		for _, entry := range aliases {
 			alias := strings.TrimSpace(entry.Alias)
 			if alias == "" {
@@ -997,8 +1018,11 @@ func OAuthModelAliasesForAuth(attributes map[string]string, globalAliases []inte
 			if _, exists := seenAlias[key]; exists {
 				continue
 			}
-			seenAlias[key] = struct{}{}
+			added = append(added, key)
 			out = append(out, entry)
+		}
+		for _, key := range added {
+			seenAlias[key] = struct{}{}
 		}
 	}
 	add(perAuthAliases)
@@ -1066,6 +1090,7 @@ func normalizeOAuthModelAliasAuthKind(authKind string) string {
 // host catalog. The host supplies its model identity and clone operations.
 func PublishOAuthAliases[T any](aliases []internalconfig.OAuthModelAlias, models []*T, modelID func(*T) string, cloneAlias func(*T, string, internalconfig.OAuthModelAlias) *T) []*T {
 	forward := make(map[string][]internalconfig.OAuthModelAlias, len(aliases))
+	targets := make(map[string][]string, len(aliases))
 	for _, entry := range aliases {
 		entry.Name = strings.TrimSpace(entry.Name)
 		entry.Alias = strings.TrimSpace(entry.Alias)
@@ -1075,6 +1100,7 @@ func PublishOAuthAliases[T any](aliases []internalconfig.OAuthModelAlias, models
 		}
 		key := strings.ToLower(entry.Name)
 		forward[key] = append(forward[key], entry)
+		targets[entry.Alias] = appendPoolMember(targets[entry.Alias], entry.Name)
 	}
 	if len(forward) == 0 {
 		return models
@@ -1125,6 +1151,11 @@ func PublishOAuthAliases[T any](aliases []internalconfig.OAuthModelAlias, models
 				continue
 			}
 			if _, exists := seen[mappedID]; exists {
+				// A pool hides all of its members behind the alias name,
+				// whichever catalog entry claimed that name first.
+				if len(targets[mappedID]) > 1 {
+					addedAlias = true
+				}
 				continue
 			}
 			seen[mappedID] = struct{}{}
