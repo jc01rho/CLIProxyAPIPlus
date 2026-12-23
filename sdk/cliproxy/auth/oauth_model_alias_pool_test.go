@@ -70,6 +70,64 @@ func TestOAuthAliasPoolSkipsExcludedTarget(t *testing.T) {
 	}
 }
 
+func TestOAuthAliasPoolSendsNothingWhenEveryTargetExcluded(t *testing.T) {
+	f := newAliasAvailabilityFixture(t, &RoundRobinSelector{}, "oauth-glm", false)
+	stored, _ := f.manager.GetByID(f.auth.ID)
+	stored.Attributes = map[string]string{"excluded_models": "glm-5.3,glm-5.3-flash"}
+	if _, err := f.manager.Update(context.Background(), stored); err != nil {
+		t.Fatal(err)
+	}
+
+	if payload, err := f.run(t, "execute", "unwrapped"); err == nil {
+		t.Fatalf("excluded pool served payload %q, want an error", payload)
+	}
+	if calls := f.executor.ExecuteCalls(); len(calls) != 0 {
+		t.Fatalf("upstream calls = %v, want none", calls)
+	}
+}
+
+func TestOAuthAliasPoolRotatesAccountAliases(t *testing.T) {
+	f := newAliasAvailabilityFixture(t, &RoundRobinSelector{}, "oauth-glm", false)
+	f.manager.SetOAuthModelAlias(nil)
+	stored, _ := f.manager.GetByID(f.auth.ID)
+	SetOAuthModelAliasesAttribute(stored, []internalconfig.OAuthModelAlias{
+		{Name: "glm-5.3-flash", Alias: "glm", Fork: true},
+		{Name: "glm-5.3", Alias: "glm", Fork: true},
+	})
+	if _, err := f.manager.Update(context.Background(), stored); err != nil {
+		t.Fatal(err)
+	}
+	first, second := f.auth.ID+":glm-5.3-flash", f.auth.ID+":glm-5.3"
+
+	got := executePooledAlias(t, f, 3)
+
+	if want := []string{first, second, first}; !slices.Equal(got, want) {
+		t.Fatalf("pooled alias calls = %v, want %v", got, want)
+	}
+}
+
+func TestOAuthModelAliasesForAuthKeepsPoolsAndShadowsChannel(t *testing.T) {
+	attributes := map[string]string{}
+	auth := &Auth{Attributes: attributes}
+	SetOAuthModelAliasesAttribute(auth, []internalconfig.OAuthModelAlias{
+		{Name: "account-a", Alias: "pooled"}, {Name: "account-b", Alias: "pooled"},
+	})
+	global := []internalconfig.OAuthModelAlias{
+		{Name: "channel-a", Alias: "pooled"},
+		{Name: "channel-b", Alias: "shared"}, {Name: "channel-c", Alias: "shared"},
+	}
+
+	merged := OAuthModelAliasesForAuth(auth.Attributes, global)
+
+	names := make([]string, 0, len(merged))
+	for _, entry := range merged {
+		names = append(names, entry.Name)
+	}
+	if want := []string{"account-a", "account-b", "channel-b", "channel-c"}; !slices.Equal(names, want) {
+		t.Fatalf("merged alias targets = %v, want %v", names, want)
+	}
+}
+
 func TestOAuthAliasPoolYieldsToAccountAlias(t *testing.T) {
 	f := newAliasAvailabilityFixture(t, &RoundRobinSelector{}, "oauth-glm", false)
 	stored, _ := f.manager.GetByID(f.auth.ID)

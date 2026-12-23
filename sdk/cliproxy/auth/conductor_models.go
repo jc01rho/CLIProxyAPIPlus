@@ -830,7 +830,8 @@ func (m *Manager) executionModelCandidatesWithAlias(auth *Auth, routeModel strin
 	}
 	oauthPooled := false
 	if len(candidates) == 0 {
-		if pool := m.oauthAliasPool(auth, requestedModel); len(pool) > 0 {
+		// A non-nil empty pool means every member is excluded: send nothing.
+		if pool := m.oauthAliasPool(auth, requestedModel); pool != nil {
 			offset := m.nextModelPoolOffset(auth, oauthModelPoolKey(auth, requestedModel), len(pool))
 			candidates = rotateStrings(pool, offset)
 			oauthPooled = true
