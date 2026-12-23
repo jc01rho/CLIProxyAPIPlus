@@ -1090,6 +1090,7 @@ func normalizeOAuthModelAliasAuthKind(authKind string) string {
 // host catalog. The host supplies its model identity and clone operations.
 func PublishOAuthAliases[T any](aliases []internalconfig.OAuthModelAlias, models []*T, modelID func(*T) string, cloneAlias func(*T, string, internalconfig.OAuthModelAlias) *T) []*T {
 	forward := make(map[string][]internalconfig.OAuthModelAlias, len(aliases))
+	targets := make(map[string][]string, len(aliases))
 	for _, entry := range aliases {
 		entry.Name = strings.TrimSpace(entry.Name)
 		entry.Alias = strings.TrimSpace(entry.Alias)
@@ -1099,6 +1100,7 @@ func PublishOAuthAliases[T any](aliases []internalconfig.OAuthModelAlias, models
 		}
 		key := strings.ToLower(entry.Name)
 		forward[key] = append(forward[key], entry)
+		targets[entry.Alias] = appendPoolMember(targets[entry.Alias], entry.Name)
 	}
 	if len(forward) == 0 {
 		return models
@@ -1106,7 +1108,6 @@ func PublishOAuthAliases[T any](aliases []internalconfig.OAuthModelAlias, models
 
 	out := make([]*T, 0, len(models))
 	seen := make(map[string]struct{}, len(models))
-	published := make(map[string]struct{}, len(aliases))
 	for _, model := range models {
 		if model == nil {
 			continue
@@ -1150,15 +1151,14 @@ func PublishOAuthAliases[T any](aliases []internalconfig.OAuthModelAlias, models
 				continue
 			}
 			if _, exists := seen[mappedID]; exists {
-				// Another pool member already published the alias, so this
-				// model stays hidden behind it like the first one.
-				if _, pooled := published[mappedID]; pooled {
+				// A pool hides all of its members behind the alias name,
+				// whichever catalog entry claimed that name first.
+				if len(targets[mappedID]) > 1 {
 					addedAlias = true
 				}
 				continue
 			}
 			seen[mappedID] = struct{}{}
-			published[mappedID] = struct{}{}
 			out = append(out, cloneAlias(model, id, entry))
 			addedAlias = true
 		}

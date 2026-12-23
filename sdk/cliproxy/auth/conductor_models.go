@@ -839,8 +839,10 @@ func (m *Manager) executionModelCandidatesWithAlias(auth *Auth, routeModel strin
 	if len(candidates) == 0 {
 		// A non-nil empty pool means every member is excluded: send nothing.
 		if pool := m.oauthAliasPool(auth, requestedModel); pool != nil {
-			offset := m.nextModelPoolOffset(auth, oauthModelPoolKey(auth, requestedModel), len(pool))
-			candidates = rotateStrings(pool, offset)
+			if len(pool) > 0 {
+				offset := m.nextModelPoolOffset(auth, oauthModelPoolKey(auth, requestedModel), len(pool))
+				candidates = rotateStrings(pool, offset)
+			}
 			oauthPooled = true
 		} else if pool := resolveOpenAICompatUpstreamModelPool(routing.config, auth, upstreamModel); len(pool) > 0 {
 			if len(pool) == 1 {

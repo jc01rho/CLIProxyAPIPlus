@@ -164,7 +164,7 @@ func TestPublishOAuthAliasesWithPools(t *testing.T) {
 	}{
 		"alias published once":      {pool, []string{"up-a", "up-b", "other"}, []string{"pooled", "other"}},
 		"fork keeps members":        {forked, []string{"up-a", "up-b"}, []string{"up-a", "pooled", "up-b"}},
-		"real model owns the name":  {pool, []string{"pooled", "up-a", "up-b"}, []string{"pooled", "up-a", "up-b"}},
+		"real model owns the name":  {pool, []string{"pooled", "up-a", "up-b"}, []string{"pooled"}},
 		"real model listed between": {pool, []string{"up-a", "pooled", "up-b"}, []string{"pooled"}},
 	} {
 		t.Run(name, func(t *testing.T) {
