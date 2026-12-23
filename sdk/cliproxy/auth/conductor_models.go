@@ -376,14 +376,14 @@ func (m *Manager) selectionModelForAuth(auth *Auth, routeModel string) string {
 // configuredSelectionModelPool uses the execution pool without advancing its rotation.
 func (m *Manager) configuredSelectionModelPool(auth *Auth, routeModel string) []string {
 	if !isConfiguredModelRoutingAuth(auth) {
-		return nil
+		return m.oauthAliasPool(auth, rewriteModelForAuth(routeModel, auth))
 	}
 	return resolveConfiguredUpstreamModelPool(m.loadAPIKeyModelRouting().config, auth, rewriteModelForAuth(routeModel, auth))
 }
 
 func (m *Manager) isAuthBlockedForRouteModel(ctx context.Context, auth *Auth, routeModel string, now time.Time, clientHeaders ...http.Header) (bool, blockReason, time.Time) {
 	pool := m.configuredSelectionModelPool(auth, routeModel)
-	if len(pool) <= 1 {
+	if len(pool) == 0 || (len(pool) == 1 && isConfiguredModelRoutingAuth(auth)) {
 		return isAuthBlockedForModelForRequest(ctx, auth, m.selectionModelForAuth(auth, routeModel), now, clientHeaders...)
 	}
 	// Pooled execution records and checks each upstream target, not the route key.
@@ -434,7 +434,11 @@ func (m *Manager) clientModelProjectionForAuth(auth *Auth, routeModel string, no
 
 	targetKey := ""
 	if m != nil {
-		targetKey = m.selectionModelKeyForAuth(auth, targetModel)
+		if pool := m.oauthAliasPool(auth, rewriteModelForAuth(targetModel, auth)); len(pool) > 0 {
+			targetKey = canonicalModelKey(poolStateRoute(auth, pool, now))
+		} else {
+			targetKey = m.selectionModelKeyForAuth(auth, targetModel)
+		}
 	}
 	if targetKey == "" {
 		targetKey = canonicalModelKey(targetModel)
@@ -824,8 +828,13 @@ func (m *Manager) executionModelCandidatesWithAlias(auth *Auth, routeModel strin
 			candidates = []string{homeModel}
 		}
 	}
+	oauthPooled := false
 	if len(candidates) == 0 {
-		if pool := resolveOpenAICompatUpstreamModelPool(routing.config, auth, upstreamModel); len(pool) > 0 {
+		if pool := m.oauthAliasPool(auth, requestedModel); len(pool) > 0 {
+			offset := m.nextModelPoolOffset(auth, oauthModelPoolKey(auth, requestedModel), len(pool))
+			candidates = rotateStrings(pool, offset)
+			oauthPooled = true
+		} else if pool := resolveOpenAICompatUpstreamModelPool(routing.config, auth, upstreamModel); len(pool) > 0 {
 			if len(pool) == 1 {
 				candidates = pool
 			} else {
@@ -847,7 +856,8 @@ func (m *Manager) executionModelCandidatesWithAlias(auth *Auth, routeModel strin
 			candidates = []string{resolved}
 		}
 	}
-	pooled := len(candidates) > 1
+	// A pool reduced to one member still records state under that member.
+	pooled := len(candidates) > 1 || oauthPooled
 	return candidates, pooled, aliasResult, routing
 }
 

@@ -87,10 +87,10 @@ func newAliasAvailabilityFixture(t *testing.T, selector Selector, shape string, 
 			aliases = append(aliases, internalconfig.OAuthModelAlias{Name: target, Alias: f.route, Fork: true})
 		}
 		f.manager.SetOAuthModelAlias(map[string][]internalconfig.OAuthModelAlias{f.auth.Provider: aliases})
-		// OAuth aliases resolve one target, unlike configured same-key model pools.
-		f.targets = f.targets[:1]
 		f.stateKey = f.targets[0]
-	} else if len(f.targets) > 1 {
+	}
+	// An alias listed with several targets pools them for OAuth and API keys alike.
+	if len(f.targets) > 1 {
 		// A cooling first target must not hide a healthy later pool member.
 		if seedCooldowns {
 			f.cool(f.targets[0], false)
