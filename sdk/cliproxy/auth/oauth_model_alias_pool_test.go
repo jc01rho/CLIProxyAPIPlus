@@ -5,8 +5,10 @@ import (
 	"net/http"
 	"slices"
 	"testing"
+	"time"
 
 	internalconfig "github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 )
 
 func executePooledAlias(t *testing.T, f aliasAvailabilityFixture, count int) []string {
@@ -84,6 +86,13 @@ func TestOAuthAliasPoolSendsNothingWhenEveryTargetExcluded(t *testing.T) {
 	if calls := f.executor.ExecuteCalls(); len(calls) != 0 {
 		t.Fatalf("upstream calls = %v, want none", calls)
 	}
+	if selected, err := f.manager.SelectAuth(context.Background(), f.auth.Provider, f.route, cliproxyexecutor.Options{}); err == nil {
+		t.Fatalf("excluded pool selected %v, want no eligible credential", selected.ID)
+	}
+	current, _ := f.manager.GetByID(f.auth.ID)
+	if projection := f.manager.clientModelProjectionForAuth(current, f.route, time.Now()); !projection.Suspended {
+		t.Fatalf("excluded pool projection = %+v, want suspended", projection)
+	}
 }
 
 func TestOAuthAliasPoolRotatesAccountAliases(t *testing.T) {
@@ -144,19 +153,37 @@ func TestOAuthAliasPoolYieldsToAccountAlias(t *testing.T) {
 	}
 }
 
-func TestPublishOAuthAliasesExposesPooledAliasOnce(t *testing.T) {
+func TestPublishOAuthAliasesWithPools(t *testing.T) {
 	type model struct{ id string }
-	aliases := []internalconfig.OAuthModelAlias{{Name: "up-a", Alias: "pooled"}, {Name: "up-b", Alias: "pooled"}}
+	pool := []internalconfig.OAuthModelAlias{{Name: "up-a", Alias: "pooled"}, {Name: "up-b", Alias: "pooled"}}
+	forked := []internalconfig.OAuthModelAlias{{Name: "up-a", Alias: "pooled", Fork: true}, {Name: "up-b", Alias: "pooled", Fork: true}}
+	for name, tc := range map[string]struct {
+		aliases []internalconfig.OAuthModelAlias
+		catalog []string
+		want    []string
+	}{
+		"alias published once":      {pool, []string{"up-a", "up-b", "other"}, []string{"pooled", "other"}},
+		"fork keeps members":        {forked, []string{"up-a", "up-b"}, []string{"up-a", "pooled", "up-b"}},
+		"real model owns the name":  {pool, []string{"pooled", "up-a", "up-b"}, []string{"pooled", "up-a", "up-b"}},
+		"real model listed between": {pool, []string{"up-a", "pooled", "up-b"}, []string{"pooled"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			catalog := make([]*model, 0, len(tc.catalog))
+			for _, id := range tc.catalog {
+				catalog = append(catalog, &model{id})
+			}
 
-	published := PublishOAuthAliases(aliases, []*model{{"up-a"}, {"up-b"}, {"other"}},
-		func(m *model) string { return m.id },
-		func(_ *model, _ string, entry internalconfig.OAuthModelAlias) *model { return &model{entry.Alias} })
+			published := PublishOAuthAliases(tc.aliases, catalog,
+				func(m *model) string { return m.id },
+				func(_ *model, _ string, entry internalconfig.OAuthModelAlias) *model { return &model{entry.Alias} })
 
-	ids := make([]string, 0, len(published))
-	for _, m := range published {
-		ids = append(ids, m.id)
-	}
-	if want := []string{"pooled", "other"}; !slices.Equal(ids, want) {
-		t.Fatalf("published models = %v, want %v", ids, want)
+			ids := make([]string, 0, len(published))
+			for _, m := range published {
+				ids = append(ids, m.id)
+			}
+			if !slices.Equal(ids, tc.want) {
+				t.Fatalf("published models = %v, want %v", ids, tc.want)
+			}
+		})
 	}
 }

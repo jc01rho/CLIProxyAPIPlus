@@ -383,6 +383,9 @@ func (m *Manager) configuredSelectionModelPool(auth *Auth, routeModel string) []
 
 func (m *Manager) isAuthBlockedForRouteModel(ctx context.Context, auth *Auth, routeModel string, now time.Time, clientHeaders ...http.Header) (bool, blockReason, time.Time) {
 	pool := m.configuredSelectionModelPool(auth, routeModel)
+	if excludedAliasPool(auth, pool) {
+		return true, blockReasonOther, time.Time{}
+	}
 	if len(pool) == 0 || (len(pool) == 1 && isConfiguredModelRoutingAuth(auth)) {
 		return isAuthBlockedForModelForRequest(ctx, auth, m.selectionModelForAuth(auth, routeModel), now, clientHeaders...)
 	}
@@ -434,7 +437,11 @@ func (m *Manager) clientModelProjectionForAuth(auth *Auth, routeModel string, no
 
 	targetKey := ""
 	if m != nil {
-		if pool := m.oauthAliasPool(auth, rewriteModelForAuth(targetModel, auth)); len(pool) > 0 {
+		pool := m.oauthAliasPool(auth, rewriteModelForAuth(targetModel, auth))
+		if excludedAliasPool(auth, pool) {
+			return registry.ClientModelProjection{ModelID: targetModel, Suspended: true, SuspendReason: "disabled"}
+		}
+		if len(pool) > 0 {
 			targetKey = canonicalModelKey(poolStateRoute(auth, pool, now))
 		} else {
 			targetKey = m.selectionModelKeyForAuth(auth, targetModel)

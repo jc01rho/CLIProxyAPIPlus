@@ -90,6 +90,11 @@ func (m *Manager) oauthAliasPool(auth *Auth, requestedModel string) []string {
 	return pool
 }
 
+// excludedAliasPool reports an OAuth alias pool whose members are all excluded.
+func excludedAliasPool(auth *Auth, pool []string) bool {
+	return pool != nil && len(pool) == 0 && !isConfiguredModelRoutingAuth(auth)
+}
+
 // poolStateRoute picks the pool member whose state represents the alias: the
 // first member that can still serve, so one cooling member never suspends it.
 func poolStateRoute(auth *Auth, pool []string, now time.Time) string {
