@@ -31,9 +31,13 @@ type authUnavailableWarnThrottle struct {
 }
 
 func newAuthUnavailableWarnKey(providers []string, model string) authUnavailableWarnKey {
-	sorted := slices.Clone(providers)
-	slices.Sort(sorted)
-	return authUnavailableWarnKey{providers: strings.Join(sorted, ","), model: model}
+	// Spellings that select the same pool must share one window.
+	names := make([]string, 0, len(providers))
+	for _, provider := range providers {
+		names = append(names, canonicalSchedulingProvider(provider))
+	}
+	slices.Sort(names)
+	return authUnavailableWarnKey{providers: strings.Join(slices.Compact(names), ","), model: model}
 }
 
 // allow reports whether the warning may be logged at now and how many identical

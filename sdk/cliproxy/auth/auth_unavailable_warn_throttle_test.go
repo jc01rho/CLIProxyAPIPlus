@@ -106,3 +106,14 @@ func TestAuthUnavailableWarnThrottleStaysBounded(t *testing.T) {
 		t.Fatal("oldest entry was not evicted")
 	}
 }
+
+func TestAuthUnavailableWarnKeyCanonicalizesProviders(t *testing.T) {
+	want := newAuthUnavailableWarnKey([]string{"claude", "kimi"}, "m")
+	got := newAuthUnavailableWarnKey([]string{" KIMI.com ", "Claude", "claude"}, "m")
+	if got != want {
+		t.Fatalf("key = %#v, want %#v", got, want)
+	}
+	if other := newAuthUnavailableWarnKey([]string{"claude"}, "m"); other == want {
+		t.Fatalf("distinct provider sets share the key %#v", other)
+	}
+}
