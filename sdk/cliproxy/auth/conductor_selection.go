@@ -4632,14 +4632,21 @@ func (m *Manager) warnLogAuthUnavailable(ctx context.Context, providers []string
 		}
 	}
 
-	if len(coolingSummaries) > 0 {
-		sort.Strings(coolingSummaries)
-		entry := logEntryWithRequestID(ctx)
-		providerText := strings.Join(providers, ",")
-		if len(providers) == 1 {
-			entry.Warnf("auth unavailable: %d of %d candidate(s) for model %q (provider=%s) are in cooldown: %s", len(coolingSummaries), totalCandidates, model, providerText, strings.Join(coolingSummaries, ", "))
-		} else {
-			entry.Warnf("auth unavailable: %d of %d candidate(s) for model %q (providers=%s) are in cooldown: %s", len(coolingSummaries), totalCandidates, model, providerText, strings.Join(coolingSummaries, ", "))
-		}
+	if len(coolingSummaries) == 0 {
+		return
 	}
+	suppressed, allow := m.authUnavailableWarn.allow(newAuthUnavailableWarnKey(providers, model), now)
+	if !allow {
+		return
+	}
+	sort.Strings(coolingSummaries)
+	providerLabel := "provider"
+	if len(providers) != 1 {
+		providerLabel = "providers"
+	}
+	message := fmt.Sprintf("auth unavailable: %d of %d candidate(s) for model %q (%s=%s) are in cooldown: %s", len(coolingSummaries), totalCandidates, model, providerLabel, strings.Join(providers, ","), strings.Join(coolingSummaries, ", "))
+	if suppressed > 0 {
+		message += fmt.Sprintf(", suppressed=%d", suppressed)
+	}
+	logEntryWithRequestID(ctx).Warn(message)
 }
