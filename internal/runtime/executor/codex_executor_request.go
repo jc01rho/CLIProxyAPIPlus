@@ -171,6 +171,23 @@ func translateCodexRequestPairWithUpdateIntentContext(ctx context.Context, from,
 	return originalTranslated, body, changed, err
 }
 
+// prepareCodexOriginalPayloadMode determines whether a Codex request path must
+// translate/snapshot originalPayload or can inspect the translated doc directly
+// for original tools metadata before auto-injecting image_generation.
+func prepareCodexOriginalPayloadMode(cfg *config.Config, executor, model, protocol string, originalPayload, payload []byte, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, auth *cliproxyauth.Auth, autoInjectsImageGen bool) (translateOriginal bool, useDocForOriginalTools bool) {
+	needsFullOriginal, needsToolsSnapshot := helps.NeedsOriginalPayloadSnapshot(cfg, executor, model, protocol, req, opts, auth)
+	if needsFullOriginal {
+		return true, false
+	}
+	if !needsToolsSnapshot || !autoInjectsImageGen || len(originalPayload) == 0 {
+		return false, false
+	}
+	if bytes.Equal(originalPayload, payload) {
+		return false, true
+	}
+	return true, false
+}
+
 func translateCodexRequestPairDocWithUpdateIntentContext(ctx context.Context, from, to sdktranslator.Format, model string, originalPayload, payload []byte, stream bool, preserveEmptyThinkingBlocks ...bool) ([]byte, *ojson.Doc, []ojson.Result, bool, error) {
 	isCompat := len(preserveEmptyThinkingBlocks) > 0 && preserveEmptyThinkingBlocks[0]
 	if ctx == nil {
@@ -359,8 +376,26 @@ func codexPromptCacheID(ctx context.Context, from sdktranslator.Format, req clip
 	return "", nil
 }
 
+func docBytes(doc *ojson.Doc) []byte {
+	if doc == nil {
+		return nil
+	}
+	return doc.Bytes()
+}
+
+func docLen(doc *ojson.Doc) int {
+	if doc == nil {
+		return 0
+	}
+	return doc.Len()
+}
+
 func (e *CodexExecutor) cacheHelperDocWithInputItems(ctx context.Context, from sdktranslator.Format, url string, req cliproxyexecutor.Request, doc *ojson.Doc, inputItems []ojson.Result, auth *cliproxyauth.Auth, headerSets ...http.Header) (*http.Request, []byte, error) {
-	return e.cacheHelperDocMovingInstructions(ctx, from, url, req, doc, inputItems, auth, false, headerSets...)
+	httpReq, err := e.prepareCodexHTTPRequestDocWithInputItems(ctx, from, url, req, doc, inputItems, auth, headerSets...)
+	if err != nil {
+		return nil, nil, err
+	}
+	return httpReq, docBytes(doc), nil
 }
 
 // cacheHelperDocMovingInstructions builds the upstream request. With
@@ -369,13 +404,25 @@ func (e *CodexExecutor) cacheHelperDocWithInputItems(ctx context.Context, from s
 // cortexkit/openai-auth moveInstructionsToDeveloperMessage does, after payload
 // rules ran so rules on instructions still apply.
 func (e *CodexExecutor) cacheHelperDocMovingInstructions(ctx context.Context, from sdktranslator.Format, url string, req cliproxyexecutor.Request, doc *ojson.Doc, inputItems []ojson.Result, auth *cliproxyauth.Auth, moveInstructions bool, headerSets ...http.Header) (*http.Request, []byte, error) {
+	httpReq, err := e.prepareCodexHTTPRequestDoc(ctx, from, url, req, doc, inputItems, auth, moveInstructions, headerSets...)
+	if err != nil {
+		return nil, nil, err
+	}
+	return httpReq, docBytes(doc), nil
+}
+
+func (e *CodexExecutor) prepareCodexHTTPRequestDocWithInputItems(ctx context.Context, from sdktranslator.Format, url string, req cliproxyexecutor.Request, doc *ojson.Doc, inputItems []ojson.Result, auth *cliproxyauth.Auth, headerSets ...http.Header) (*http.Request, error) {
+	return e.prepareCodexHTTPRequestDoc(ctx, from, url, req, doc, inputItems, auth, false, headerSets...)
+}
+
+func (e *CodexExecutor) prepareCodexHTTPRequestDoc(ctx context.Context, from sdktranslator.Format, url string, req cliproxyexecutor.Request, doc *ojson.Doc, inputItems []ojson.Result, auth *cliproxyauth.Auth, moveInstructions bool, headerSets ...http.Header) (*http.Request, error) {
 	var headers http.Header
 	if len(headerSets) > 0 {
 		headers = headerSets[0]
 	}
 	cacheID, errCache := codexPromptCacheID(ctx, from, req, doc, headers)
 	if errCache != nil {
-		return nil, nil, errCache
+		return nil, errCache
 	}
 	if cacheID != "" {
 		helps.SetStringIfDifferentDoc(doc, "prompt_cache_key", cacheID)
@@ -386,7 +433,7 @@ func (e *CodexExecutor) cacheHelperDocMovingInstructions(ctx context.Context, fr
 		if cacheID != "" {
 			windowID = codexWindowIdentity(http.Header{"Session-Id": {cacheID}}, headers, cacheID)
 		}
-		applyCodexReferenceBodyDoc(doc, codexInstallationID(auth.ID), windowID, isCodexResponsesLiteRequest(doc.Bytes(), headers))
+		applyCodexReferenceBodyDoc(doc, codexInstallationID(auth.ID), windowID, isCodexResponsesLiteRequestDoc(doc, headers))
 	}
 	if inputItems != nil {
 		helps.SanitizeCodexInputItemIDsDocWithItems(doc, inputItems)
@@ -394,44 +441,53 @@ func (e *CodexExecutor) cacheHelperDocMovingInstructions(ctx context.Context, fr
 		helps.SanitizeCodexInputItemIDsDoc(doc)
 	}
 	helps.FinalizePayloadDoc(ctx, doc)
-	if moveInstructions && referenceBody && doc != nil && !isCodexResponsesLiteRequest(doc.Bytes(), headers) {
+	if moveInstructions && referenceBody && doc != nil && !isCodexResponsesLiteRequestDoc(doc, headers) {
 		moveCodexInstructionsToDeveloperMessageDoc(doc)
 	}
-	var rawJSON []byte
-	if doc != nil {
-		rawJSON = doc.Bytes()
+	if errMarker := helps.ValidateCodexSessionInstructionMarkerDoc(doc, from); errMarker != nil {
+		return nil, errMarker
 	}
-	if errMarker := helps.ValidateCodexSessionInstructionMarker(rawJSON, from); errMarker != nil {
-		return nil, nil, errMarker
+	if errFormat := rejectInvalidCodexRequestFormatDoc(doc); errFormat != nil {
+		return nil, errFormat
 	}
-	if errFormat := rejectInvalidCodexRequestFormat(rawJSON); errFormat != nil {
-		return nil, nil, errFormat
-	}
-	rawJSON, responsesLite := normalizeCodexResponsesLiteHTTP(rawJSON, headers)
-	rawJSON = orderCodexBody(rawJSON)
-	wireBody := rawJSON
+	responsesLite := normalizeCodexResponsesLiteDoc(doc, headers)
+	// The HTTP body streams the finalized doc as-is: canonical top-level key
+	// ordering (orderCodexBody) stays on the websocket framing path only, since
+	// reordering a streamed doc would force a full-body serialization copy.
+	plainLen := docLen(doc)
+	var compressedBody []byte
 	if e.cfg != nil && e.cfg.Codex.UpstreamRequestCompression && auth != nil &&
 		!codexAuthUsesAPIKey(auth) && !codexUseSIWCForRequest(ctx, auth, headers) &&
-		len(rawJSON) >= e.cfg.Codex.RequestCompressionMinBytes() {
+		plainLen >= e.cfg.Codex.RequestCompressionMinBytes() {
 		parsedURL, errParse := neturl.Parse(url)
 		if errParse == nil && strings.EqualFold(parsedURL.Hostname(), "chatgpt.com") && strings.HasPrefix(parsedURL.Path, "/backend-api/codex/") {
-			encoder, errNewWriter := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault))
+			var compressedBuf bytes.Buffer
+			encoder, errNewWriter := zstd.NewWriter(&compressedBuf, zstd.WithEncoderLevel(zstd.SpeedDefault), zstd.WithEncoderConcurrency(1))
 			if errNewWriter == nil {
-				compressed := encoder.EncodeAll(rawJSON, nil)
-				if errClose := encoder.Close(); errClose != nil {
+				_, errWrite := doc.WriteTo(encoder)
+				errClose := encoder.Close()
+				if errClose != nil {
 					log.Errorf("codex executor: close request encoder error: %v", errClose)
-				} else if len(compressed) < len(rawJSON) {
-					wireBody = compressed
+				} else if errWrite == nil && compressedBuf.Len() < plainLen {
+					compressedBody = compressedBuf.Bytes()
 				}
 			}
 		}
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(wireBody))
-	if err != nil {
-		return nil, nil, err
-	}
-	if len(wireBody) < len(rawJSON) {
+	var httpReq *http.Request
+	var err error
+	if len(compressedBody) > 0 {
+		httpReq, err = http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(compressedBody))
+		if err != nil {
+			return nil, err
+		}
 		httpReq.Header.Set("Content-Encoding", "zstd")
+	} else {
+		httpReq, err = http.NewRequestWithContext(ctx, http.MethodPost, url, nil)
+		if err != nil {
+			return nil, err
+		}
+		helps.SetOJSONDocRequestBody(httpReq, doc)
 	}
 	alignCodexContentEncoding(httpReq)
 	if responsesLite {
@@ -443,7 +499,7 @@ func (e *CodexExecutor) cacheHelperDocMovingInstructions(ctx context.Context, fr
 	if cacheID != "" {
 		httpReq.Header.Set("Session-Id", cacheID)
 	}
-	return httpReq, rawJSON, nil
+	return httpReq, nil
 }
 
 // Converted HTTP requests must not turn generate:false into a WebSocket warmup.
@@ -548,6 +604,24 @@ func decodeCodexUpstreamResponse(resp *http.Response) error {
 
 // doCodexRequest retries a rejected zstd body once without rerunning payload rules.
 func doCodexRequest(client httpfetch.Doer, req *http.Request, upstreamBody []byte, prepareHeaders func(*http.Request), responseReady func(*http.Response)) (*http.Response, error) {
+	return doCodexRequestWithRetryBuilder(client, req, func(ctx context.Context, method, rawURL string) (*http.Request, error) {
+		return http.NewRequestWithContext(ctx, method, rawURL, bytes.NewReader(upstreamBody))
+	}, prepareHeaders, responseReady)
+}
+
+// doCodexRequestWithDoc retries a rejected zstd body once by streaming plainDoc directly.
+func doCodexRequestWithDoc(client httpfetch.Doer, req *http.Request, plainDoc *ojson.Doc, prepareHeaders func(*http.Request), responseReady func(*http.Response)) (*http.Response, error) {
+	return doCodexRequestWithRetryBuilder(client, req, func(ctx context.Context, method, rawURL string) (*http.Request, error) {
+		plainReq, errNewRequest := http.NewRequestWithContext(ctx, method, rawURL, nil)
+		if errNewRequest != nil {
+			return nil, errNewRequest
+		}
+		helps.SetOJSONDocRequestBody(plainReq, plainDoc)
+		return plainReq, nil
+	}, prepareHeaders, responseReady)
+}
+
+func doCodexRequestWithRetryBuilder(client httpfetch.Doer, req *http.Request, buildPlain func(context.Context, string, string) (*http.Request, error), prepareHeaders func(*http.Request), responseReady func(*http.Response)) (*http.Response, error) {
 	alignCodexContentEncoding(req)
 	compressed := req.Header.Get("Content-Encoding") == "zstd"
 	resp, errDo := client.Do(req)
@@ -566,7 +640,7 @@ func doCodexRequest(client httpfetch.Doer, req *http.Request, upstreamBody []byt
 	if errClose := resp.Body.Close(); errClose != nil {
 		log.Errorf("codex executor: close rejected response body error: %v", errClose)
 	}
-	plainReq, errNewRequest := http.NewRequestWithContext(req.Context(), req.Method, req.URL.String(), bytes.NewReader(upstreamBody))
+	plainReq, errNewRequest := buildPlain(req.Context(), req.Method, req.URL.String())
 	if errNewRequest != nil {
 		return nil, errNewRequest
 	}
@@ -938,6 +1012,18 @@ func codexTurnMetadata(threadID, windowID string) string {
 	return string(encoded)
 }
 
+func codexRoutingServiceTierDoc(doc *ojson.Doc) string {
+	if doc == nil || doc.Len() == 0 {
+		return ""
+	}
+	if tier := doc.Get("service_tier"); tier.Type == ojson.String {
+		if value := strings.TrimSpace(tier.String()); value != "" {
+			return strings.Clone(value)
+		}
+	}
+	return ""
+}
+
 // applyCodexRoutingHint sends the routing hint native Codex attaches to every
 // ChatGPT-backend Responses request: "model=<slug>" plus ";tier=<service_tier>"
 // when the body requests a tier (openai/codex rust-v0.155.0,
@@ -955,6 +1041,14 @@ func codexTurnMetadata(threadID, windowID string) string {
 // API-key requests are not touched, matching native Codex, which sends no hint
 // to API-key providers.
 func applyCodexRoutingHint(ctx context.Context, headers http.Header, auth *cliproxyauth.Auth, baseModel string, upstreamBody []byte, clientHeaders http.Header) {
+	serviceTier := ""
+	if tier := ojson.GetBytesNoCopy(upstreamBody, "service_tier"); tier.Type == ojson.String {
+		serviceTier = strings.TrimSpace(tier.String())
+	}
+	applyCodexRoutingHintWithServiceTier(ctx, headers, auth, baseModel, serviceTier, clientHeaders)
+}
+
+func applyCodexRoutingHintWithServiceTier(ctx context.Context, headers http.Header, auth *cliproxyauth.Auth, baseModel, serviceTier string, clientHeaders http.Header) {
 	if codexAuthUsesAPIKey(auth) || codexUseSIWCForRequest(ctx, auth, clientHeaders) {
 		return
 	}
@@ -968,10 +1062,8 @@ func applyCodexRoutingHint(ctx context.Context, headers http.Header, auth *clipr
 		return
 	}
 	hint := "model=" + model
-	if tier := ojson.GetBytesNoCopy(upstreamBody, "service_tier"); tier.Type == ojson.String {
-		if value := strings.TrimSpace(tier.String()); value != "" {
-			hint += ";tier=" + value
-		}
+	if value := strings.TrimSpace(serviceTier); value != "" {
+		hint += ";tier=" + value
 	}
 	headers.Set(codexRoutingHintHeader, hint)
 }
@@ -1229,6 +1321,20 @@ func normalizeCodexResponsesLiteHTTP(body []byte, headers http.Header) ([]byte, 
 	return body, responsesLite
 }
 
+// normalizeCodexResponsesLiteDoc prepares a Codex request for the plain HTTP
+// /responses upstream in place. It reports whether the request is a
+// responses-lite request (detected before the strip) and removes the
+// websocket-only client_metadata artifacts the reference client only adds to
+// websocket frames.
+func normalizeCodexResponsesLiteDoc(doc *ojson.Doc, headers http.Header) bool {
+	responsesLite := isCodexResponsesLiteRequestDoc(doc, headers)
+	if doc != nil {
+		_ = doc.Delete(codexResponsesLiteMetadata)
+		_ = doc.Delete(codexWSStreamStartMetadata)
+	}
+	return responsesLite
+}
+
 // resolveCodexImageGenerationMode returns the disable-image-generation mode in effect
 // for this request. Resolution is unified with the payload finalizer and the images
 // endpoint via helps.ResolveCodexDisableImageGenerationMode (override -> attribute ->
@@ -1456,7 +1562,17 @@ func publishCodexImageToolUsageWithOutputItems(ctx context.Context, reporter *he
 }
 
 func codexImageGenerationToolModel(body []byte) string {
-	tools := ojson.GetBytesNoCopy(body, "tools")
+	return codexImageGenerationToolModelFromTools(ojson.GetBytesNoCopy(body, "tools"))
+}
+
+func codexImageGenerationToolModelDoc(doc *ojson.Doc) string {
+	if doc == nil || doc.Len() == 0 {
+		return codexDefaultImageToolModel
+	}
+	return codexImageGenerationToolModelFromTools(doc.Get("tools"))
+}
+
+func codexImageGenerationToolModelFromTools(tools ojson.Result) string {
 	if tools.IsArray() {
 		for _, tool := range tools.Array() {
 			if tool.Get("type").String() != "image_generation" {

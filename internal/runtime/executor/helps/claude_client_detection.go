@@ -740,8 +740,8 @@ func plausibleClaudeCodeVersion(candidate claudeCLIVersion, cfg *config.Config) 
 	if !okBaseline {
 		return false
 	}
-	// The measured 2.1.351 baseline still accepts native clients from 2.1.321 (upstream measurement).
-	if baseline == (claudeCLIVersion{major: 2, minor: 1, patch: 351}) {
+	if baseline == (claudeCLIVersion{major: 2, minor: 1, patch: 354}) ||
+		baseline == (claudeCLIVersion{major: 2, minor: 1, patch: 351}) {
 		baseline.patch = 321
 	}
 	// Patch releases (>= baseline.patch) within the release line preserve native passthrough.

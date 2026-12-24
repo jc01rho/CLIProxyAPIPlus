@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/tidwall/gjson"
 )
 
@@ -16,15 +17,23 @@ type codexRequestFormatError struct {
 
 func (e *codexRequestFormatError) IsRequestScoped() bool { return e != nil }
 
+// rejectInvalidCodexRequestFormat validates a serialized body; it shares the
+// doc-based implementation so both paths accept and reject the same schemas.
 func rejectInvalidCodexRequestFormat(body []byte) error {
 	if len(body) == 0 || !gjson.ValidBytes(body) {
 		return nil
 	}
-	return rejectCodexStructuredOutputUniqueItems(body)
+	return rejectInvalidCodexRequestFormatDoc(ojson.NewDoc(body))
 }
 
-func rejectCodexStructuredOutputUniqueItems(body []byte) error {
-	format := gjson.GetBytes(body, "text.format")
+// rejectInvalidCodexRequestFormatDoc is the doc-based form of
+// rejectInvalidCodexRequestFormat: it validates the final doc in place without
+// serializing the body.
+func rejectInvalidCodexRequestFormatDoc(doc *ojson.Doc) error {
+	if doc == nil || doc.Len() == 0 {
+		return nil
+	}
+	format := doc.Get("text.format")
 	if format.IsObject() {
 		schema := format.Get("schema")
 		if schema.IsObject() {
@@ -41,7 +50,7 @@ func rejectCodexStructuredOutputUniqueItems(body []byte) error {
 		}
 	}
 
-	tools := gjson.GetBytes(body, "tools")
+	tools := doc.Get("tools")
 	if !tools.IsArray() {
 		return nil
 	}

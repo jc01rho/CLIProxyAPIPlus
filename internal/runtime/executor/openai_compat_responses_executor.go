@@ -130,7 +130,7 @@ func (e *OpenAICompatExecutor) openNativeResponses(ctx context.Context, auth *cl
 		return nil, nil, err
 	}
 	if opts.SourceFormat != sdktranslator.FormatOpenAIResponse || thinking.ParseSuffix(req.Model).HasSuffix || changed {
-		body, err = helps.ApplyRequestThinkingWithContext(ctx, body, req, opts, opts.SourceFormat.String(), "openai-response", e.Identifier(), changed)
+		body, err = helps.ApplyRequestThinkingContext(ctx, body, req, opts, opts.SourceFormat.String(), "openai-response", e.Identifier(), changed)
 		if err != nil {
 			return nil, nil, err
 		}

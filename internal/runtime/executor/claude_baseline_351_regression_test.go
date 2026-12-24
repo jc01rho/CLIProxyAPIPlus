@@ -20,7 +20,7 @@ func TestApplyClaudeHeadersUsesMeasuredBaseline351RequestClass(t *testing.T) {
 		t.Fatalf("applyClaudeHeaders() error = %v", errApply)
 	}
 	if got := req.Header.Get("User-Agent"); got != "claude-cli/2.1.351 (external, cli)" {
-		t.Errorf("User-Agent = %q, want measured 2.1.351 baseline", got)
+		t.Errorf("User-Agent = %q, want the configured 2.1.351 baseline", got)
 	}
 	if got := req.Header.Get("X-Claude-1P-Request-Class"); got != "main" {
 		t.Errorf("X-Claude-1P-Request-Class = %q, want main", got)
@@ -36,6 +36,7 @@ func TestApplyClaudeHeadersRequestClassPatchBoundaries(t *testing.T) {
 		{version: "2.1.345", want1P: "main"},
 		{version: "2.1.346", want1P: "main"},
 		{version: "2.1.351", want1P: "main"},
+		{version: "2.1.354", want1P: "main"},
 	} {
 		t.Run(tc.version, func(t *testing.T) {
 			auth := &cliproxyauth.Auth{ID: "baseline-" + tc.version, Metadata: map[string]any{"access_token": "sk-ant-oat01-baseline"}}

@@ -1,7 +1,14 @@
 package executor
 
 import (
+	"context"
+	"io"
+	"strings"
 	"testing"
+
+	"github.com/MoeForge/moego/ojson"
+	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
+	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
 
 // TestOrderCodexBodyMatchesReferenceKeyOrder asserts the exact serialized byte
@@ -45,5 +52,32 @@ func TestBuildCodexWebsocketRequestBodyOrdersKeys(t *testing.T) {
 	want := `{"type":"response.create","model":"gpt-5.4","input":[],"stream":true}`
 	if string(got) != want {
 		t.Fatalf("buildCodexWebsocketRequestBody mismatch:\n got: %s\nwant: %s", got, want)
+	}
+}
+
+// TestCodexHTTPRequestKeepsDocumentKeyOrder pins the deliberate split: the
+// streamed HTTP body keeps the finalized document order (canonical ordering
+// would need a full-body serialization copy), while websocket frames are
+// ordered by buildCodexWebsocketRequestBody.
+func TestCodexHTTPRequestKeepsDocumentKeyOrder(t *testing.T) {
+	payload := []byte(`{"stream":true,"model":"gpt-5.4","input":[{"type":"message","role":"user","content":"hi"}]}`)
+	exec := NewCodexExecutor(nil)
+	req := cliproxyexecutor.Request{Model: "gpt-5.4", Payload: payload}
+	httpReq, raw, errHelper := exec.cacheHelperDoc(context.Background(), sdktranslator.FormatOpenAIResponse, "https://api.openai.com/v1/responses", req, ojson.NewDoc(payload), nil)
+	if errHelper != nil {
+		t.Fatalf("cacheHelperDoc() error = %v", errHelper)
+	}
+	streamed, errRead := io.ReadAll(httpReq.Body)
+	if errClose := httpReq.Body.Close(); errClose != nil {
+		t.Fatalf("httpReq.Body.Close: %v", errClose)
+	}
+	if errRead != nil {
+		t.Fatalf("io.ReadAll: %v", errRead)
+	}
+	if !strings.HasPrefix(string(streamed), `{"stream":true,"model":"gpt-5.4"`) {
+		t.Fatalf("HTTP body reordered the document keys: %s", streamed)
+	}
+	if string(streamed) != string(raw) {
+		t.Fatalf("streamed body diverged from doc bytes: streamed=%s doc=%s", streamed, raw)
 	}
 }
