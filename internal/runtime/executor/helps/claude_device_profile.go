@@ -108,7 +108,7 @@ func (p ClaudeDeviceProfile) Entrypoint() string {
 	return entrypoint
 }
 
-// Version returns the semantic version string (e.g. "2.1.351") from the profile's User-Agent.
+// Version returns the semantic version string (e.g. "2.1.354") from the profile's User-Agent.
 func ParseClaudeCodeVersion(userAgent string) (int, bool) {
 	version, ok := parseClaudeCodeUserAgent(userAgent)
 	if !ok || version.version.major != 2 || version.version.minor != 1 {
@@ -368,7 +368,8 @@ func plausibleClaudeDeviceProfileBaseline(candidate, baseline ClaudeDeviceProfil
 	if entrypoint != "cli" && !meetsClaudeDeviceProfileBaseline(candidate, baseline) {
 		return false
 	}
-	if floor == (claudeCLIVersion{major: 2, minor: 1, patch: 351}) {
+	if floor == (claudeCLIVersion{major: 2, minor: 1, patch: 354}) ||
+		floor == (claudeCLIVersion{major: 2, minor: 1, patch: 351}) {
 		floor.patch = 321
 	}
 	return plausibleClaudeCLIVersion(candidate.version, floor) &&

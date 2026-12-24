@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/tidwall/gjson"
 )
 
@@ -21,6 +22,63 @@ func rejectInvalidCodexRequestFormat(body []byte) error {
 		return nil
 	}
 	return rejectCodexStructuredOutputUniqueItems(body)
+}
+
+// rejectInvalidCodexRequestFormatDoc is the doc-based form of
+// rejectInvalidCodexRequestFormat: it validates the final doc in place without
+// serializing the body.
+func rejectInvalidCodexRequestFormatDoc(doc *ojson.Doc) error {
+	if doc == nil || doc.Len() == 0 {
+		return nil
+	}
+	format := doc.Get("text.format")
+	if format.IsObject() {
+		schema := format.Get("schema")
+		if schema.IsObject() {
+			if path, ok := findJSONSchemaUniqueItems(schema.Value()); ok {
+				name := strings.TrimSpace(format.Get("name").String())
+				if name == "" {
+					name = "response"
+				}
+				return newCodexStructuredOutputError(
+					fmt.Sprintf("Invalid schema for response_format '%s': In context=%s, 'uniqueItems' is not permitted.", name, formatSchemaContext(path)),
+					"text.format.schema",
+				)
+			}
+		}
+	}
+
+	tools := doc.Get("tools")
+	if !tools.IsArray() {
+		return nil
+	}
+	for i, tool := range tools.Array() {
+		schema := tool.Get("parameters")
+		param := fmt.Sprintf("tools.%d.parameters", i)
+		if !schema.IsObject() {
+			schema = tool.Get("function.parameters")
+			param = fmt.Sprintf("tools.%d.function.parameters", i)
+		}
+		if !schema.IsObject() {
+			continue
+		}
+		path, ok := findJSONSchemaUniqueItems(schema.Value())
+		if !ok {
+			continue
+		}
+		name := strings.TrimSpace(tool.Get("name").String())
+		if name == "" {
+			name = strings.TrimSpace(tool.Get("function.name").String())
+		}
+		if name == "" {
+			name = fmt.Sprintf("tools[%d]", i)
+		}
+		return newCodexStructuredOutputError(
+			fmt.Sprintf("Invalid schema for tool '%s': In context=%s, 'uniqueItems' is not permitted.", name, formatSchemaContext(path)),
+			param,
+		)
+	}
+	return nil
 }
 
 func rejectCodexStructuredOutputUniqueItems(body []byte) error {
