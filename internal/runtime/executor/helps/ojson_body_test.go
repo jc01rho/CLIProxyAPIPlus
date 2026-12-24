@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/MoeForge/moego/ojson"
@@ -327,4 +328,44 @@ func TestRecordAPIRequestBodyWriterParity(t *testing.T) {
 			t.Fatalf("deferred capture missing serialized doc bytes: %s", rendered)
 		}
 	})
+}
+
+// TestOJSONDocBytesConcurrentWithWriteTo pins the read-only contract of
+// ojson.Doc serialization: Bytes/AppendTo and WriteTo only walk the same
+// document state, so an executor may serialize the doc for translation while
+// the transport is still draining the uploaded copy.
+func TestOJSONDocBytesConcurrentWithWriteTo(t *testing.T) {
+	doc := ojson.NewDoc([]byte(`{"model":"gpt-5.4","store":true,"input":[{"type":"message","role":"user","content":"` + strings.Repeat("A", 64<<10) + `"}]}`))
+	if errSet := doc.Set("store", false); errSet != nil {
+		t.Fatalf("doc.Set: %v", errSet)
+	}
+	want := string(doc.Bytes())
+	var wg sync.WaitGroup
+	wg.Add(2)
+	errCh := make(chan string, 2)
+	go func() {
+		defer wg.Done()
+		var buf bytes.Buffer
+		if _, errWrite := doc.WriteTo(&buf); errWrite != nil {
+			errCh <- errWrite.Error()
+			return
+		}
+		if buf.String() != want {
+			errCh <- "WriteTo output diverged from Bytes"
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 8; i++ {
+			if got := string(doc.Bytes()); got != want {
+				errCh <- "Bytes output diverged from reference"
+				return
+			}
+		}
+	}()
+	wg.Wait()
+	close(errCh)
+	for msg := range errCh {
+		t.Fatal(msg)
+	}
 }

@@ -301,6 +301,9 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 	if modelOnly != nil {
 		originalPayload, doc = nil, nil
 	} else {
+		// ojson.Doc.Bytes/AppendTo and WriteTo are both read-only walks of the
+		// same document state (doc.go), so serializing the doc for translation
+		// while the transport may still be draining the uploaded copy is safe.
 		body = docBytes(doc)
 		doc = nil
 	}
