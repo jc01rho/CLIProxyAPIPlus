@@ -275,7 +275,12 @@ func authHasOAuthMetadataLocked(auth *Auth) bool {
 // providers (xAI, Codex, GitLab, ...) store an official or provider-native
 // base_url and must still refresh.
 func authHasCustomBaseURL(a *Auth) bool {
-	if a == nil || a.Attributes == nil {
+	if a == nil {
+		return false
+	}
+	baseauth.MetadataMu.RLock()
+	defer baseauth.MetadataMu.RUnlock()
+	if a.Attributes == nil {
 		return false
 	}
 	if !strings.EqualFold(strings.TrimSpace(a.Provider), "claude") {

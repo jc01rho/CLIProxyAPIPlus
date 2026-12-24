@@ -215,7 +215,7 @@ func TestClaude56DefaultFingerprintBaselineMeets21354(t *testing.T) {
 		"Anthropic-Beta": {"claude-code-20250219"},
 	}
 	nativePayload := []byte(`{"model":"claude-sonnet-5-5","messages":[{"role":"user","content":"hi"}],"metadata":{"user_id":"{\"device_id\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"account_uuid\":\"\",\"session_id\":\"11111111-2222-4333-8444-555555555555\"}"}}`)
-	if det := helps.DetectClaudeCodeRequest(nativeHeaders, nativePayload, false); !det.Confirmed {
+	if det := helps.DetectClaudeCodeRequest(nativeHeaders, nativePayload, false, cfg); !det.Confirmed {
 		t.Fatalf("DetectClaudeCodeRequest(2.1.351) confirmed = false, want true to preserve 2.1.321+ compatibility")
 	}
 }

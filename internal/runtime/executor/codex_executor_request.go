@@ -451,6 +451,9 @@ func (e *CodexExecutor) prepareCodexHTTPRequestDoc(ctx context.Context, from sdk
 		return nil, errFormat
 	}
 	responsesLite := normalizeCodexResponsesLiteDoc(doc, headers)
+	// The HTTP body streams the finalized doc as-is: canonical top-level key
+	// ordering (orderCodexBody) stays on the websocket framing path only, since
+	// reordering a streamed doc would force a full-body serialization copy.
 	plainLen := docLen(doc)
 	var compressedBody []byte
 	if e.cfg != nil && e.cfg.Codex.UpstreamRequestCompression && auth != nil &&
@@ -1009,6 +1012,18 @@ func codexTurnMetadata(threadID, windowID string) string {
 	return string(encoded)
 }
 
+func codexRoutingServiceTierDoc(doc *ojson.Doc) string {
+	if doc == nil || doc.Len() == 0 {
+		return ""
+	}
+	if tier := doc.Get("service_tier"); tier.Type == ojson.String {
+		if value := strings.TrimSpace(tier.String()); value != "" {
+			return strings.Clone(value)
+		}
+	}
+	return ""
+}
+
 // applyCodexRoutingHint sends the routing hint native Codex attaches to every
 // ChatGPT-backend Responses request: "model=<slug>" plus ";tier=<service_tier>"
 // when the body requests a tier (openai/codex rust-v0.155.0,
@@ -1025,17 +1040,6 @@ func codexTurnMetadata(threadID, windowID string) string {
 // afterwards. A rule that resolves to nothing falls back to the derived hint.
 // API-key requests are not touched, matching native Codex, which sends no hint
 // to API-key providers.
-func codexRoutingServiceTierDoc(doc *ojson.Doc) string {
-	if doc == nil || doc.Len() == 0 {
-		return ""
-	}
-	if tier := doc.Get("service_tier"); tier.Type == ojson.String {
-		if value := strings.TrimSpace(tier.String()); value != "" {
-			return strings.Clone(value)
-		}
-	}
-	return ""
-}
 
 func applyCodexRoutingHint(ctx context.Context, headers http.Header, auth *cliproxyauth.Auth, baseModel string, upstreamBody []byte, clientHeaders http.Header) {
 	serviceTier := ""

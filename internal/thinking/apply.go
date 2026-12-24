@@ -817,7 +817,7 @@ func applyUserDefinedModelDocWithItems(ctx context.Context, doc *ojson.Doc, docV
 	// "xhigh" on a low/medium/high model like minimax-m3) would otherwise reach
 	// the upstream verbatim and be rejected as an invalid reasoning enum.
 	if config.Mode == ModeLevel && modelInfo != nil && modelInfo.Thinking != nil && len(modelInfo.Thinking.Levels) > 0 {
-		config.Level = ClampLevel(config.Level, modelInfo, toFormat)
+		config.Level = clampLevel(ctx, config.Level, modelInfo, toFormat)
 	}
 	thinkingLogWithFields(ctx, log.Fields{
 		"provider": providerKey,

@@ -17,11 +17,13 @@ type codexRequestFormatError struct {
 
 func (e *codexRequestFormatError) IsRequestScoped() bool { return e != nil }
 
+// rejectInvalidCodexRequestFormat validates a serialized body; it shares the
+// doc-based implementation so both paths accept and reject the same schemas.
 func rejectInvalidCodexRequestFormat(body []byte) error {
 	if len(body) == 0 || !gjson.ValidBytes(body) {
 		return nil
 	}
-	return rejectCodexStructuredOutputUniqueItems(body)
+	return rejectInvalidCodexRequestFormatDoc(ojson.NewDoc(body))
 }
 
 // rejectInvalidCodexRequestFormatDoc is the doc-based form of
@@ -49,57 +51,6 @@ func rejectInvalidCodexRequestFormatDoc(doc *ojson.Doc) error {
 	}
 
 	tools := doc.Get("tools")
-	if !tools.IsArray() {
-		return nil
-	}
-	for i, tool := range tools.Array() {
-		schema := tool.Get("parameters")
-		param := fmt.Sprintf("tools.%d.parameters", i)
-		if !schema.IsObject() {
-			schema = tool.Get("function.parameters")
-			param = fmt.Sprintf("tools.%d.function.parameters", i)
-		}
-		if !schema.IsObject() {
-			continue
-		}
-		path, ok := findJSONSchemaUniqueItems(schema.Value())
-		if !ok {
-			continue
-		}
-		name := strings.TrimSpace(tool.Get("name").String())
-		if name == "" {
-			name = strings.TrimSpace(tool.Get("function.name").String())
-		}
-		if name == "" {
-			name = fmt.Sprintf("tools[%d]", i)
-		}
-		return newCodexStructuredOutputError(
-			fmt.Sprintf("Invalid schema for tool '%s': In context=%s, 'uniqueItems' is not permitted.", name, formatSchemaContext(path)),
-			param,
-		)
-	}
-	return nil
-}
-
-func rejectCodexStructuredOutputUniqueItems(body []byte) error {
-	format := gjson.GetBytes(body, "text.format")
-	if format.IsObject() {
-		schema := format.Get("schema")
-		if schema.IsObject() {
-			if path, ok := findJSONSchemaUniqueItems(schema.Value()); ok {
-				name := strings.TrimSpace(format.Get("name").String())
-				if name == "" {
-					name = "response"
-				}
-				return newCodexStructuredOutputError(
-					fmt.Sprintf("Invalid schema for response_format '%s': In context=%s, 'uniqueItems' is not permitted.", name, formatSchemaContext(path)),
-					"text.format.schema",
-				)
-			}
-		}
-	}
-
-	tools := gjson.GetBytes(body, "tools")
 	if !tools.IsArray() {
 		return nil
 	}
