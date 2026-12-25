@@ -449,6 +449,11 @@ func (o *ClaudeAuth) ExchangeCodeForTokens(ctx context.Context, code, state stri
 		return nil, fmt.Errorf("failed to parse token response: %w", err)
 	}
 
+	deviceIDs, errDeviceIDs := GenerateDeviceIDPool()
+	if errDeviceIDs != nil {
+		return nil, errDeviceIDs
+	}
+
 	// Create token data.
 	tokenData := ClaudeTokenData{
 		AccessToken:      tokenResp.AccessToken,
@@ -482,17 +487,6 @@ func (o *ClaudeAuth) ExchangeCodeForTokens(ctx context.Context, code, state stri
 		// so a field omitted by profile is never mixed with a value from tokenResp.
 		tokenData.OrganizationType = strings.TrimSpace(profile.Organization.OrganizationType)
 		tokenData.RateLimitTier = strings.TrimSpace(profile.Organization.RateLimitTier)
-	}
-
-	var deviceIDs []string
-	if accountDeviceID, ok := GenerateAccountDeviceID(tokenData.AccountUUID); ok {
-		deviceIDs = []string{accountDeviceID}
-	} else {
-		var errDeviceIDs error
-		deviceIDs, errDeviceIDs = GenerateDeviceIDPool()
-		if errDeviceIDs != nil {
-			return nil, errDeviceIDs
-		}
 	}
 
 	// Create auth bundle.
