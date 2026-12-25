@@ -154,9 +154,9 @@ func TestClaudeOAuthWireVectors_CCHSignature(t *testing.T) {
 }
 
 // Feeding each vector's final body through the header builder must reproduce
-// the vector's identity headers. The Anthropic-Beta list is deliberately not
-// compared: it follows upstream's Claude Code 2.1.321 assembly (owner decision
-// 2026-12-02), while the vectors carry cortexkit's reconstructed 2.1.358 lists.
+// the vector's identity headers and Anthropic-Beta list. Two betas are left out
+// on purpose: fine-grained-tool-streaming came from the vector's host app, and
+// CPA does not send the fast-mode beta with OAuth credentials.
 func TestClaudeOAuthWireVectors_Headers(t *testing.T) {
 	vectors := loadClaudeOAuthWireVectors(t)
 	for _, tc := range vectors.Cases {
@@ -179,6 +179,11 @@ func TestClaudeOAuthWireVectors_Headers(t *testing.T) {
 				if got, want := req.Header.Get(name), claudeWireVectorHeader(wire, name); got != want {
 					t.Errorf("%s = %q, want %q", name, got, want)
 				}
+			}
+			wantBetas := withoutClaudeBeta(claudeWireVectorHeader(wire, "Anthropic-Beta"), "fine-grained-tool-streaming-2025-05-14")
+			wantBetas = withoutClaudeBeta(wantBetas, claudeFastModeBeta)
+			if got := req.Header.Get("Anthropic-Beta"); got != wantBetas {
+				t.Errorf("Anthropic-Beta = %q, want %q", got, wantBetas)
 			}
 			if got := req.Header.Get("x-client-request-id"); !uuidRe.MatchString(got) {
 				t.Errorf("x-client-request-id = %q, want a UUID", got)
