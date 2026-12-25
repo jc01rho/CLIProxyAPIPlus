@@ -61,6 +61,19 @@ func TestClaudeGuardConfigModeDefaultsToObserve(t *testing.T) {
 	}
 }
 
+func TestClaudeGuardConfigOnExceed(t *testing.T) {
+	for input, want := range map[string]string{"": ClaudeGuardOnExceedReject, " FALLBACK ": ClaudeGuardOnExceedFallback, "reject": ClaudeGuardOnExceedReject} {
+		cfg := &Config{ClaudeGuard: ClaudeGuardConfig{OnExceed: input}}
+		cfg.NormalizeClaudeGuardConfig()
+		if cfg.ClaudeGuard.OnExceed != want {
+			t.Fatalf("on-exceed %q normalized to %q, want %q", input, cfg.ClaudeGuard.OnExceed, want)
+		}
+	}
+	if _, err := ParseConfigBytes([]byte("claude-guard:\n  on-exceed: fallbak\n")); err == nil {
+		t.Fatal("ParseConfigBytes accepted unknown claude-guard.on-exceed, want validation error")
+	}
+}
+
 func TestClaudeGuardConfigRejectsUnknownMode(t *testing.T) {
 	yamlData := `
 claude-guard:

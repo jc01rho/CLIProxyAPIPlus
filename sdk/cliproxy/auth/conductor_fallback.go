@@ -532,13 +532,19 @@ func (m *Manager) executeWithRouteFallback(
 	if lastErr == nil {
 		return resp, nil
 	}
+	var claudeGuardRejection error
 	if isClaudeGuardError(lastErr) {
 		lastErr = wrapRequestStopError(finalizeClaudeGuardError(lastErr))
+		if fallbackAllowed && m.claudeGuardFallbackEligible(req, opts) {
+			claudeGuardRejection = lastErr
+			opts = claudeGuardFallbackOptions(opts)
+			logEntryWithRequestID(ctx).WithField("requested_model", originalModel).Info("claude guard limit exceeded; serving this request through the fallback chain")
+		}
 	}
 	if !fallbackAllowed {
 		return cliproxyexecutor.Response{}, lastErr
 	}
-	if !m.shouldAllowRouteModelFallback(lastErr) || retryContinuityTerminated(ctx) {
+	if claudeGuardRejection == nil && (!m.shouldAllowRouteModelFallback(lastErr) || retryContinuityTerminated(ctx)) {
 		return cliproxyexecutor.Response{}, lastErr
 	}
 	triggerModel := originalModel
@@ -573,6 +579,10 @@ func (m *Manager) executeWithRouteFallback(
 			break
 		}
 	}
+	if claudeGuardRejection != nil && ctx.Err() == nil {
+		// No fallback served the request: the client gets the guard's 429 and Retry-After.
+		return cliproxyexecutor.Response{}, claudeGuardRejection
+	}
 	return cliproxyexecutor.Response{}, lastErr
 }
 
@@ -595,13 +605,19 @@ func (m *Manager) executeStreamWithRouteFallback(
 	if lastErr == nil {
 		return result, nil
 	}
+	var claudeGuardRejection error
 	if isClaudeGuardError(lastErr) {
 		lastErr = wrapRequestStopError(finalizeClaudeGuardError(lastErr))
+		if fallbackAllowed && m.claudeGuardFallbackEligible(req, opts) {
+			claudeGuardRejection = lastErr
+			opts = claudeGuardFallbackOptions(opts)
+			logEntryWithRequestID(ctx).WithField("requested_model", originalModel).Info("claude guard limit exceeded; serving this request through the fallback chain")
+		}
 	}
 	if !fallbackAllowed {
 		return nil, lastErr
 	}
-	if !m.shouldAllowRouteModelFallback(lastErr) || retryContinuityTerminated(ctx) {
+	if claudeGuardRejection == nil && (!m.shouldAllowRouteModelFallback(lastErr) || retryContinuityTerminated(ctx)) {
 		return nil, lastErr
 	}
 	triggerModel := originalModel
@@ -635,6 +651,10 @@ func (m *Manager) executeStreamWithRouteFallback(
 		if !m.shouldAllowRouteModelFallback(lastErr) || retryContinuityTerminated(ctx) {
 			break
 		}
+	}
+	if claudeGuardRejection != nil && ctx.Err() == nil {
+		// No fallback served the request: the client gets the guard's 429 and Retry-After.
+		return nil, claudeGuardRejection
 	}
 	return nil, lastErr
 }

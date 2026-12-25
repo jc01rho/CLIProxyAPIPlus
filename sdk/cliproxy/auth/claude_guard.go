@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/MoeForge/moego/ojson"
 	internalconfig "github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 )
@@ -29,7 +30,61 @@ const (
 	claudeGuardKindTPM         = "tokens-per-minute"
 
 	claudeGuardQueuePoll = 100 * time.Millisecond
+
+	// sessionAffinityBypassMetadataKey marks a pick that must neither read nor
+	// write session bindings.
+	sessionAffinityBypassMetadataKey = "session_affinity_bypass"
+	// claudeGuardFallbackMetadataKey marks the fallback chain of a request the
+	// guard rejected; Claude OAuth credentials are skipped on it.
+	claudeGuardFallbackMetadataKey = "claude_guard_fallback"
 )
+
+func isSessionAffinityBypassed(opts cliproxyexecutor.Options) bool {
+	bypass, _ := opts.Metadata[sessionAffinityBypassMetadataKey].(bool)
+	return bypass
+}
+
+func isClaudeGuardFallbackRequest(opts cliproxyexecutor.Options) bool {
+	fallback, _ := opts.Metadata[claudeGuardFallbackMetadataKey].(bool)
+	return fallback
+}
+
+// holdsSessionBinding reports whether the request's session already has a
+// binding that a guard spillover must leave in place. A new session has none and
+// binds where it is served; a rebind-never model waits for its own credential.
+func (m *Manager) holdsSessionBinding(providers []string, model string, opts cliproxyexecutor.Options) bool {
+	affinity, ok := m.Selector().(*SessionAffinitySelector)
+	if !ok || affinity == nil || affinity.rebindNeverForModel(model) {
+		return false
+	}
+	_, bound := affinity.boundAuthForRequest(providers, model, opts)
+	return bound
+}
+
+func claudeGuardFallbackOptions(opts cliproxyexecutor.Options) cliproxyexecutor.Options {
+	opts.Metadata = cloneRequestMetadata(opts.Metadata)
+	opts.Metadata[sessionAffinityBypassMetadataKey] = true
+	opts.Metadata[claudeGuardFallbackMetadataKey] = true
+	return opts
+}
+
+// claudeGuardFallbackEligible reports whether a rejected request may be served
+// by another model. Continuations that reference server-side state stay on 429:
+// another model would answer them without the conversation they point to.
+func (m *Manager) claudeGuardFallbackEligible(req cliproxyexecutor.Request, opts cliproxyexecutor.Options) bool {
+	if m.claudeGuardSettings().OnExceed != internalconfig.ClaudeGuardOnExceedFallback {
+		return false
+	}
+	if pinnedAuthIDFromMetadata(opts.Metadata) != "" {
+		return false
+	}
+	return !carriesServerSideContinuation(opts.OriginalRequest) && !carriesServerSideContinuation(req.Payload)
+}
+
+func carriesServerSideContinuation(payload []byte) bool {
+	return ojson.GetBytesNoCopy(payload, "thread.previous_message_id").String() != "" ||
+		ojson.GetBytesNoCopy(payload, "previous_response_id").String() != ""
+}
 
 // claudeGuard counts in-flight requests and request/token rate for Claude OAuth
 // traffic per organization and per downstream API key. The organization layer

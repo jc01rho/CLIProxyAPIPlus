@@ -684,6 +684,9 @@ func sessionModelAffinityKeys(routeModel string, opts cliproxyexecutor.Options) 
 // tell a new conversation from an earlier one with the same opening, so they
 // reuse a binding only on continuation turns (history with an assistant reply).
 func sessionModelAffinityKeySets(routeModel string, opts cliproxyexecutor.Options) ([]string, []string) {
+	if isSessionAffinityBypassed(opts) {
+		return nil, nil
+	}
 	primaryID, fallbackID := extractExplicitSessionIDs(opts.Headers, opts.OriginalRequest, opts.Metadata)
 	explicit := primaryID != ""
 	if !explicit {

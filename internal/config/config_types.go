@@ -878,6 +878,7 @@ type QuotaExceeded struct {
 type ClaudeGuardConfig struct {
 	Enabled             bool             `yaml:"enabled" json:"enabled"`
 	Mode                string           `yaml:"mode" json:"mode"`
+	OnExceed            string           `yaml:"on-exceed" json:"on-exceed"`
 	QueueTimeoutSeconds int              `yaml:"queue-timeout-seconds" json:"queue-timeout-seconds"`
 	Organization        ClaudeGuardLimit `yaml:"organization" json:"organization"`
 	APIKey              ClaudeGuardLimit `yaml:"api-key" json:"api-key"`
@@ -893,6 +894,12 @@ type ClaudeGuardLimit struct {
 const (
 	ClaudeGuardModeObserve = "observe"
 	ClaudeGuardModeEnforce = "enforce"
+
+	// ClaudeGuardOnExceedReject answers an over-limit request with 429.
+	ClaudeGuardOnExceedReject = "reject"
+	// ClaudeGuardOnExceedFallback serves an over-limit request once through
+	// the fallback chain without touching Claude OAuth credentials.
+	ClaudeGuardOnExceedFallback = "fallback"
 )
 
 // NormalizeClaudeGuardConfig trims the guard mode, clamps negative limits to
@@ -907,6 +914,11 @@ func (cfg *Config) NormalizeClaudeGuardConfig() {
 	default:
 		cfg.ClaudeGuard.Mode = ClaudeGuardModeObserve
 	}
+	if strings.EqualFold(strings.TrimSpace(cfg.ClaudeGuard.OnExceed), ClaudeGuardOnExceedFallback) {
+		cfg.ClaudeGuard.OnExceed = ClaudeGuardOnExceedFallback
+	} else {
+		cfg.ClaudeGuard.OnExceed = ClaudeGuardOnExceedReject
+	}
 	if cfg.ClaudeGuard.QueueTimeoutSeconds < 0 {
 		cfg.ClaudeGuard.QueueTimeoutSeconds = 0
 	}
@@ -914,9 +926,13 @@ func (cfg *Config) NormalizeClaudeGuardConfig() {
 	normalizeClaudeGuardLimit(&cfg.ClaudeGuard.APIKey)
 }
 
-// Validate rejects an unknown guard mode so a typo cannot silently disable
-// enforcement.
+// Validate rejects an unknown guard mode or on-exceed action so a typo cannot
+// silently change what an over-limit request receives.
 func (c ClaudeGuardConfig) Validate() error {
+	action := strings.ToLower(strings.TrimSpace(c.OnExceed))
+	if action != "" && action != ClaudeGuardOnExceedReject && action != ClaudeGuardOnExceedFallback {
+		return fmt.Errorf("claude-guard.on-exceed must be %q or %q, got %q", ClaudeGuardOnExceedReject, ClaudeGuardOnExceedFallback, c.OnExceed)
+	}
 	mode := strings.ToLower(strings.TrimSpace(c.Mode))
 	if mode == "" || mode == ClaudeGuardModeObserve || mode == ClaudeGuardModeEnforce {
 		return nil
