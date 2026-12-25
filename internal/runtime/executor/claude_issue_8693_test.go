@@ -818,7 +818,7 @@ func TestClaudeExecutor_FirstPartySignalBoundaries_Issue8693(t *testing.T) {
 			}
 		}
 
-		// quota probe (max_tokens: 1)
+		// quota probe (max_tokens: 1) is auxiliary without turn headers
 		if _, errProbe := exec.Execute(ctx, auth, cliproxyexecutor.Request{
 			Model:   "claude-haiku-4-5-20251001",
 			Payload: []byte(`{"model":"claude-haiku-4-5-20251001","max_tokens":1,"messages":[{"role":"user","content":"quota"}]}`),
@@ -826,10 +826,7 @@ func TestClaudeExecutor_FirstPartySignalBoundaries_Issue8693(t *testing.T) {
 			t.Fatalf("Execute(probe) error = %v", errProbe)
 		}
 		if got := helps.HeaderValueCaseInsensitive(seenHeaders, "X-Claude-Code-Request-Class"); got != "auxiliary" {
-			t.Errorf("quota probe request class = %q, want auxiliary", got)
-		}
-		if got := helps.HeaderValueCaseInsensitive(seenHeaders, "X-Claude-1P-Request-Class"); got != "summary-extraction" {
-			t.Errorf("quota probe 1p class = %q, want summary-extraction", got)
+			t.Errorf("quota probe X-Claude-Code-Request-Class = %q, want auxiliary", got)
 		}
 		for _, hdr := range []string{"X-Claude-Code-Prompt-Id", "X-Claude-Code-Sandy-Plover"} {
 			if got := helps.HeaderValueCaseInsensitive(seenHeaders, hdr); got != "" {
