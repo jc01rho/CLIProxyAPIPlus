@@ -2405,13 +2405,20 @@ func applyClaudeWireHeaderCasing(r *http.Request) {
 	}
 }
 
+// normalizeClaudeBaseURL drops a trailing slash and a trailing /v1, because
+// every Claude endpoint path is appended with its own /v1 prefix.
+func normalizeClaudeBaseURL(raw string) string {
+	base := strings.TrimRight(strings.TrimSpace(raw), "/")
+	return strings.TrimRight(strings.TrimSuffix(base, "/v1"), "/")
+}
+
 func claudeCreds(a *cliproxyauth.Auth) (apiKey, baseURL string) {
 	if a == nil {
 		return "", ""
 	}
 	if a.Attributes != nil {
 		apiKey = a.Attributes["api_key"]
-		baseURL = a.Attributes["base_url"]
+		baseURL = normalizeClaudeBaseURL(a.Attributes["base_url"])
 	}
 	if apiKey == "" {
 		apiKey = claudeauth.ReadMetadataString(&a.Metadata, "access_token")
