@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/MoeForge/moego/ojson"
+	baseauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth"
 	internalconfig "github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 )
@@ -35,7 +36,7 @@ const (
 	// write session bindings.
 	sessionAffinityBypassMetadataKey = "session_affinity_bypass"
 	// claudeGuardFallbackMetadataKey marks the fallback chain of a request the
-	// guard rejected; Claude OAuth credentials are skipped on it.
+	// guard rejected; Claude OAuth and setup-token credentials are skipped on it.
 	claudeGuardFallbackMetadataKey = "claude_guard_fallback"
 )
 
@@ -87,7 +88,7 @@ func carriesServerSideContinuation(payload []byte) bool {
 }
 
 // claudeGuard counts in-flight requests and request/token rate for Claude OAuth
-// traffic per organization and per downstream API key. The organization layer
+// and setup-token traffic per organization and per downstream API key. The organization layer
 // caps the shared upstream account family (credentials sharing organization_uuid)
 // while the API-key layer isolates downstream clients. Limits of zero disable
 // that dimension. State persists across config reloads; a changed limit resets
@@ -509,7 +510,47 @@ func claudeGuardApplies(provider string, auth *Auth) bool {
 	if canonicalSchedulingProvider(provider) != "claude" && !strings.EqualFold(strings.TrimSpace(auth.Provider), "claude") {
 		return false
 	}
-	return auth.AuthKind() == AuthKindOAuth
+	return auth.AuthKind() == AuthKindOAuth || isClaudeSetupTokenAuth(auth)
+}
+
+func isClaudeSetupTokenKind(kind string) bool {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "setup_token", "setup-token":
+		return true
+	default:
+		return false
+	}
+}
+
+// isClaudeSetupTokenAuth reports whether auth carries a Claude setup-token
+// marker or sk-ant-oat* token so setup tokens share the OAuth guard even when
+// configured or stored as API-key credentials.
+func isClaudeSetupTokenAuth(auth *Auth) bool {
+	if auth == nil {
+		return false
+	}
+	baseauth.MetadataMu.RLock()
+	defer baseauth.MetadataMu.RUnlock()
+	if isClaudeSetupTokenKind(authAttributeLocked(auth, AttributeAuthKind)) ||
+		isClaudeSetupTokenKind(authMetadataStringLocked(auth, AttributeAuthKind)) {
+		return true
+	}
+	if authMetadataBool(auth, "is_setup_token") ||
+		authMetadataBool(auth, "setup_token") ||
+		strings.EqualFold(authAttributeLocked(auth, "is_setup_token"), "true") ||
+		strings.EqualFold(authAttributeLocked(auth, "setup_token"), "true") {
+		return true
+	}
+	for _, token := range []string{
+		authAttributeLocked(auth, AttributeAPIKey),
+		authMetadataStringLocked(auth, AttributeAPIKey),
+		authMetadataStringLocked(auth, "access_token"),
+	} {
+		if strings.Contains(strings.ToLower(token), "sk-ant-oat") {
+			return true
+		}
+	}
+	return false
 }
 
 func claudeGuardOrganizationKey(auth *Auth) string {
@@ -558,7 +599,8 @@ func (m *Manager) claudeGuardSettings() internalconfig.ClaudeGuardConfig {
 }
 
 // acquireClaudeGuardSlot reserves one Claude guard slot for the selected OAuth
-// credential. It is a no-op outside Claude OAuth, in Home mode, when disabled,
+// or setup-token credential. It is a no-op outside Claude OAuth/setup-token
+// credentials, in Home mode, when disabled,
 // and for non-Claude providers. Enforce-mode denials return a busy guard error;
 // observe-mode violations are logged and the request continues.
 func (m *Manager) acquireClaudeGuardSlot(ctx context.Context, auth *Auth, provider string, opts cliproxyexecutor.Options, req cliproxyexecutor.Request) (*claudeGuardSlot, error) {

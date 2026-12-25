@@ -900,7 +900,7 @@ type QuotaExceeded struct {
 }
 
 // ClaudeGuardConfig configures the organization and API-key concurrency and
-// request/token rate guard for Claude OAuth traffic. Zero limits disable that
+// request/token rate guard for Claude OAuth and setup-token traffic. Zero limits disable that
 // dimension; Mode defaults to observe so enabling the section never enforces
 // silently.
 type ClaudeGuardConfig struct {
@@ -926,7 +926,7 @@ const (
 	// ClaudeGuardOnExceedReject answers an over-limit request with 429.
 	ClaudeGuardOnExceedReject = "reject"
 	// ClaudeGuardOnExceedFallback serves an over-limit request once through
-	// the fallback chain without touching Claude OAuth credentials.
+	// the fallback chain without touching Claude OAuth or setup-token credentials.
 	ClaudeGuardOnExceedFallback = "fallback"
 )
 
