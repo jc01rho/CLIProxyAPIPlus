@@ -7,7 +7,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -38,16 +40,36 @@ type fakeManager struct {
 	replies map[string][]reply
 	sent    []sent
 	resets  []string
+
+	mu       sync.Mutex
+	resetErr []error
+	// gate blocks every request of one credential until it is closed.
+	gate   map[string]chan struct{}
+	posted chan string
 }
 
 func (f *fakeManager) List() []*coreauth.Auth { return append([]*coreauth.Auth(nil), f.auths...) }
 
 func (f *fakeManager) ResetQuota(_ context.Context, id string) (*coreauth.Auth, []string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.resets = append(f.resets, id)
-	return nil, nil, nil
+	var err error
+	if len(f.resetErr) > 0 {
+		err, f.resetErr = f.resetErr[0], f.resetErr[1:]
+	}
+	return nil, nil, err
 }
 
 func (f *fakeManager) HttpRequest(_ context.Context, auth *coreauth.Auth, req *http.Request) (*http.Response, error) {
+	if gate := f.gate[auth.ID]; gate != nil {
+		<-gate
+	}
+	if req.Method == http.MethodPost && f.posted != nil {
+		f.posted <- auth.ID
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	var body []byte
 	if req.Body != nil {
 		body, _ = io.ReadAll(req.Body)
@@ -91,12 +113,15 @@ func oauth(provider string) *coreauth.Auth {
 	}
 }
 
+func run(s *Scheduler) {
+	s.tick(context.Background())
+	s.running.Wait()
+}
+
 func testScheduler(f *fakeManager, cfg *config.ResetCreditAutoUseConfig) (*Scheduler, *time.Time) {
 	s := NewScheduler(f, func() config.ResetCreditAutoUseConfig { return *cfg })
 	now := testNow
 	s.now = func() time.Time { return now }
-	ids := 0
-	s.newID = func() string { ids++; return fmt.Sprintf("req-%d", ids) }
 	return s, &now
 }
 
@@ -148,12 +173,12 @@ func TestClaudeSpendsExpiringGrantOnceAndClearsCooldown(t *testing.T) {
 	f := claudeFake(usableGrant(), reply{status: 200, body: `{"result":"reset"}`})
 	s, now := testScheduler(f, &config.ResetCreditAutoUseConfig{Claude: true})
 
-	s.tick(context.Background())
+	run(s)
 	*now = now.Add(10 * time.Minute)
-	s.tick(context.Background())
+	run(s)
 
 	claims := f.claims()
-	if len(claims) != 1 || claims[0]["grant_id"] != "full-reset" || claims[0]["program"] != "cedar_ember" || claims[0]["request_id"] != "req-1" {
+	if len(claims) != 1 || claims[0]["grant_id"] != "full-reset" || claims[0]["program"] != "cedar_ember" || claims[0]["request_id"] != requestID(testOrg, "full-reset", 1, 0) {
 		t.Fatalf("claims = %v", claims)
 	}
 	if len(f.resets) != 1 || f.resets[0] != "claude-a.json" {
@@ -178,7 +203,7 @@ func TestClaudeLeavesGrantAlone(t *testing.T) {
 			change(&o)
 			f := claudeFake(o)
 			s, _ := testScheduler(f, &config.ResetCreditAutoUseConfig{Claude: true})
-			s.tick(context.Background())
+			run(s)
 			if len(f.claims()) != 0 || len(f.resets) != 0 {
 				t.Fatalf("claims = %v, resets = %v", f.claims(), f.resets)
 			}
@@ -191,7 +216,7 @@ func TestClaudeSpendsLimitOnlyGrantAtTheLimit(t *testing.T) {
 	o.requiresLimit, o.atLimit = true, true
 	f := claudeFake(o, reply{status: 200, body: `{"result":"reset"}`})
 	s, _ := testScheduler(f, &config.ResetCreditAutoUseConfig{Claude: true})
-	s.tick(context.Background())
+	run(s)
 	if len(f.claims()) != 1 {
 		t.Fatalf("claims = %v", f.claims())
 	}
@@ -204,7 +229,7 @@ func TestClaudeRetriesUnknownOutcomeWithSameRequestID(t *testing.T) {
 	s, now := testScheduler(f, &config.ResetCreditAutoUseConfig{Claude: true})
 
 	for range 3 {
-		s.tick(context.Background())
+		run(s)
 		*now = now.Add(5 * time.Minute)
 		s.lastSweep = time.Time{}
 	}
@@ -213,18 +238,16 @@ func TestClaudeRetriesUnknownOutcomeWithSameRequestID(t *testing.T) {
 		t.Fatalf("claims = %v", claims)
 	}
 	for _, c := range claims {
-		if c["request_id"] != "req-1" {
+		if c["request_id"] != requestID(testOrg, "full-reset", 2, 0) {
 			t.Fatalf("retry changed the request id: %v", claims)
 		}
 	}
 
-	// The next read shows one use gone: the first claim landed, so no new one.
+	// The next read shows one use gone: the first claim landed.
 	o.left = 1
 	f.replies[claudeGet] = []reply{{status: 200, body: grantBody(o)}}
 	s.lastSweep = time.Time{}
-	s.tick(context.Background())
-	s.lastSweep = time.Time{}
-	s.tick(context.Background())
+	run(s)
 	if len(f.claims()) != 3 || len(f.resets) != 1 {
 		t.Fatalf("claims = %v, resets = %v", f.claims(), f.resets)
 	}
@@ -233,9 +256,9 @@ func TestClaudeRetriesUnknownOutcomeWithSameRequestID(t *testing.T) {
 func TestClaudeRefusedFirstClaimGetsNewRequestID(t *testing.T) {
 	f := claudeFake(usableGrant(), reply{status: 200, body: `{"result":"cooldown"}`}, reply{status: 200, body: `{"result":"reset"}`})
 	s, now := testScheduler(f, &config.ResetCreditAutoUseConfig{Claude: true})
-	s.tick(context.Background())
+	run(s)
 	*now = now.Add(10 * time.Minute)
-	s.tick(context.Background())
+	run(s)
 	claims := f.claims()
 	if len(claims) != 2 || claims[0]["request_id"] == claims[1]["request_id"] || len(f.resets) != 1 {
 		t.Fatalf("claims = %v, resets = %v", claims, f.resets)
@@ -264,10 +287,10 @@ func TestCodexSpendsTheEarliestExpiringCredit(t *testing.T) {
 		codexItem("used", 5*time.Minute, "redeemed"),
 	), reply{status: 200, body: `{"code":"reset"}`})
 	s, _ := testScheduler(f, &config.ResetCreditAutoUseConfig{Codex: true})
-	s.tick(context.Background())
+	run(s)
 
 	claims := f.claims()
-	if len(claims) != 1 || claims[0]["credit_id"] != "soon" || claims[0]["redeem_request_id"] != "req-1" {
+	if len(claims) != 1 || claims[0]["credit_id"] != "soon" || claims[0]["redeem_request_id"] != requestID("acct-1", "soon", 0, 0) {
 		t.Fatalf("claims = %v", claims)
 	}
 	if got := f.sent[0].header.Get("Chatgpt-Account-Id"); got != "acct-1" {
@@ -281,31 +304,12 @@ func TestCodexSpendsTheEarliestExpiringCredit(t *testing.T) {
 func TestCodexNothingToResetIsNotSpentAndIsTriedAgain(t *testing.T) {
 	f := codexFake(codexBody(codexItem("soon", 25*time.Minute, "available")), reply{status: 200, body: `{"code":"nothing_to_reset"}`})
 	s, now := testScheduler(f, &config.ResetCreditAutoUseConfig{Codex: true})
-	s.tick(context.Background())
+	run(s)
 	*now = now.Add(10 * time.Minute)
-	s.tick(context.Background())
+	run(s)
 	claims := f.claims()
 	if len(claims) != 2 || claims[0]["redeem_request_id"] == claims[1]["redeem_request_id"] || len(f.resets) != 0 {
 		t.Fatalf("claims = %v, resets = %v", claims, f.resets)
-	}
-}
-
-func TestCodexUnknownOutcomeKeepsRequestIDUntilCreditDisappears(t *testing.T) {
-	f := codexFake(codexBody(codexItem("soon", 25*time.Minute, "available")), reply{status: 502})
-	s, now := testScheduler(f, &config.ResetCreditAutoUseConfig{Codex: true})
-	s.tick(context.Background())
-	*now = now.Add(10 * time.Minute)
-	s.tick(context.Background())
-	claims := f.claims()
-	if len(claims) != 2 || claims[0]["redeem_request_id"] != claims[1]["redeem_request_id"] {
-		t.Fatalf("claims = %v", claims)
-	}
-
-	f.replies[codexGet] = []reply{{status: 200, body: codexBody()}}
-	*now = now.Add(10 * time.Minute)
-	s.tick(context.Background())
-	if len(f.claims()) != 2 || len(f.resets) != 1 {
-		t.Fatalf("claims = %v, resets = %v", f.claims(), f.resets)
 	}
 }
 
@@ -317,7 +321,7 @@ func TestOnlyEnabledFirstPartyOAuthCredentialsAreRead(t *testing.T) {
 	apiKey := &coreauth.Auth{ID: "key", Provider: "claude", Attributes: map[string]string{"api_key": "sk"}}
 	f := &fakeManager{auths: []*coreauth.Auth{disabled, thirdParty, apiKey, oauth("gemini")}, replies: map[string][]reply{}}
 	s, _ := testScheduler(f, &config.ResetCreditAutoUseConfig{Claude: true, Codex: true})
-	s.tick(context.Background())
+	run(s)
 	if len(f.sent) != 0 {
 		t.Fatalf("requests = %+v", f.sent)
 	}
@@ -327,9 +331,9 @@ func TestProviderSwitchesAreIndependentAndDefaultOff(t *testing.T) {
 	f := claudeFake(usableGrant(), reply{status: 200, body: `{"result":"reset"}`})
 	cfg := &config.ResetCreditAutoUseConfig{}
 	s, _ := testScheduler(f, cfg)
-	s.tick(context.Background())
+	run(s)
 	cfg.Codex = true
-	s.tick(context.Background())
+	run(s)
 	if len(f.sent) != 0 {
 		t.Fatalf("requests with claude off = %+v", f.sent)
 	}
@@ -344,31 +348,9 @@ func TestSwitchingOffDuringAReadStopsTheClaim(t *testing.T) {
 		reads++
 		return config.ResetCreditAutoUseConfig{Claude: len(f.sent) < 2}
 	}
-	s.tick(context.Background())
+	run(s)
 	if len(f.sent) != 2 || len(f.claims()) != 0 {
 		t.Fatalf("requests = %+v (config reads %d)", f.sent, reads)
-	}
-}
-
-func TestClaudeUnknownOutcomeResolvesWhenGrantDisappears(t *testing.T) {
-	f := claudeFake(usableGrant(), reply{err: errors.New("connection reset")})
-	s, now := testScheduler(f, &config.ResetCreditAutoUseConfig{Claude: true})
-	s.tick(context.Background())
-
-	// An ineligible answer lists no grants and must not count as spent.
-	f.replies[claudeGet] = []reply{{status: 200, body: `{"cedar_ember":{"eligible":false,"grants":[]}}`}}
-	*now = now.Add(5 * time.Minute)
-	s.lastSweep = time.Time{}
-	s.tick(context.Background())
-	if len(f.resets) != 0 {
-		t.Fatalf("resets = %v", f.resets)
-	}
-
-	f.replies[claudeGet] = []reply{{status: 200, body: `{"cedar_ember":{"eligible":true,"grants":[]}}`}}
-	s.lastSweep = time.Time{}
-	s.tick(context.Background())
-	if len(f.claims()) != 1 || len(f.resets) != 1 {
-		t.Fatalf("claims = %v, resets = %v", f.claims(), f.resets)
 	}
 }
 
@@ -378,7 +360,7 @@ func TestClaimFailureLogOmitsOrganizationID(t *testing.T) {
 	cause := &url.Error{Op: "Post", URL: "https://api.anthropic.com/api/organizations/" + testOrg + "/reset_rate_limits", Err: errors.New("connection reset")}
 	f := claudeFake(usableGrant(), reply{err: cause})
 	s, _ := testScheduler(f, &config.ResetCreditAutoUseConfig{Claude: true})
-	s.tick(context.Background())
+	run(s)
 
 	logged := ""
 	for _, entry := range hook.AllEntries() {
@@ -386,5 +368,158 @@ func TestClaimFailureLogOmitsOrganizationID(t *testing.T) {
 	}
 	if !strings.Contains(logged, "connection reset") || strings.Contains(logged, testOrg) {
 		t.Fatalf("log = %q", logged)
+	}
+}
+
+func TestCodexUnknownOutcomeIsConfirmedByTheSameRequest(t *testing.T) {
+	f := codexFake(codexBody(codexItem("soon", 25*time.Minute, "available")), reply{status: 502}, reply{status: 200, body: `{"code":"already_redeemed"}`})
+	s, now := testScheduler(f, &config.ResetCreditAutoUseConfig{Codex: true})
+	run(s)
+
+	// The credit expires and leaves the list: that alone proves nothing.
+	f.replies[codexGet] = []reply{{status: 200, body: codexBody()}}
+	*now = now.Add(26 * time.Minute)
+	run(s)
+	claims := f.claims()
+	if len(claims) != 2 || claims[0]["redeem_request_id"] != claims[1]["redeem_request_id"] || len(f.resets) != 1 {
+		t.Fatalf("claims = %v, resets = %v", claims, f.resets)
+	}
+}
+
+func TestVanishedCreditWithRefusedRetryKeepsTheCooldown(t *testing.T) {
+	f := claudeFake(usableGrant(), reply{err: errors.New("connection reset")}, reply{status: 200, body: `{"result":"unavailable"}`})
+	s, now := testScheduler(f, &config.ResetCreditAutoUseConfig{Claude: true})
+	run(s)
+	f.replies[claudeGet] = []reply{{status: 200, body: `{"cedar_ember":{"eligible":true}}`}}
+	for range 2 {
+		*now = now.Add(10 * time.Minute)
+		run(s)
+	}
+	if len(f.resets) != 0 {
+		t.Fatalf("resets = %v", f.resets)
+	}
+}
+
+func TestClaudeRequestIDSurvivesRestart(t *testing.T) {
+	o := usableGrant()
+	o.left = 3
+	f := claudeFake(o, reply{err: errors.New("connection reset")})
+	cfg := &config.ResetCreditAutoUseConfig{Claude: true}
+	first, _ := testScheduler(f, cfg)
+	run(first)
+	second, _ := testScheduler(f, cfg)
+	run(second)
+	claims := f.claims()
+	if len(claims) != 2 || claims[0]["request_id"] != claims[1]["request_id"] {
+		t.Fatalf("claims = %v", claims)
+	}
+}
+
+func TestClaudeSpendsTheNextUseOfAMultiUseGrant(t *testing.T) {
+	o := usableGrant()
+	o.left = 2
+	f := claudeFake(o, reply{status: 200, body: `{"result":"reset"}`})
+	s, now := testScheduler(f, &config.ResetCreditAutoUseConfig{Claude: true})
+	run(s)
+
+	// The listing has not caught up yet: nothing more is spent.
+	*now = now.Add(10 * time.Minute)
+	run(s)
+	if len(f.claims()) != 1 {
+		t.Fatalf("claims = %v", f.claims())
+	}
+
+	o.left = 1
+	f.replies[claudeGet] = []reply{{status: 200, body: grantBody(o)}}
+	*now = now.Add(5 * time.Minute)
+	s.lastSweep = time.Time{}
+	run(s)
+	claims := f.claims()
+	if len(claims) != 2 || claims[0]["request_id"] == claims[1]["request_id"] {
+		t.Fatalf("claims = %v", claims)
+	}
+}
+
+func TestFailedCooldownClearIsRetriedWithoutSpendingAgain(t *testing.T) {
+	f := claudeFake(usableGrant(), reply{status: 200, body: `{"result":"reset"}`})
+	f.resetErr = []error{errors.New("store unavailable")}
+	cfg := &config.ResetCreditAutoUseConfig{Claude: true}
+	s, now := testScheduler(f, cfg)
+	run(s)
+	cfg.Claude = false
+	for range 2 {
+		*now = now.Add(10 * time.Minute)
+		run(s)
+	}
+	if len(f.claims()) != 1 || len(f.resets) != 2 {
+		t.Fatalf("claims = %v, resets = %v", f.claims(), f.resets)
+	}
+}
+
+func TestSlowCredentialDoesNotDelayTheOthers(t *testing.T) {
+	f := codexFake(codexBody(codexItem("soon", 25*time.Minute, "available")), reply{status: 200, body: `{"code":"reset"}`})
+	slow, fast := oauth("codex"), oauth("codex")
+	slow.ID, fast.ID = "a-slow.json", "b-fast.json"
+	f.auths = []*coreauth.Auth{slow, fast}
+	release := make(chan struct{})
+	f.gate = map[string]chan struct{}{slow.ID: release}
+	f.posted = make(chan string, 2)
+	s, _ := testScheduler(f, &config.ResetCreditAutoUseConfig{Codex: true})
+
+	s.tick(context.Background())
+	select {
+	case id := <-f.posted:
+		if id != fast.ID {
+			t.Fatalf("first claim = %s", id)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the fast credential waited for the slow one")
+	}
+	// A second sweep must not start another check of the blocked credential.
+	s.lastSweep = time.Time{}
+	s.tick(context.Background())
+	close(release)
+	s.running.Wait()
+	slowReads := 0
+	for _, r := range f.sent {
+		if r.authID == slow.ID && r.method == http.MethodGet {
+			slowReads++
+		}
+	}
+	if slowReads != 1 {
+		t.Fatalf("slow credential reads = %d", slowReads)
+	}
+}
+
+func TestRefusedCreditDoesNotStarveTheOthers(t *testing.T) {
+	credits := codexBody(codexItem("first", 10*time.Minute, "available"), codexItem("second", 25*time.Minute, "available"))
+	cases := map[string]struct {
+		posts []reply
+		want  []string
+	}{
+		"refused first try": {
+			posts: []reply{{status: 200, body: `{"code":"no_credit"}`}, {status: 200, body: `{"code":"reset"}`}},
+			want:  []string{"first", "second"},
+		},
+		"refused repeat of an unknown claim": {
+			posts: []reply{{status: 502}, {status: 200, body: `{"code":"no_credit"}`}, {status: 200, body: `{"code":"reset"}`}},
+			want:  []string{"first", "first", "second"},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := codexFake(credits, tc.posts...)
+			s, _ := testScheduler(f, &config.ResetCreditAutoUseConfig{Codex: true})
+			run(s)
+			s.lastSweep = time.Time{}
+			run(s)
+			var got []string
+			for _, c := range f.claims() {
+				got = append(got, c["credit_id"])
+			}
+			if !slices.Equal(got, tc.want) || len(f.resets) != 1 {
+				t.Fatalf("claimed %v, want %v; resets = %v", got, tc.want, f.resets)
+			}
+		})
 	}
 }

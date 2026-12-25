@@ -2,6 +2,7 @@ package resetcredit
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -51,7 +52,7 @@ func claudeHeaders() http.Header {
 	}
 }
 
-func (s *Scheduler) sweepClaude(ctx context.Context, auth *coreauth.Auth) error {
+func (s *Scheduler) checkClaude(ctx context.Context, auth *coreauth.Auth, state *credential) error {
 	code, body, err := s.call(ctx, auth, http.MethodGet, claudeStatusURL, claudeHeaders(), nil)
 	if err != nil {
 		return fmt.Errorf("read claude reset grants: %w", err)
@@ -65,53 +66,72 @@ func (s *Scheduler) sweepClaude(ctx context.Context, auth *coreauth.Auth) error 
 	if err := json.Unmarshal(body, &doc); err != nil {
 		return fmt.Errorf("parse claude reset grants: %w", err)
 	}
-	if doc.Status == nil {
-		return nil
-	}
 	status := doc.Status
+	if status == nil {
+		status = &claudeStatus{}
+	}
 
 	now := s.now()
 	window := s.config().Window()
 	type candidate struct {
-		grant  claudeGrant
-		endsAt time.Time
+		grant    claudeGrant
+		endsAt   time.Time
+		refusals int
 	}
 	var expiring []candidate
-	listed := make(map[string]bool, len(status.Grants))
 	for _, grant := range status.Grants {
-		listed[grant.ID] = true
-		endsAt, errTime := time.Parse(time.RFC3339, grant.EndsAt)
-		if errTime != nil || !endsAt.After(now) {
-			continue
-		}
-		pending := s.claims[claimKey(auth, grant.ID)]
-		if pending != nil && pending.done {
-			continue
-		}
+		known := state.claims[grant.ID]
 		// Fewer uses left than when an unresolved claim was sent: it landed.
-		if pending != nil && grant.ResetsLeft < pending.remaining {
-			return s.markSpent(ctx, auth, grant.ID, endsAt)
+		if known != nil && known.pending && grant.ResetsLeft < known.remaining {
+			return s.markSpent(ctx, auth, state, grant.ID, known)
 		}
-		if endsAt.Sub(now) <= window && grant.ResetsLeft > 0 {
-			expiring = append(expiring, candidate{grant, endsAt})
-		}
-	}
-	// An eligible account no longer listing a grant with an unresolved claim
-	// means the claim landed. An ineligible answer lists nothing and proves none.
-	if status.Eligible {
-		if id, c := s.unresolved(auth, listed); c != nil {
-			return s.markSpent(ctx, auth, id, c.expiresAt)
-		}
-	}
-	sort.Slice(expiring, func(i, j int) bool { return expiring[i].endsAt.Before(expiring[j].endsAt) })
-
-	for _, c := range expiring {
-		if reason := claudeBlocker(status, c.grant, now); reason != "" {
-			logFor(auth).Infof("reset credit auto-use: not spending claude grant %q: %s", c.grant.ID, reason)
+		// Until the listing shows the spent use, the grant is left alone.
+		if known != nil && known.spent && grant.ResetsLeft >= known.remaining {
 			continue
 		}
-		// One claim per sweep: the next read shows what is left to clear.
-		return s.claimClaude(ctx, auth, c.grant, c.endsAt)
+		if known != nil && known.pending {
+			continue
+		}
+		endsAt, errTime := time.Parse(time.RFC3339, grant.EndsAt)
+		if errTime != nil || !endsAt.After(now) || endsAt.Sub(now) > window || grant.ResetsLeft <= 0 {
+			continue
+		}
+		refusals := 0
+		if known != nil && !known.spent {
+			refusals = known.refusals
+		}
+		expiring = append(expiring, candidate{grant, endsAt, refusals})
+	}
+
+	// An unresolved claim is repeated with its own request id, listed or not,
+	// until the upstream confirms it. Only a refused repeat lets another grant
+	// be tried in the same check.
+	for id, known := range state.claims {
+		if !known.pending {
+			continue
+		}
+		err := s.claimClaude(ctx, auth, state, id, known)
+		if !errors.Is(err, errRefused) {
+			return err
+		}
+		logFor(auth).Warnf("reset credit auto-use: %v", err)
+	}
+
+	// Refused grants go last so that one of them cannot starve the others.
+	sort.Slice(expiring, func(i, j int) bool {
+		if expiring[i].refusals != expiring[j].refusals {
+			return expiring[i].refusals < expiring[j].refusals
+		}
+		return expiring[i].endsAt.Before(expiring[j].endsAt)
+	})
+	for _, next := range expiring {
+		if reason := claudeBlocker(status, next.grant, now); reason != "" {
+			logFor(auth).Infof("reset credit auto-use: not spending claude grant %q: %s", next.grant.ID, reason)
+			continue
+		}
+		claimed := &claim{remaining: next.grant.ResetsLeft, refusals: next.refusals, expiresAt: next.endsAt}
+		// One claim per check: the next read shows what is left to clear.
+		return s.claimClaude(ctx, auth, state, next.grant.ID, claimed)
 	}
 	return nil
 }
@@ -152,20 +172,13 @@ func claudeBlocker(status *claudeStatus, grant claudeGrant, now time.Time) strin
 	return ""
 }
 
-func (s *Scheduler) claimClaude(ctx context.Context, auth *coreauth.Auth, grant claudeGrant, endsAt time.Time) error {
+func (s *Scheduler) claimClaude(ctx context.Context, auth *coreauth.Auth, state *credential, grantID string, claimed *claim) error {
 	organization, err := s.claudeOrganization(ctx, auth)
 	if err != nil {
 		return err
 	}
-	key := claimKey(auth, grant.ID)
-	pending := s.claims[key]
-	requestID := ""
-	if pending != nil {
-		requestID = pending.requestID
-	} else {
-		requestID = s.newID()
-	}
-	payload, err := json.Marshal(map[string]string{"program": claudeProgram, "grant_id": grant.ID, "request_id": requestID})
+	id := requestID(organization, grantID, claimed.remaining, claimed.refusals)
+	payload, err := json.Marshal(map[string]string{"program": claudeProgram, "grant_id": grantID, "request_id": id})
 	if err != nil {
 		return fmt.Errorf("encode claude reset claim: %w", err)
 	}
@@ -187,20 +200,17 @@ func (s *Scheduler) claimClaude(ctx context.Context, auth *coreauth.Auth, grant 
 	}
 	switch result {
 	case "reset", "already_used":
-		return s.markSpent(ctx, auth, grant.ID, endsAt)
+		return s.markSpent(ctx, auth, state, grantID, claimed)
 	case "not_limited", "cooldown", "ineligible", "unavailable":
-	default:
-		if !refused(code) {
-			if pending == nil {
-				s.claims[key] = &claim{requestID: requestID, remaining: grant.ResetsLeft, expiresAt: endsAt}
-			}
-			return fmt.Errorf("claude grant %q: claim outcome unknown (status %d), will retry with the same request id: %v", grant.ID, code, errCall)
-		}
-		result = fmt.Sprintf("status %d", code)
+		settle(state, grantID, claimed, true)
+		return fmt.Errorf("claude grant %q %w: %s", grantID, errRefused, result)
 	}
-	// A refused retry does not prove the earlier unresolved claim failed, so the
-	// pending entry stays. A refused first attempt leaves nothing to remember.
-	return fmt.Errorf("claude grant %q was not spent: %s", grant.ID, result)
+	if refused(code) {
+		settle(state, grantID, claimed, true)
+		return fmt.Errorf("claude grant %q %w: status %d", grantID, errRefused, code)
+	}
+	settle(state, grantID, claimed, false)
+	return fmt.Errorf("claude grant %q: claim outcome unknown (status %d), will retry with the same request id: %v", grantID, code, errCall)
 }
 
 func (s *Scheduler) claudeOrganization(ctx context.Context, auth *coreauth.Auth) (string, error) {

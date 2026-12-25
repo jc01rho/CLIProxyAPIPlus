@@ -2,6 +2,7 @@ package resetcredit
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -41,7 +42,7 @@ func codexHeaders(auth *coreauth.Auth) http.Header {
 	return headers
 }
 
-func (s *Scheduler) sweepCodex(ctx context.Context, auth *coreauth.Auth) error {
+func (s *Scheduler) checkCodex(ctx context.Context, auth *coreauth.Auth, state *credential) error {
 	code, body, err := s.call(ctx, auth, http.MethodGet, codexCreditsURL, codexHeaders(auth), nil)
 	if err != nil {
 		return fmt.Errorf("read codex reset credits: %w", err)
@@ -61,17 +62,22 @@ func (s *Scheduler) sweepCodex(ctx context.Context, auth *coreauth.Auth) error {
 
 	now := s.now()
 	window := s.config().Window()
-	available := make(map[string]bool, len(*doc.Credits))
 	type candidate struct {
 		id        string
 		expiresAt time.Time
 	}
 	var expiring []candidate
 	for _, credit := range *doc.Credits {
-		if credit.ID == "" || credit.ResetType != "codex_rate_limits" || credit.Status != "available" {
+		if credit.ID == "" || credit.ResetType != "codex_rate_limits" {
 			continue
 		}
-		available[credit.ID] = true
+		known := state.claims[credit.ID]
+		if known != nil && known.pending && credit.Status == "redeemed" {
+			return s.markSpent(ctx, auth, state, credit.ID, known)
+		}
+		if credit.Status != "available" || (known != nil && (known.spent || known.pending)) {
+			continue
+		}
 		expiresAt, errTime := time.Parse(time.RFC3339, credit.ExpiresAt)
 		if errTime != nil || !expiresAt.After(now) || expiresAt.Sub(now) > window {
 			continue
@@ -79,35 +85,52 @@ func (s *Scheduler) sweepCodex(ctx context.Context, auth *coreauth.Auth) error {
 		if credit.SupportedByPlan != nil && !*credit.SupportedByPlan {
 			continue
 		}
-		if c := s.claims[claimKey(auth, credit.ID)]; c != nil && c.done {
-			continue
-		}
 		expiring = append(expiring, candidate{credit.ID, expiresAt})
 	}
 
-	// An unresolved claim whose credit is no longer available landed.
-	if id, c := s.unresolved(auth, available); c != nil {
-		return s.markSpent(ctx, auth, id, c.expiresAt)
+	// An unresolved claim is repeated with its own request id, listed or not,
+	// until the upstream confirms it. Only a refused repeat lets another credit
+	// be tried in the same check.
+	for id, known := range state.claims {
+		if !known.pending {
+			continue
+		}
+		err := s.claimCodex(ctx, auth, state, id, known)
+		if !errors.Is(err, errRefused) {
+			return err
+		}
+		logFor(auth).Warnf("reset credit auto-use: %v", err)
 	}
 
 	if len(expiring) == 0 {
 		return nil
 	}
-	sort.Slice(expiring, func(i, j int) bool { return expiring[i].expiresAt.Before(expiring[j].expiresAt) })
-	// One claim per sweep: the next read shows what is left to clear.
-	return s.claimCodex(ctx, auth, expiring[0].id, expiring[0].expiresAt)
+	// Refused credits go last so that one of them cannot starve the others.
+	refusals := func(id string) int {
+		if known := state.claims[id]; known != nil {
+			return known.refusals
+		}
+		return 0
+	}
+	sort.Slice(expiring, func(i, j int) bool {
+		if a, b := refusals(expiring[i].id), refusals(expiring[j].id); a != b {
+			return a < b
+		}
+		return expiring[i].expiresAt.Before(expiring[j].expiresAt)
+	})
+	// One claim per check: the next read shows what is left to clear.
+	next := expiring[0]
+	claimed := state.claims[next.id]
+	if claimed == nil {
+		claimed = &claim{expiresAt: next.expiresAt}
+	}
+	return s.claimCodex(ctx, auth, state, next.id, claimed)
 }
 
-func (s *Scheduler) claimCodex(ctx context.Context, auth *coreauth.Auth, creditID string, expiresAt time.Time) error {
-	key := claimKey(auth, creditID)
-	pending := s.claims[key]
-	requestID := ""
-	if pending != nil {
-		requestID = pending.requestID
-	} else {
-		requestID = s.newID()
-	}
-	payload, err := json.Marshal(map[string]string{"redeem_request_id": requestID, "credit_id": creditID})
+func (s *Scheduler) claimCodex(ctx context.Context, auth *coreauth.Auth, state *credential, creditID string, claimed *claim) error {
+	account, _ := auth.Metadata["account_id"].(string)
+	id := requestID(account, creditID, claimed.remaining, claimed.refusals)
+	payload, err := json.Marshal(map[string]string{"redeem_request_id": id, "credit_id": creditID})
 	if err != nil {
 		return fmt.Errorf("encode codex reset claim: %w", err)
 	}
@@ -128,16 +151,15 @@ func (s *Scheduler) claimCodex(ctx context.Context, auth *coreauth.Auth, creditI
 	}
 	switch result {
 	case "reset", "already_redeemed":
-		return s.markSpent(ctx, auth, creditID, expiresAt)
+		return s.markSpent(ctx, auth, state, creditID, claimed)
 	case "nothing_to_reset", "no_credit":
-	default:
-		if !refused(code) {
-			if pending == nil {
-				s.claims[key] = &claim{requestID: requestID, expiresAt: expiresAt}
-			}
-			return fmt.Errorf("codex credit %q: claim outcome unknown (status %d), will retry with the same request id: %v", creditID, code, errCall)
-		}
-		result = fmt.Sprintf("status %d", code)
+		settle(state, creditID, claimed, true)
+		return fmt.Errorf("codex credit %q %w: %s", creditID, errRefused, result)
 	}
-	return fmt.Errorf("codex credit %q was not spent: %s", creditID, result)
+	if refused(code) {
+		settle(state, creditID, claimed, true)
+		return fmt.Errorf("codex credit %q %w: status %d", creditID, errRefused, code)
+	}
+	settle(state, creditID, claimed, false)
+	return fmt.Errorf("codex credit %q: claim outcome unknown (status %d), will retry with the same request id: %v", creditID, code, errCall)
 }
