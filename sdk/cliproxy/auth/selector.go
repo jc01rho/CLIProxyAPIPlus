@@ -2755,6 +2755,24 @@ func (s *SessionAffinitySelector) Pick(ctx context.Context, provider, model stri
 		}
 		return s.pickWithAffinityReservation(ctx, provider, model, opts, fallbackAuths, nil, &reservation)
 	}
+	if isSessionAffinityBypassed(opts) {
+		// This pick serves one request only: no binding is read, written, or promoted.
+		candidates := auths
+		if _, weighted := s.fallback.(*WeightedRoundRobinSelector); weighted {
+			candidates = positiveWeightAuths(auths)
+		}
+		var available []*Auth
+		var errAvailable error
+		if authCandidatesPrefiltered(opts) {
+			available, errAvailable = getPrefilteredAvailableAuths(candidates)
+		} else {
+			available, errAvailable = getSelectorAvailableAuthsAcrossPriorities(ctx, candidates, provider, model, s.now())
+		}
+		if errAvailable != nil {
+			return nil, errAvailable
+		}
+		return s.pickWithAffinityReservation(ctx, provider, model, opts, s.fallbackAuths(available), nil, &reservation)
+	}
 
 	canPropagateSelectionID := opts.Metadata != nil
 	if opts.Metadata == nil {
@@ -5250,7 +5268,7 @@ func (s *SessionAffinitySelector) onResultWithExplicitBinding(res Result) (*expl
 	if s == nil || res.AuthID == "" {
 		return nil, false
 	}
-	if isAntigravityKeepaliveResult(res) || isCountTokensResult(res) {
+	if isAntigravityKeepaliveResult(res) || isCountTokensResult(res) || isSessionAffinityBypassed(res.Options) {
 		return nil, false
 	}
 

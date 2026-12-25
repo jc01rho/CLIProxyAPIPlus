@@ -1828,6 +1828,7 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 	defer func() { heldClaudeGuard.release() }()
 	claudeGuardSkipped := make(map[string]struct{})
 	var claudeQueueDeadline time.Time
+	keepSessionBinding := m.holdsSessionBinding(providers, routeModel, opts)
 	for {
 		if attemptBudgetReached(ctx, maxRetryCredentials, attempted, executed) {
 			if lastErr != nil {
@@ -1849,6 +1850,10 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 			// affinity/LCP, selection_id, or index keys from prior attempts.
 			opts.Metadata[cliproxyexecutor.SelectedAuthMetadataKey] = lastAttemptedAuthID
 			lastAttemptedAuthID = ""
+		}
+		if len(claudeGuardSkipped) > 0 && keepSessionBinding {
+			// A guard spillover serves this request only; the session stays on its credential.
+			opts.Metadata[sessionAffinityBypassMetadataKey] = true
 		}
 		pickOpts := opts
 		if len(pickOpts.OriginalRequest) == 0 && isAntigravityKeepalive {
@@ -1898,6 +1903,9 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 		models, pooled, aliasResult, routing := m.preparedExecutionModelsWithAliasForRequest(execCtx, auth, routeModel, pickOpts.Headers)
 		models = m.filterExecutionModelsByRoutingContext(auth, routeModel, models, opts, routing)
 		if len(models) == 0 {
+			continue
+		}
+		if isClaudeGuardFallbackRequest(opts) && claudeGuardApplies(provider, auth) {
 			continue
 		}
 		heldClaudeGuard.release()
@@ -2681,6 +2689,7 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 	defer func() { heldClaudeGuard.release() }()
 	claudeGuardSkipped := make(map[string]struct{})
 	var claudeQueueDeadline time.Time
+	keepSessionBinding := m.holdsSessionBinding(providers, routeModel, opts)
 	for {
 		allowSameAuthRetry := homeMode && homeSameAuthRetryPending && lastHomeAuthID != "" && homeSameAuthRetries[lastHomeAuthID] == 0
 		if attemptBudgetReached(ctx, maxRetryCredentials, attempted, executed) && !allowSameAuthRetry {
@@ -2707,6 +2716,10 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 			// affinity/LCP, selection_id, or index keys from prior attempts.
 			opts.Metadata[cliproxyexecutor.SelectedAuthMetadataKey] = lastAttemptedAuthID
 			lastAttemptedAuthID = ""
+		}
+		if len(claudeGuardSkipped) > 0 && keepSessionBinding {
+			// A guard spillover serves this request only; the session stays on its credential.
+			opts.Metadata[sessionAffinityBypassMetadataKey] = true
 		}
 		pickOpts := opts
 		if len(pickOpts.OriginalRequest) == 0 && isAntigravityKeepalive {
@@ -2911,6 +2924,9 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 					return nil, errEnd
 				}
 			}
+			continue
+		}
+		if isClaudeGuardFallbackRequest(opts) && claudeGuardApplies(provider, auth) {
 			continue
 		}
 		heldClaudeGuard.release()

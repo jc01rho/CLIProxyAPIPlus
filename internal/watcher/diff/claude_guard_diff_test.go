@@ -18,6 +18,7 @@ func TestBuildConfigChangeDetailsIncludesClaudeGuardLimits(t *testing.T) {
 	newCfg := &config.Config{ClaudeGuard: config.ClaudeGuardConfig{
 		Enabled:             true,
 		Mode:                config.ClaudeGuardModeEnforce,
+		OnExceed:            config.ClaudeGuardOnExceedFallback,
 		QueueTimeoutSeconds: 20,
 		Organization:        config.ClaudeGuardLimit{MaxConcurrency: 12},
 		APIKey:              config.ClaudeGuardLimit{MaxRequestsPerMinute: 60},
@@ -35,6 +36,7 @@ func TestBuildConfigChangeDetailsIncludesClaudeGuardLimits(t *testing.T) {
 	}
 	for _, want := range []string{
 		"mode observe -> enforce",
+		"on-exceed  -> fallback",
 		"queue-timeout-seconds 5 -> 20",
 		"organization {MaxConcurrency:8 MaxRequestsPerMinute:0 MaxTokensPerMinute:0} -> {MaxConcurrency:12",
 		"api-key {MaxConcurrency:0 MaxRequestsPerMinute:45 MaxTokensPerMinute:0} -> {MaxConcurrency:0 MaxRequestsPerMinute:60",
