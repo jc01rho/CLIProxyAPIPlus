@@ -655,7 +655,7 @@ upstream:
     tool-search: false
 
     # Default true. When true, gzip Claude OAuth request bodies of 4096 characters or more that go straight to
-    # api.anthropic.com without a proxy, the way Claude Code 2.1.302 sends them (cch reset to
+    # api.anthropic.com without a proxy, the way Claude Code 2.1.358 sends them (cch reset to
     # 00000, whitespace padding). Request logs keep the uncompressed body. A rejected gzip body
     # is resent uncompressed once and gzip stays off for the rest of the process.
     # Set false to keep uncompressed bodies.
@@ -730,9 +730,9 @@ upstream:
     # the same exact software baseline rather than learning newer client versions (unless the
     # credential resolves to cloak_mode: never, which preserves the confirmed caller's headers).
     # header-defaults:
-    #   user-agent: "claude-cli/2.1.302 (external, cli)"
+    #   user-agent: "claude-cli/2.1.358 (external, cli)"
     #   package-version: "0.128.0"
-    #   runtime-version: "v26.3.0"
+    #   runtime-version: "v26.12.1"
     #   os: "MacOS"
     #   arch: "arm64"
     #   timeout: "600"
