@@ -70,8 +70,8 @@ func TestClaudeCortexkitToolChoiceOAuth(t *testing.T) {
 
 				got := ojson.GetBytes(body, "tool_choice")
 				if tc.rejects {
-					if got.Exists() {
-						t.Fatalf("tool_choice = %s, want absent for %s; body=%s", got.Raw, tc.model, body)
+					if gotType := ojson.GetBytes(body, "tool_choice.type").String(); gotType == "any" || gotType == "tool" {
+						t.Fatalf("tool_choice.type = %q, want forced tool_choice downgraded for %s; body=%s", gotType, tc.model, body)
 					}
 					return
 				}

@@ -148,7 +148,7 @@ type ClaudeConfig struct {
 	// true; an explicit false keeps uncompressed bodies.
 	RequestGzip *bool `yaml:"request-gzip,omitempty" json:"request-gzip,omitempty"`
 	// MessageThreadContinuation enables cortexkit-style automatic message-thread
-	// continuation for the Claude OAuth path. Nil defaults to true.
+	// continuation for the Claude OAuth path. Nil defaults to false (opt-in).
 	MessageThreadContinuation *bool `yaml:"message-thread-continuation,omitempty" json:"message-thread-continuation,omitempty"`
 	// MessageThreads is an alias for MessageThreadContinuation.
 	MessageThreads *bool `yaml:"message-threads,omitempty" json:"message-threads,omitempty"`
@@ -191,10 +191,10 @@ func (c *ClaudeConfig) RequestGzipEnabled() bool {
 
 // DefaultClaudeMessageThreadContinuation is the default for automatic
 // message-thread continuation when no config value is provided.
-const DefaultClaudeMessageThreadContinuation = true
+const DefaultClaudeMessageThreadContinuation = false
 
 // MessageThreadContinuationEnabled reports whether automatic message-thread
-// continuation is enabled. Nil defaults to true.
+// continuation is enabled. Nil defaults to false.
 func (c *ClaudeConfig) MessageThreadContinuationEnabled() bool {
 	if c == nil {
 		return DefaultClaudeMessageThreadContinuation

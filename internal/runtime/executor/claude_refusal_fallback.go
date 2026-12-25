@@ -18,7 +18,9 @@ const (
 
 	// defaultClaudeRefusalFallbackMode is the single source of truth for the
 	// default mode when nothing is configured.
-	defaultClaudeRefusalFallbackMode = claudeRefusalFallbackModeClient
+	// Off by default: client mode holds an OAuth stream until a refusal is ruled
+	// out, so it is opt-in.
+	defaultClaudeRefusalFallbackMode = claudeRefusalFallbackModeOff
 )
 
 // resolveClaudeRefusalFallbackMode resolves the effective mode from config,

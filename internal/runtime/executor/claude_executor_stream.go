@@ -694,6 +694,10 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 				if upstreamCompleted {
 					commitClaudeContinuity(diagnosticsState, upstreamMessageID, helps.HeaderValueCaseInsensitive(httpResp.Header, "request-id"))
 					e.rememberClaudeOAuthToolAliases(body, oauthToolNamesReverseMap, upstreamMessageID)
+					if mtState.applied && mtState.enabled {
+						replyFP := claudeReplyFingerprintFromSSE(sseBuf.Bytes())
+						e.storeClaudeMessageThreadAnchor(mtState, upstreamMessageID, replyFP, time.Now())
+					}
 				}
 				return
 			}

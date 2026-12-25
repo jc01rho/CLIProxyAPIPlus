@@ -87,6 +87,10 @@ func makeRefusalServer(t *testing.T, s *refusalTestServer) *httptest.Server {
 	}))
 }
 
+func refusalClientConfig() *config.Config {
+	return &config.Config{Claude: config.ClaudeConfig{RefusalFallbackMode: "client"}}
+}
+
 func oauthClaudeAuth(baseURL string) *cliproxyauth.Auth {
 	return &cliproxyauth.Auth{
 		ID:         "refusal-oauth",
@@ -101,7 +105,7 @@ func TestClaudeRefusalFallbackNonStreamRetriesToTarget(t *testing.T) {
 	defer server.Close()
 
 	payload := []byte(`{"model":"claude-opus-5-5","stream":false,"max_tokens":1024,"messages":[{"role":"user","content":"hi"}]}`)
-	resp, errExecute := NewClaudeExecutor(&config.Config{}).Execute(context.Background(), oauthClaudeAuth(server.URL), cliproxyexecutor.Request{
+	resp, errExecute := NewClaudeExecutor(refusalClientConfig()).Execute(context.Background(), oauthClaudeAuth(server.URL), cliproxyexecutor.Request{
 		Model: "claude-opus-5-5", Payload: payload,
 	}, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatClaude, OriginalRequest: payload})
 	if errExecute != nil {
@@ -135,7 +139,7 @@ func TestClaudeRefusalFallbackNonStreamCategories(t *testing.T) {
 			server := makeRefusalServer(t, s)
 			defer server.Close()
 			payload := []byte(`{"model":"` + tc.source + `","stream":false,"max_tokens":1024,"messages":[{"role":"user","content":"hi"}]}`)
-			_, errExecute := NewClaudeExecutor(&config.Config{}).Execute(context.Background(), oauthClaudeAuth(server.URL), cliproxyexecutor.Request{
+			_, errExecute := NewClaudeExecutor(refusalClientConfig()).Execute(context.Background(), oauthClaudeAuth(server.URL), cliproxyexecutor.Request{
 				Model: tc.source, Payload: payload,
 			}, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatClaude, OriginalRequest: payload})
 			if errExecute != nil {
@@ -157,7 +161,7 @@ func TestClaudeRefusalFallbackNonStreamExhaustedTargets(t *testing.T) {
 	server := makeRefusalServer(t, s)
 	defer server.Close()
 	payload := []byte(`{"model":"claude-opus-5-5","stream":false,"max_tokens":1024,"messages":[{"role":"user","content":"hi"}]}`)
-	_, errExecute := NewClaudeExecutor(&config.Config{}).Execute(context.Background(), oauthClaudeAuth(server.URL), cliproxyexecutor.Request{
+	_, errExecute := NewClaudeExecutor(refusalClientConfig()).Execute(context.Background(), oauthClaudeAuth(server.URL), cliproxyexecutor.Request{
 		Model: "claude-opus-5-5", Payload: payload,
 	}, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatClaude, OriginalRequest: payload})
 	if errExecute == nil {
@@ -212,7 +216,7 @@ func TestClaudeRefusalFallbackStreamRetriesToTarget(t *testing.T) {
 	server := makeRefusalServer(t, s)
 	defer server.Close()
 	payload := []byte(`{"model":"claude-opus-5-5","stream":true,"max_tokens":1024,"messages":[{"role":"user","content":"hi"}]}`)
-	resp, errExecute := NewClaudeExecutor(&config.Config{}).Execute(context.Background(), oauthClaudeAuth(server.URL), cliproxyexecutor.Request{
+	resp, errExecute := NewClaudeExecutor(refusalClientConfig()).Execute(context.Background(), oauthClaudeAuth(server.URL), cliproxyexecutor.Request{
 		Model: "claude-opus-5-5", Payload: payload,
 	}, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAI, OriginalRequest: payload})
 	if errExecute != nil {
