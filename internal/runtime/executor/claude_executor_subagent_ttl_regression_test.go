@@ -223,10 +223,11 @@ func TestClaudeExecutor_SubagentWithout1hKeepsDefault5m(t *testing.T) {
 		t.Fatalf("subagent default body must not carry ttl: 1h, got: %s", rawBody)
 	}
 
-	// 2. Verify extended-cache-ttl beta is NOT present in Anthropic-Beta header
+	// 2. The header still carries the whole main list, as cortexkit's subagent
+	// wire vector does; only the body decides the cache lifetime.
 	betas := seenHeaders.Get("Anthropic-Beta")
-	if strings.Contains(betas, "extended-cache-ttl-2025-04-11") {
-		t.Fatalf("subagent default Anthropic-Beta must not contain extended-cache-ttl, got: %s", betas)
+	if !strings.Contains(betas, "extended-cache-ttl-2025-04-11") {
+		t.Fatalf("subagent Anthropic-Beta must carry the main list, got: %s", betas)
 	}
 }
 

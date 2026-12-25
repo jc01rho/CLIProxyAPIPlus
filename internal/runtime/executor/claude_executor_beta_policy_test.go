@@ -159,11 +159,11 @@ func TestClaudeExecutor_ContextManagementNeverLeaksToOtherUpstreams(t *testing.T
 	if got := ojson.GetBytes(upstreamBody, "context_management"); got.Exists() {
 		t.Fatalf("non-Anthropic upstream received context_management = %s", got.Raw)
 	}
-	if upstreamUserAgent != "claude-cli/2.1.302 (external, cli)" {
-		t.Fatalf("upstream User-Agent = %q, want Claude Code 2.1.302", upstreamUserAgent)
+	if upstreamUserAgent != "claude-cli/2.1.358 (external, cli)" {
+		t.Fatalf("upstream User-Agent = %q, want Claude Code 2.1.358", upstreamUserAgent)
 	}
-	if billing := ojson.GetBytes(upstreamBody, "system.0.text").String(); !strings.Contains(billing, "cc_version=2.1.302.") {
-		t.Fatalf("upstream billing header = %q, want Claude Code 2.1.302", billing)
+	if billing := ojson.GetBytes(upstreamBody, "system.0.text").String(); !strings.Contains(billing, "cc_version=2.1.358.") {
+		t.Fatalf("upstream billing header = %q, want Claude Code 2.1.358", billing)
 	}
 }
 
@@ -211,9 +211,8 @@ func TestApplyClaudeHeaders_FastModeBetaDroppedAcrossStreamModes(t *testing.T) {
 	}
 }
 
-// Dropping the fast-mode beta on the OAuth CLI profile leaves the baseline
-// untouched: extended-cache-ttl stays the trailer, and cache-diagnosis is
-// absent because the body carries no diagnostics.
+// Dropping the fast-mode beta on the OAuth CLI profile leaves the Claude Code
+// list untouched, with extended-cache-ttl and cache-diagnosis as the trailer.
 func TestApplyClaudeHeaders_FastModeDroppedKeepsOAuthTrailer(t *testing.T) {
 	req := newClaudeHeaderTestRequest(t, nil)
 	if err := applyClaudeHeaders(req, claudeOAuthAuthForBetaPolicy(), claudeRaceProbeOAuthKey, true, []string{claudeFastModeBeta},
@@ -224,12 +223,8 @@ func TestApplyClaudeHeaders_FastModeDroppedKeepsOAuthTrailer(t *testing.T) {
 	if strings.Contains(got, claudeFastModeBeta) {
 		t.Fatalf("Anthropic-Beta = %q, must not contain %s", got, claudeFastModeBeta)
 	}
-	parts := strings.Split(got, ",")
-	if parts[len(parts)-1] != claudeExtendedCacheTTLBeta {
-		t.Fatalf("Anthropic-Beta = %q, want %s last", got, claudeExtendedCacheTTLBeta)
-	}
-	if strings.Contains(got, claudeCacheDiagnosisBeta) {
-		t.Fatalf("Anthropic-Beta = %q, contains %s without a diagnostics body", got, claudeCacheDiagnosisBeta)
+	if want := claudeExtendedCacheTTLBeta + "," + claudeCacheDiagnosisBeta; !strings.HasSuffix(got, want) {
+		t.Fatalf("Anthropic-Beta = %q, want trailer %s", got, want)
 	}
 }
 
@@ -324,14 +319,11 @@ func TestApplyClaudeHeaders_AdvisorToolBetaPreservedWhenRequested(t *testing.T) 
 
 		parts := strings.Split(got, ",")
 		advIdx := -1
-		midIdx := -1
 		toolIdx := -1
 		for i, part := range parts {
 			switch strings.TrimSpace(part) {
 			case "advisor-tool-2026-03-01":
 				advIdx = i
-			case "mid-conversation-system-2026-04-07":
-				midIdx = i
 			case "advanced-tool-use-2025-11-20":
 				toolIdx = i
 			}
@@ -340,11 +332,8 @@ func TestApplyClaudeHeaders_AdvisorToolBetaPreservedWhenRequested(t *testing.T) 
 		if advIdx == -1 {
 			t.Fatalf("stream=%v: advisor-tool-2026-03-01 missing from %q", stream, got)
 		}
-		if midIdx != -1 && advIdx < midIdx {
-			t.Fatalf("stream=%v: advisor-tool at %d should follow mid-conversation-system at %d in %q", stream, advIdx, midIdx, got)
-		}
-		if toolIdx != -1 && advIdx > toolIdx {
-			t.Fatalf("stream=%v: advisor-tool at %d should precede advanced-tool-use at %d in %q", stream, advIdx, toolIdx, got)
+		if toolIdx == -1 || advIdx < toolIdx {
+			t.Fatalf("stream=%v: advisor-tool at %d should follow the Claude Code list (advanced-tool-use at %d) in %q", stream, advIdx, toolIdx, got)
 		}
 	}
 }
@@ -505,10 +494,10 @@ func TestApplyClaudeHeaders_AdvisorToolBetaRepositionedWhenOutOfOrder(t *testing
 		if advIdx == -1 {
 			t.Fatalf("confirmed=%v: advisor-tool missing from %q", confirmed, got)
 		}
-		if midIdx != -1 && advIdx < midIdx {
+		if confirmed && midIdx != -1 && advIdx < midIdx {
 			t.Fatalf("confirmed=%v: advisor-tool at %d should follow mid-conversation-system at %d in %q", confirmed, advIdx, midIdx, got)
 		}
-		if toolIdx != -1 && advIdx > toolIdx {
+		if confirmed && toolIdx != -1 && advIdx > toolIdx {
 			t.Fatalf("confirmed=%v: advisor-tool at %d should precede advanced-tool-use at %d in %q", confirmed, advIdx, toolIdx, got)
 		}
 	}

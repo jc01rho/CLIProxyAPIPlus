@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/clienterror"
@@ -19,6 +20,7 @@ import (
 
 func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (resp cliproxyexecutor.Response, err error) {
 	retryCtx, retryReq := ctx, req
+	retryOpts := opts
 	ctx = helps.EnsureSessionContext(ctx, opts, req.Payload)
 	if errExpand := expandClaudeResponsesCompaction(ctx, &req, &opts); errExpand != nil {
 		return resp, compactionExpandError(errExpand)
@@ -41,6 +43,7 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 	cchSigning := claudeCCHSigningEnabled(apiKey, claudeCCHUpstreamAnthropic, fp.ProfileClaudeCodeCLI, url)
 
 	reporter := helps.NewExecutorUsageReporter(ctx, e, baseModel, auth)
+	refusalRetried := false
 	retriedAdaptiveThinking := false
 	defer func() {
 		if !retriedAdaptiveThinking {
@@ -308,6 +311,9 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 	// Keep built-in cleanup before the final user payload rules.
 	stripEmptyAnthropicTextBlocksDoc(doc, baseURL)
 	stripPromptCacheOptionsDoc(doc)
+	// Automatic message-thread continuation (Claude OAuth path only). Runs before
+	// user payload rules so those rules remain the last semantic step.
+	mtState := e.prepareClaudeMessageThread(ctx, auth, apiKey, baseURL, doc, incomingHeaders, time.Now())
 	// User rules match the fully prepared business body and are applied only once.
 	touchedPayloadPaths := helps.ApplyPayloadConfigWithTrackedPathsDoc(
 		e.cfg, baseModel, to.String(), from.String(), "", doc, stripTranslatedDefaultMaxTokens(from, originalPayload, originalTranslated),
@@ -382,6 +388,10 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 	}
 	helps.RecordAPIResponseMetadata(ctx, e.cfg, httpResp.StatusCode, httpResp.Header.Clone())
 	if httpResp.StatusCode < 200 || httpResp.StatusCode >= 300 {
+		if mtState.applied && !claudeMessageThreadResend(ctx) && e.claudeMessageThreadRejected(httpResp, mtState) {
+			_ = httpResp.Body.Close()
+			return e.Execute(context.WithValue(retryCtx, claudeMessageThreadResendKey{}, true), auth, retryReq, retryOpts)
+		}
 		// Decompress error responses — pass the Content-Encoding value (may be empty)
 		// and let decodeResponseBody handle both header-declared and magic-byte-detected
 		// compression.  This keeps error-path behaviour consistent with the success path.
@@ -440,16 +450,30 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 		return resp, wrapClaudeFastRequestError(fastRequest, httpResp.StatusCode, err)
 	}
 	var streamUsage helps.StreamUsageBuffer
-	threadMessageID := ""
+	threadMessageID, threadReplyFP := "", ""
+	// A thread continuation omits earlier context, so another model cannot serve it.
+	clientRefusalFallback := !mtState.continued && claudeCredentialUsesOAuth(auth, apiKey) &&
+		resolveClaudeRefusalFallbackMode(e.cfg) == claudeRefusalFallbackModeClient
 	if upstreamStream {
 		if errValidate := validateClaudeStreamingResponse(data); errValidate != nil {
 			helps.RecordAPIResponseError(ctx, e.cfg, errValidate)
 			return resp, wrapClaudeFastRequestError(fastRequest, httpResp.StatusCode, errValidate)
 		}
 		threadMessageID = claudeMessageIDFromSSE(data)
+		if mtState.applied {
+			threadReplyFP = claudeReplyFingerprintFromSSE(data)
+		}
 		if msgID := threadMessageID; msgID != "" {
 			commitClaudeContinuity(diagnosticsState, msgID, helps.HeaderValueCaseInsensitive(httpResp.Header, "request-id"))
 			e.rememberClaudeOAuthToolAliases(body, oauthToolNamesReverseMap, msgID)
+		}
+		if clientRefusalFallback && isClaudeRefusalResponse(data) {
+			if reply, requestID, ok := e.retryClaudeRefusal(ctx, auth, httpClient, httpReq, bodyForUpstream, data, baseModel, true); ok {
+				data, refusalRetried = reply, true
+				replyID := claudeMessageIDFromSSE(data)
+				commitClaudeContinuity(diagnosticsState, replyID, requestID)
+				e.rememberClaudeOAuthToolAliases(body, oauthToolNamesReverseMap, replyID)
+			}
 		}
 		lines := bytes.Split(data, []byte("\n"))
 		var eventBuf bytes.Buffer
@@ -490,8 +514,19 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 	} else {
 		messageID := claudeMessageIDFromResponse(data)
 		threadMessageID = messageID
+		if mtState.applied {
+			threadReplyFP = claudeReplyFingerprintFromResponse(data)
+		}
 		commitClaudeContinuity(diagnosticsState, messageID, helps.HeaderValueCaseInsensitive(httpResp.Header, "request-id"))
 		e.rememberClaudeOAuthToolAliases(body, oauthToolNamesReverseMap, messageID)
+		if clientRefusalFallback && isClaudeRefusalResponse(data) {
+			if reply, requestID, ok := e.retryClaudeRefusal(ctx, auth, httpClient, httpReq, bodyForUpstream, data, baseModel, false); ok {
+				data, refusalRetried = reply, true
+				replyID := claudeMessageIDFromResponse(data)
+				commitClaudeContinuity(diagnosticsState, replyID, requestID)
+				e.rememberClaudeOAuthToolAliases(body, oauthToolNamesReverseMap, replyID)
+			}
+		}
 		reporter.ObserveResponseModel(data)
 		var errRestore error
 		data, errRestore = restoreClaudeOAuthToolNamesFromResponse(data, claudeToolPrefix, auth.ToolPrefixDisabled(), oauthToolNamesReverseMap)
@@ -507,6 +542,9 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 			return resp, errRefusal
 		}
 	}
+	if mtState.applied && mtState.enabled && threadMessageID != "" && !refusalRetried {
+		e.storeClaudeMessageThreadAnchor(mtState, threadMessageID, threadReplyFP, time.Now())
+	}
 	advisorState.RecordAccepted()
 	if upstreamStream {
 		advisorState.RecordResponseSSE(data)
@@ -515,7 +553,9 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 	}
 	data = e.restoreResponseModel(data, req.Model)
 	helps.RecordClaudeWebSearchResultsContext(ctx, webSearchSessionKey, data, webSearchTTL, webSearchLimit)
-	cacheClaudeThinkingReplayResponse(ctx, replayScope, data)
+	if !refusalRetried {
+		cacheClaudeThinkingReplayResponse(ctx, replayScope, data)
+	}
 	var param any
 	out := sdktranslator.TranslateNonStream(
 		ctx,

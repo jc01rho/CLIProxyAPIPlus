@@ -21,9 +21,9 @@ import (
 )
 
 // claudeOAuthWireVectorsSHA256 pins testdata/claude_oauth_wire/vectors.json,
-// vendored byte for byte from cortexkit/anthropic-auth b9a8bd928
+// vendored byte for byte from cortexkit/anthropic-auth 79fc5d6fd
 // (packages/opencode/src/tests/fixtures/claude-oauth-wire).
-const claudeOAuthWireVectorsSHA256 = "47072a18eb3640dd03502a4f24e7e9b5325160faffacdf47cb99db6462cb4ba5"
+const claudeOAuthWireVectorsSHA256 = "44f742fd96d3b4ce32ecdfc04a4aacd2e65e8dd21ba37237d87827b1538f5ee8"
 
 type claudeOAuthWireVectors struct {
 	Fixed struct {
@@ -154,9 +154,9 @@ func TestClaudeOAuthWireVectors_CCHSignature(t *testing.T) {
 }
 
 // Feeding each vector's final body through the header builder must reproduce
-// the vector's identity headers. The Anthropic-Beta list is deliberately not
-// compared: it follows upstream's Claude Code 2.1.321 assembly (owner decision
-// 2026-12-02), while the vectors carry cortexkit's reconstructed 2.1.302 lists.
+// the vector's identity headers and Anthropic-Beta list. Two betas are left out
+// on purpose: fine-grained-tool-streaming came from the vector's host app, and
+// CPA does not send the fast-mode beta with OAuth credentials.
 func TestClaudeOAuthWireVectors_Headers(t *testing.T) {
 	vectors := loadClaudeOAuthWireVectors(t)
 	for _, tc := range vectors.Cases {
@@ -172,13 +172,18 @@ func TestClaudeOAuthWireVectors_Headers(t *testing.T) {
 			}
 			for _, name := range []string{
 				"Accept", "Content-Type", "User-Agent", "anthropic-dangerous-direct-browser-access", "anthropic-version",
-				"x-app", "x-claude-code-prompt-id", "x-claude-code-request-class", "x-claude-code-session-id",
+				"x-app", "x-claude-1p-request-class", "x-claude-code-prompt-id", "x-claude-code-request-class", "x-claude-code-session-id",
 				"x-stainless-arch", "x-stainless-lang", "x-stainless-os", "x-stainless-package-version",
 				"x-stainless-retry-count", "x-stainless-runtime", "x-stainless-runtime-version", "x-stainless-timeout",
 			} {
 				if got, want := req.Header.Get(name), claudeWireVectorHeader(wire, name); got != want {
 					t.Errorf("%s = %q, want %q", name, got, want)
 				}
+			}
+			wantBetas := withoutClaudeBeta(claudeWireVectorHeader(wire, "Anthropic-Beta"), "fine-grained-tool-streaming-2025-05-14")
+			wantBetas = withoutClaudeBeta(wantBetas, claudeFastModeBeta)
+			if got := req.Header.Get("Anthropic-Beta"); got != wantBetas {
+				t.Errorf("Anthropic-Beta = %q, want %q", got, wantBetas)
 			}
 			if got := req.Header.Get("x-client-request-id"); !uuidRe.MatchString(got) {
 				t.Errorf("x-client-request-id = %q, want a UUID", got)

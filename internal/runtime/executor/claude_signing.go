@@ -310,7 +310,7 @@ func claudeCCHSigningEnabled(apiKey string, kind claudeCCHUpstreamKind, cliFinge
 }
 
 // signAnthropicMessagesBody computes the final-body CCH the way
-// cortexkit/anthropic-auth signRequestBody does for Claude Code 2.1.302. It
+// cortexkit/anthropic-auth signRequestBody does for Claude Code 2.1.358. It
 // changes only the five CCH digits in the outgoing body.
 func signAnthropicMessagesBody(body []byte) ([]byte, error) {
 	cchOffset, ok := claudeBillingCCHDigitsOffset(body)

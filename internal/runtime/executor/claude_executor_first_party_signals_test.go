@@ -148,8 +148,8 @@ func TestApplyClaudeHeadersWithDeviceProfile_UnconfirmedPromptIDRemovedOnProbe(t
 	if keys := headerKeysEqualFold(req.Header, "X-Claude-Code-Prompt-Id"); len(keys) != 0 {
 		t.Fatalf("prompt id keys = %v, want the unconfirmed caller's prompt id removed", keys)
 	}
-	if keys := headerKeysEqualFold(req.Header, "X-Claude-Code-Request-Class"); len(keys) != 0 {
-		t.Fatalf("request class keys = %v, want a quota probe left unlabelled", keys)
+	if got, _ := singleHeaderValue(t, req.Header, "X-Claude-Code-Request-Class"); got != "auxiliary" {
+		t.Fatalf("X-Claude-Code-Request-Class = %q, want auxiliary for a cloaked quota probe", got)
 	}
 }
 
@@ -175,8 +175,8 @@ func TestApplyClaudeHeadersWithDeviceProfile_SubagentNotLabelledMain(t *testing.
 				t.Fatal("fixture is not recognised as a subagent request")
 			}
 			req := applyFirstPartySignalsHeaders(t, "https://api.anthropic.com/v1/messages?beta=true", tc.body, &config.Config{}, tc.incoming, false, nil)
-			if got := req.Header.Get("X-Claude-Code-Request-Class"); got != "" {
-				t.Fatalf("subagent request class = %q, want unlabelled", got)
+			if got := req.Header.Get("X-Claude-Code-Request-Class"); got != "main" {
+				t.Fatalf("subagent request class = %q, want main", got)
 			}
 		})
 	}
@@ -222,11 +222,11 @@ func TestApplyClaudeHeadersWithDeviceProfile_UnconfirmedCallerIdentityHeadersScr
 		wantClass, wantSandy, wantPrompt string
 	}{
 		{name: "labelled main turn", rawURL: "https://api.anthropic.com/v1/messages?beta=true", body: firstPartySignalsBody(""), incoming: incoming, wantClass: "main", wantSandy: "[]", wantPrompt: firstPartySignalsPromptID},
-		{name: "quota probe", rawURL: "https://api.anthropic.com/v1/messages?beta=true", body: firstPartySignalsProbeBody(), incoming: incoming},
+		{name: "quota probe", rawURL: "https://api.anthropic.com/v1/messages?beta=true", body: firstPartySignalsProbeBody(), incoming: incoming, wantClass: "auxiliary"},
 		{name: "custom gateway", rawURL: "https://gateway.example.com/v1/messages", body: firstPartySignalsBody(""), incoming: incoming, wantClass: "main", wantPrompt: firstPartySignalsPromptID},
 		{name: "count tokens", rawURL: "https://api.anthropic.com/v1/messages/count_tokens?beta=true", body: firstPartySignalsBody(""), incoming: incoming},
 		{name: "no billing prompt id", rawURL: "https://api.anthropic.com/v1/messages?beta=true", body: []byte(`{"model":"claude-opus-5-5","max_tokens":64,"messages":[{"role":"user","content":"hi"}]}`), incoming: incoming, wantClass: "main"},
-		{name: "subagent turn", rawURL: "https://api.anthropic.com/v1/messages?beta=true", body: firstPartySignalsBody(""), incoming: http.Header{"User-Agent": {"curl/8.7.1"}, "X-Claude-Code-Agent-Id": {"agent-1"}}, wantSandy: "[]", wantPrompt: firstPartySignalsPromptID},
+		{name: "subagent turn", rawURL: "https://api.anthropic.com/v1/messages?beta=true", body: firstPartySignalsBody(""), incoming: http.Header{"User-Agent": {"curl/8.7.1"}, "X-Claude-Code-Agent-Id": {"agent-1"}}, wantClass: "main", wantSandy: "[]", wantPrompt: firstPartySignalsPromptID},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := applyFirstPartySignalsHeaders(t, tc.rawURL, tc.body, &config.Config{}, tc.incoming, false, callerValues)
@@ -247,6 +247,69 @@ func TestApplyClaudeHeadersWithDeviceProfile_UnconfirmedCallerIdentityHeadersScr
 				}
 			}
 		})
+	}
+}
+
+// Claude Code 2.1.358 labels its quota probe and title/summary helper Messages
+// requests "auxiliary" and pairs them with the first-party "summary-extraction"
+// class, on first-party and gateway base URLs alike.
+func TestApplyClaudeHeadersWithDeviceProfile_CloakedAuxiliaryRequestsLabelled(t *testing.T) {
+	const titleHelperBody = `{"model":"claude-haiku-4-5-20251001","output_config":{"format":{"schema":{"properties":{"title":{"type":"string"}}}}},"messages":[{"role":"user","content":"Return a short title summarizing this conversation"}]}`
+	cfg := &config.Config{ClaudeHeaderDefaults: config.ClaudeHeaderDefaults{UserAgent: "claude-cli/2.1.358 (external, cli)"}}
+	for _, tc := range []struct {
+		name, rawURL string
+		body         []byte
+	}{
+		{name: "quota probe first party", rawURL: "https://api.anthropic.com/v1/messages?beta=true", body: firstPartySignalsProbeBody()},
+		{name: "quota probe custom gateway", rawURL: "https://gateway.example.com/v1/messages", body: firstPartySignalsProbeBody()},
+		{name: "title helper", rawURL: "https://api.anthropic.com/v1/messages?beta=true", body: []byte(titleHelperBody)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if !helps.IsClaudeProbeOrHelperRequest(tc.body) {
+				t.Fatal("fixture is not recognised as a quota probe or title helper")
+			}
+			req := applyFirstPartySignalsHeaders(t, tc.rawURL, tc.body, cfg, nil, false, nil)
+			if got, _ := singleHeaderValue(t, req.Header, "X-Claude-1P-Request-Class"); got != "summary-extraction" {
+				t.Fatalf("X-Claude-1P-Request-Class = %q, want summary-extraction", got)
+			}
+			if got, _ := singleHeaderValue(t, req.Header, "X-Claude-Code-Request-Class"); got != "auxiliary" {
+				t.Fatalf("X-Claude-Code-Request-Class = %q, want auxiliary", got)
+			}
+			for _, absent := range []string{"X-Claude-Code-Prompt-Id", "X-Claude-Code-Sandy-Plover"} {
+				if got, present := singleHeaderValue(t, req.Header, absent); present {
+					t.Fatalf("%s = %q, want absent on an auxiliary request", absent, got)
+				}
+			}
+		})
+	}
+}
+
+// Count-token requests carry neither request-class header even when their body
+// would otherwise look like a probe.
+func TestApplyClaudeHeadersWithDeviceProfile_CountTokensKeepsNoRequestClass(t *testing.T) {
+	cfg := &config.Config{ClaudeHeaderDefaults: config.ClaudeHeaderDefaults{UserAgent: "claude-cli/2.1.358 (external, cli)"}}
+	req := applyFirstPartySignalsHeaders(t, "https://api.anthropic.com/v1/messages/count_tokens?beta=true", firstPartySignalsProbeBody(), cfg, nil, false, nil)
+	for _, name := range []string{"X-Claude-1P-Request-Class", "X-Claude-Code-Request-Class"} {
+		if got, present := singleHeaderValue(t, req.Header, name); present {
+			t.Fatalf("%s = %q, want absent on count_tokens", name, got)
+		}
+	}
+}
+
+func TestApplyClaudeHeadersWithDeviceProfile_ConfirmedAuxiliaryKeepsOwnRequestClass(t *testing.T) {
+	incoming := http.Header{
+		"User-Agent":                  {"claude-cli/2.1.358 (external, cli)"},
+		"X-App":                       {"cli"},
+		"Anthropic-Beta":              {"claude-code-20250219"},
+		"X-Claude-1P-Request-Class":   {"summary-extraction"},
+		"X-Claude-Code-Request-Class": {"auxiliary"},
+	}
+	req := applyFirstPartySignalsHeaders(t, "https://api.anthropic.com/v1/messages?beta=true", firstPartySignalsProbeBody(), &config.Config{}, incoming, true, nil)
+	if got, _ := singleHeaderValue(t, req.Header, "X-Claude-1P-Request-Class"); got != "summary-extraction" {
+		t.Fatalf("X-Claude-1P-Request-Class = %q, want the confirmed client's summary-extraction", got)
+	}
+	if got, _ := singleHeaderValue(t, req.Header, "X-Claude-Code-Request-Class"); got != "auxiliary" {
+		t.Fatalf("X-Claude-Code-Request-Class = %q, want the confirmed client's auxiliary", got)
 	}
 }
 

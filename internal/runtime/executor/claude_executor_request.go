@@ -469,7 +469,11 @@ func applyClaudePreservedThinkingBindingDoc(doc *ojson.Doc) bool {
 			return false
 		}
 	}
-	if !claudeDocHasSignedThinkingBlock(doc) {
+	// Claude Code sends the policy for Opus 5.6 and Sonnet 5.6 from the first
+	// adaptive request on, before any signed thinking can be replayed.
+	fromFirstRequest := (isClaudeOpus56Model(model) || isClaudeSonnet56Model(model)) &&
+		strings.EqualFold(strings.TrimSpace(thinking.Get("type").String()), "adaptive")
+	if !fromFirstRequest && !claudeDocHasSignedThinkingBlock(doc) {
 		return false
 	}
 	if !thinking.Exists() {
@@ -1652,12 +1656,19 @@ func applyClaudeHeadersWithDeviceProfile(
 	advisorNeeded := requestedMap[claudeAdvisorToolBeta] || claudeBodyHasAdvisorTool(body)
 
 	baseBetas := incomingBetas
+	// personaBetas marks a header taken from Claude Code's per-class lists. Those
+	// are sent whole, so the body-shape gating below does not apply to them.
+	personaBetas := !preserveCallerFingerprint && !confirmedClaudeCode && !countTokens
 	if !preserveCallerFingerprint {
 		cloakEntrypoint := config.ClaudeCloakEntrypointCLI
 		if wirePolicy.Cloak && !confirmedClaudeCode && cloakSettings.entrypoint != "" {
 			cloakEntrypoint = cloakSettings.entrypoint
 		}
-		baseBetas = claudeCodeCLIBetasForEntrypoint(body, requestedMap, useOAuthBetas, cloakEntrypoint)
+		if personaBetas {
+			baseBetas = claudePersonaBetas(body, claudeCallerBetaOrder(incomingBetas, extraBetas), useOAuthBetas)
+		} else {
+			baseBetas = claudeCodeCLIBetasForEntrypoint(body, requestedMap, useOAuthBetas, cloakEntrypoint)
+		}
 		if countTokens {
 			baseBetas = claudeCountTokensBetasForCredential(useOAuthBetas)
 			if advisorNeeded {
@@ -1708,7 +1719,7 @@ func applyClaudeHeadersWithDeviceProfile(
 	if preserveCallerFingerprint && advisorNeeded {
 		baseBetas = withClaudeAdvisorToolBeta(baseBetas)
 	}
-	if !claudeRequestSupportsEffort(body, nil) && !preserveThreadCapabilities {
+	if !personaBetas && !claudeRequestSupportsEffort(body, nil) && !preserveThreadCapabilities {
 		baseBetas = withoutClaudeBeta(baseBetas, claudeEffortBeta)
 	}
 	existingSet := make(map[string]bool)
@@ -1832,7 +1843,22 @@ func applyClaudeHeadersWithDeviceProfile(
 			}
 		}
 		reqProbeOrHelper := helps.IsClaudeProbeOrHelperRequest(body)
-		if !preserveThreadCapabilities {
+		if personaBetas {
+			// Operator settings that switch a feature off also drop its beta.
+			if cloakSettings.cacheTTL == config.ClaudeCloakCacheTTL5m && omitProxyExtendedCacheTTL && !requestedMap[claudeExtendedCacheTTLBeta] {
+				baseBetas = withoutClaudeBeta(baseBetas, claudeExtendedCacheTTLBeta)
+			}
+			if hd.InjectDiagnostics != nil && !*hd.InjectDiagnostics && !ojson.GetBytesNoCopy(body, "diagnostics").Exists() {
+				baseBetas = withoutClaudeBeta(baseBetas, claudeCacheDiagnosisBeta)
+			}
+			if reqProbeOrHelper {
+				baseBetas = withoutClaudeBeta(baseBetas, claudeThinkingDisplayUpdatesBeta)
+				baseBetas = withoutClaudeBeta(baseBetas, claudeExtendedCacheTTLBeta)
+				if !ojson.GetBytesNoCopy(body, "fallbacks").IsArray() {
+					baseBetas = withoutClaudeBeta(baseBetas, claudeServerSideFallbackBeta)
+				}
+			}
+		} else if !preserveThreadCapabilities {
 			// Per-turn gating remains unchanged outside caller-declared Threads.
 			if !claudeRequestSupportsEffort(body, nil) {
 				baseBetas = withoutClaudeBeta(baseBetas, claudeEffortBeta)
@@ -2029,15 +2055,17 @@ func applyClaudeHeadersWithDeviceProfile(
 			}
 		}
 	}
-	// Claude Code 2.1.302 labels each main-thread Messages request with
+	// Claude Code 2.1.358 labels each main-thread Messages request with
 	// X-Claude-Code-Request-Class "main" and repeats the billing block's
-	// cc_prompt_id in X-Claude-Code-Prompt-Id. Count-token, quota-probe and helper
-	// requests carry neither header (as upstream), and a subagent turn is never
-	// labelled "main". The fork keeps this labelling on every base URL so the
-	// cloaked persona stays identical behind a gateway. A confirmed native client
-	// keeps the values it sent. An unconfirmed caller never contributes these
-	// identity headers: every case variant is dropped first, so only the values
-	// CPA sets below reach the wire.
+	// cc_prompt_id in X-Claude-Code-Prompt-Id. Quota-probe and title/summary
+	// helper Messages requests are "auxiliary" and carry the first-party
+	// "summary-extraction" class instead of "main"; count-token requests carry
+	// neither header, and a subagent turn counts as a "main" turn. The fork
+	// keeps this labelling on every base URL so the cloaked persona stays
+	// identical behind a gateway. A confirmed native client keeps the values it
+	// sent. An unconfirmed caller never contributes these identity headers: every
+	// case variant is dropped first, so only the values CPA sets below reach the
+	// wire.
 	if !confirmedClaudeCode {
 		for _, name := range []string{"X-Claude-1P-Request-Class", "X-Claude-Code-Request-Class", "X-Claude-Code-Prompt-Id", "X-Claude-Code-Sandy-Plover"} {
 			deleteHeaderCaseInsensitive(r.Header, name)
@@ -2047,13 +2075,14 @@ func applyClaudeHeadersWithDeviceProfile(
 	_, billingPromptID := helps.ExtractClaudeBillingTags(body)
 	labelled := !countTokens && !probeOrHelper
 	if labelled {
-		if !helps.IsClaudeSubagentRequest(incomingHeaders, body) {
-			identityHeader("X-Claude-1P-Request-Class", "main")
-			identityHeader("X-Claude-Code-Request-Class", "main")
-		}
+		identityHeader("X-Claude-1P-Request-Class", "main")
+		identityHeader("X-Claude-Code-Request-Class", "main")
 		if billingPromptID != "" {
 			identityHeader("X-Claude-Code-Prompt-Id", billingPromptID)
 		}
+	} else if probeOrHelper && !countTokens && !confirmedClaudeCode {
+		identityHeader("X-Claude-1P-Request-Class", "summary-extraction")
+		identityHeader("X-Claude-Code-Request-Class", "auxiliary")
 	}
 	// A first-party main turn to api.anthropic.com that carries a billing
 	// cc_prompt_id also sends the Sandy-Plover list, as current Claude Code does.
@@ -2209,7 +2238,7 @@ func doClaudeUpstreamRequest(client *http.Client, req *http.Request, body []byte
 const claudeGzipRejectionReadLimit = 8192
 
 // doClaudeUpstreamRequestWithBody sends the final signed body, gzipped when
-// upstream.claude.request-gzip is on and Claude Code 2.1.302 would gzip it.
+// upstream.claude.request-gzip is on and Claude Code 2.1.358 would gzip it.
 // Compression is transport framing only: body stays the logged, retried and
 // signed identity body, and only the bytes on the wire change (cch reset to
 // 00000 plus whitespace padding). A rejected gzipped body is resent
@@ -2376,13 +2405,20 @@ func applyClaudeWireHeaderCasing(r *http.Request) {
 	}
 }
 
+// normalizeClaudeBaseURL drops a trailing slash and a trailing /v1, because
+// every Claude endpoint path is appended with its own /v1 prefix.
+func normalizeClaudeBaseURL(raw string) string {
+	base := strings.TrimRight(strings.TrimSpace(raw), "/")
+	return strings.TrimRight(strings.TrimSuffix(base, "/v1"), "/")
+}
+
 func claudeCreds(a *cliproxyauth.Auth) (apiKey, baseURL string) {
 	if a == nil {
 		return "", ""
 	}
 	if a.Attributes != nil {
 		apiKey = a.Attributes["api_key"]
-		baseURL = a.Attributes["base_url"]
+		baseURL = normalizeClaudeBaseURL(a.Attributes["base_url"])
 	}
 	if apiKey == "" {
 		apiKey = claudeauth.ReadMetadataString(&a.Metadata, "access_token")

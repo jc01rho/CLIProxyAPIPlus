@@ -43,7 +43,7 @@ func claudeNativeHelperHeaders(betas, compression string) http.Header {
 		"X-Stainless-Lang":                          {"js"},
 		"X-Stainless-Runtime":                       {"node"},
 		"X-Stainless-Package-Version":               {"0.94.0"},
-		"X-Stainless-Runtime-Version":               {"v26.3.0"},
+		"X-Stainless-Runtime-Version":               {"v26.12.1"},
 		"X-Stainless-OS":                            {"MacOS"},
 		"X-Stainless-Arch":                          {"arm64"},
 		"X-Stainless-Retry-Count":                   {"0"},
@@ -146,7 +146,7 @@ func TestClaudeExecutorMinimalNativeHelperCloaksMarkerlessWire(t *testing.T) {
 		t.Fatalf("system block count = %d, want masqueraded 2: %s", got, upstreamBody)
 	}
 	// Independent SHA-256 vector: "helper probe" samples "ep0" at indices 4, 7, 20.
-	if got := ojson.GetBytes(upstreamBody, "system.0.text").String(); !strings.HasPrefix(got, "x-anthropic-billing-header: cc_version=2.1.302.0b3; cc_entrypoint=cli; cch=") || strings.Contains(got, "cch=00000") {
+	if got := ojson.GetBytes(upstreamBody, "system.0.text").String(); !strings.HasPrefix(got, "x-anthropic-billing-header: cc_version=2.1.358.30b; cc_entrypoint=cli; cch=") || strings.Contains(got, "cch=00000") {
 		t.Fatalf("billing header not re-signed at current baseline: %q", got)
 	}
 	if got := ojson.GetBytes(upstreamBody, "system.1.text").String(); got != "You are Claude Code, Anthropic's official CLI for Claude." {
@@ -304,8 +304,8 @@ func assertClaudeNativeHelperHeaders(t *testing.T, got, incoming http.Header, wa
 	if got := claudeNativeHelperHeaderValue(got, "X-Stainless-Package-Version"); got != "0.128.0" {
 		t.Fatalf("X-Stainless-Package-Version = %q, want fingerprint baseline 0.128.0", got)
 	}
-	if got := claudeNativeHelperHeaderValue(got, "X-Stainless-Runtime-Version"); got != "v26.3.0" {
-		t.Fatalf("X-Stainless-Runtime-Version = %q, want fingerprint baseline v26.3.0", got)
+	if got := claudeNativeHelperHeaderValue(got, "X-Stainless-Runtime-Version"); got != "v26.12.1" {
+		t.Fatalf("X-Stainless-Runtime-Version = %q, want fingerprint baseline v26.12.1", got)
 	}
 	if got := claudeNativeHelperHeaderValue(got, "X-Stainless-Async"); got != "" {
 		t.Fatalf("X-Stainless-Async = %q, want dropped for helper probes", got)
@@ -316,7 +316,7 @@ func assertClaudeNativeHelperHeaders(t *testing.T, got, incoming http.Header, wa
 	if got := claudeNativeHelperHeaderValue(got, "X-Claude-Code-Session-Id"); !uuidRe.MatchString(got) {
 		t.Fatalf("X-Claude-Code-Session-Id = %q, want re-derived fingerprint UUID", got)
 	}
-	if got := claudeNativeHelperHeaderValue(got, "User-Agent"); got != "claude-cli/2.1.302 (external, cli)" {
+	if got := claudeNativeHelperHeaderValue(got, "User-Agent"); got != "claude-cli/2.1.358 (external, cli)" {
 		t.Fatalf("User-Agent = %q, want pinned fingerprint baseline", got)
 	}
 	if got := claudeNativeHelperHeaderValue(got, "Accept"); got != wantAccept {

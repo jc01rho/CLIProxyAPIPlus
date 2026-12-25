@@ -655,11 +655,20 @@ upstream:
     tool-search: false
 
     # Default true. When true, gzip Claude OAuth request bodies of 4096 characters or more that go straight to
-    # api.anthropic.com without a proxy, the way Claude Code 2.1.302 sends them (cch reset to
+    # api.anthropic.com without a proxy, the way Claude Code 2.1.358 sends them (cch reset to
     # 00000, whitespace padding). Request logs keep the uncompressed body. A rejected gzip body
     # is resent uncompressed once and gzip stays off for the rest of the process.
     # Set false to keep uncompressed bodies.
     request-gzip: true
+
+    # Default false. When true, follow-up Claude OAuth requests continue the previous reply
+    # (thread.previous_message_id) and omit the system prompt and tools already sent.
+    # message-thread-continuation: false
+
+    # Default "off". "client" retries a safety refusal on Anthropic's listed fallback models and
+    # holds a Claude-format OAuth stream until the reply ends, so nothing arrives live. Streams
+    # translated to another format are not retried. "server" asks Anthropic to fall back.
+    # refusal-fallback-mode: "off"
     # When true, inject Anthropic server-side refusal fallbacks on cloaked Claude requests
     # when the request body does not already specify fallbacks:
     #   claude-opus-5-5 and claude-opus-5-6 -> claude-opus-4-8
@@ -730,9 +739,9 @@ upstream:
     # the same exact software baseline rather than learning newer client versions (unless the
     # credential resolves to cloak_mode: never, which preserves the confirmed caller's headers).
     # header-defaults:
-    #   user-agent: "claude-cli/2.1.302 (external, cli)"
+    #   user-agent: "claude-cli/2.1.358 (external, cli)"
     #   package-version: "0.128.0"
-    #   runtime-version: "v26.3.0"
+    #   runtime-version: "v26.12.1"
     #   os: "MacOS"
     #   arch: "arm64"
     #   timeout: "600"

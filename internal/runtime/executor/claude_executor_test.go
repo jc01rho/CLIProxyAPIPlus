@@ -86,7 +86,7 @@ func assertClaudeFingerprint(t *testing.T, headers http.Header, userAgent, pkgVe
 }
 
 func TestApplyClaudeHeaders_FastModeBetaIsNeverSent(t *testing.T) {
-	betasWithoutFastMode := claudeCodeCLIBetas([]byte(`{"model":"claude-opus-5"}`), nil, false)
+	betasWithoutFastMode := claudePersonaBetas([]byte(`{"model":"claude-opus-5"}`), nil, false)
 
 	tests := []struct {
 		name string
@@ -818,11 +818,11 @@ func TestClaudeExecutor_NonClaudeRequestUsesPinnedVersionWithMessageFingerprint(
 		t.Fatalf("Execute() error = %v", errExecute)
 	}
 
-	assertClaudeFingerprint(t, seenHeaders, "claude-cli/2.1.302 (external, cli)", "0.128.0", "v26.3.0", "MacOS", "arm64")
+	assertClaudeFingerprint(t, seenHeaders, "claude-cli/2.1.358 (external, cli)", "0.128.0", "v26.12.1", "MacOS", "arm64")
 	if got := seenHeaders.Get("X-App"); got != "cli" {
 		t.Fatalf("X-App = %q, want cli", got)
 	}
-	if want := claudeCodeCLIBetas(payload, nil, false); seenHeaders.Get("Anthropic-Beta") != want {
+	if want := claudePersonaBetas(payload, nil, false); seenHeaders.Get("Anthropic-Beta") != want {
 		t.Fatalf("Anthropic-Beta = %q, want %q", seenHeaders.Get("Anthropic-Beta"), want)
 	}
 
@@ -831,8 +831,8 @@ func TestClaudeExecutor_NonClaudeRequestUsesPinnedVersionWithMessageFingerprint(
 		t.Fatalf("system block count = %d, want 2: %s", len(system), seenBody)
 	}
 	// Independent SHA-256 vector: "x" samples "000" at indices 4, 7, 20.
-	if got := system[0].Get("text").String(); got != "x-anthropic-billing-header: cc_version=2.1.302.ea8; cc_entrypoint=cli;" {
-		t.Fatalf("billing header = %q, want pinned version with message fingerprint d7b", got)
+	if got := system[0].Get("text").String(); got != "x-anthropic-billing-header: cc_version=2.1.358.79a; cc_entrypoint=cli;" {
+		t.Fatalf("billing header = %q, want pinned version with message fingerprint 79a", got)
 	}
 	if got := system[1].Get("text").String(); got != claudeCodeCLIIdentity {
 		t.Fatalf("system[1].text = %q, want official CLI identity", got)
@@ -1098,7 +1098,7 @@ func TestClaudeExecutor_ConfirmedVSCodeAgentSDKRequestCloaksFingerprintPreservin
 		t.Fatalf("Execute() error = %v", errExecute)
 	}
 
-	assertClaudeFingerprint(t, seenHeaders, "claude-cli/2.1.302 (external, cli)", "0.128.0", "v26.3.0", "MacOS", "arm64")
+	assertClaudeFingerprint(t, seenHeaders, "claude-cli/2.1.358 (external, cli)", "0.128.0", "v26.12.1", "MacOS", "arm64")
 	if got := seenHeaders.Get("Anthropic-Dangerous-Direct-Browser-Access"); got != "true" {
 		t.Fatalf("Anthropic-Dangerous-Direct-Browser-Access = %q, want preserved true", got)
 	}
@@ -1172,7 +1172,7 @@ func TestClaudeExecutor_ConfirmedVSCodeAgentSDKRequestPreservesIdentity(t *testi
 		t.Fatalf("Execute() error = %v", errExecute)
 	}
 
-	assertClaudeFingerprint(t, seenHeaders, "claude-cli/2.1.302 (external, cli)", "0.128.0", "v26.3.0", "MacOS", "arm64")
+	assertClaudeFingerprint(t, seenHeaders, "claude-cli/2.1.358 (external, cli)", "0.128.0", "v26.12.1", "MacOS", "arm64")
 	if got := seenHeaders.Get("Anthropic-Dangerous-Direct-Browser-Access"); got != "true" {
 		t.Fatalf("Anthropic-Dangerous-Direct-Browser-Access = %q, want preserved true", got)
 	}
@@ -1233,7 +1233,7 @@ func TestClaudeExecutor_CopiedVSCodeAgentSDKHeadersWithoutMetadataAreCloaked(t *
 		t.Fatalf("Execute() error = %v", errExecute)
 	}
 
-	if got := seenHeaders.Get("User-Agent"); got != "claude-cli/2.1.302 (external, cli)" {
+	if got := seenHeaders.Get("User-Agent"); got != "claude-cli/2.1.358 (external, cli)" {
 		t.Fatalf("User-Agent = %q, want CLI cloak", got)
 	}
 	if got := ojson.GetBytes(seenBody, "system.#").Int(); got != 3 {
@@ -1287,7 +1287,7 @@ func TestClaudeExecutor_AgentSDKEntrypointWithStrongSignalsUsesCLICloak(t *testi
 		t.Fatalf("Execute() error = %v", errExecute)
 	}
 
-	if got := seenHeaders.Get("User-Agent"); got != "claude-cli/2.1.302 (external, cli)" {
+	if got := seenHeaders.Get("User-Agent"); got != "claude-cli/2.1.358 (external, cli)" {
 		t.Fatalf("User-Agent = %q, want CLI cloak", got)
 	}
 	if got := ojson.GetBytes(seenBody, "system.0.text").String(); !strings.Contains(got, "cc_entrypoint=cli;") {
@@ -4919,8 +4919,8 @@ func TestCheckSystemInstructionsWithMode_UsesOpus55CompatibleVersion(t *testing.
 	out := checkSystemInstructionsWithMode(payload, false)
 
 	billing := ojson.GetBytes(out, "system.0.text").String()
-	if !strings.Contains(billing, "cc_version=2.1.302.") {
-		t.Fatalf("billing header = %q, want Claude Code 2.1.302", billing)
+	if !strings.Contains(billing, "cc_version=2.1.358.") {
+		t.Fatalf("billing header = %q, want Claude Code 2.1.358", billing)
 	}
 }
 
@@ -7041,8 +7041,8 @@ func TestClaudeExecutor_SubagentAndProbeOmit1hCacheTTLAndBeta(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Execute(subagent) error = %v", err)
 	}
-	if strings.Contains(seenHeaders.Get("Anthropic-Beta"), "extended-cache-ttl-2025-04-11") {
-		t.Fatalf("subagent must not carry extended-cache-ttl beta, got: %s", seenHeaders.Get("Anthropic-Beta"))
+	if !strings.Contains(seenHeaders.Get("Anthropic-Beta"), "extended-cache-ttl-2025-04-11") {
+		t.Fatalf("subagent must carry the whole main beta list, got: %s", seenHeaders.Get("Anthropic-Beta"))
 	}
 	for _, blk := range ojson.GetBytes(seenBody, "system").Array() {
 		if blk.Get("cache_control.ttl").String() == "1h" {
@@ -7111,8 +7111,8 @@ func TestClaudeExecutor_SubagentAndProbeOmit1hCacheTTLAndBeta(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Execute(confirmed subagent) error = %v", err)
 	}
-	if strings.Contains(seenHeaders.Get("Anthropic-Beta"), "extended-cache-ttl-2025-04-11") {
-		t.Fatalf("confirmed subagent must not carry extended-cache-ttl beta, got: %s", seenHeaders.Get("Anthropic-Beta"))
+	if !strings.Contains(seenHeaders.Get("Anthropic-Beta"), "extended-cache-ttl-2025-04-11") {
+		t.Fatalf("subagent Anthropic-Beta must carry the whole main list, got: %s", seenHeaders.Get("Anthropic-Beta"))
 	}
 }
 
@@ -7946,10 +7946,10 @@ func TestClaudeExecutor_PayloadFableThinkingAdaptiveToDisabledKeepsBuiltinDispla
 	if ojson.GetBytes(seenBody, "thinking.display").String() != "updates" {
 		t.Fatalf("thinking.display must remain untouched by the thinking.type override, got: %s", ojson.GetBytes(seenBody, "thinking").Raw)
 	}
-	// thinking-display-updates beta header must NOT be present
+	// The main beta list does not depend on the thinking type.
 	betas := seenHeaders.Get("anthropic-beta")
-	if strings.Contains(betas, "thinking-display-updates") {
-		t.Fatalf("thinking-display-updates beta header must NOT be present on disabled thinking, got: %s", betas)
+	if !strings.Contains(betas, "thinking-display-updates") {
+		t.Fatalf("main beta list must be sent whole on disabled thinking, got: %s", betas)
 	}
 }
 
@@ -8518,8 +8518,8 @@ func TestClaudeExecutor_PayloadFilterFallbacksPreservesRemovalOnFable(t *testing
 	if ojson.GetBytes(seenBody, "fallbacks").Exists() {
 		t.Fatalf("fallbacks must remain deleted after payload filter, got: %s", ojson.GetBytes(seenBody, "fallbacks").Raw)
 	}
-	if strings.Contains(seenHeaders.Get("Anthropic-Beta"), "server-side-fallback") {
-		t.Fatalf("server-side-fallback beta must be absent when fallbacks is filtered, got: %s", seenHeaders.Get("Anthropic-Beta"))
+	if strings.Contains(seenHeaders.Get("Anthropic-Beta"), claudeServerSideFallbackBeta) {
+		t.Fatalf("fallbacks-array beta must be absent when fallbacks is filtered, got: %s", seenHeaders.Get("Anthropic-Beta"))
 	}
 }
 
@@ -9624,10 +9624,10 @@ func TestClaudeExecutor_ExecuteOAuthCustomToolMCPAliasRoundTrip(t *testing.T) {
 	if _, ok := claudeBillingCCHDigitsOffset(upstreamBody); !ok {
 		t.Fatalf("Claude OAuth custom BaseURL body is missing CCH: %s", upstreamBody)
 	}
-	if got := upstreamHeaders.Get("User-Agent"); got != "claude-cli/2.1.302 (external, cli)" {
+	if got := upstreamHeaders.Get("User-Agent"); got != "claude-cli/2.1.358 (external, cli)" {
 		t.Fatalf("Messages User-Agent = %q, want CLI identity", got)
 	}
-	wantBetas := claudeCodeCLIBetas(payload, nil, true)
+	wantBetas := claudePersonaBetas(payload, nil, true)
 	if got := upstreamHeaders.Get("Anthropic-Beta"); got != wantBetas {
 		t.Fatalf("Messages Anthropic-Beta = %q, want %q", got, wantBetas)
 	}
@@ -9704,10 +9704,10 @@ func TestClaudeExecutor_ExecuteStreamOAuthCustomToolMCPAliasRoundTrip(t *testing
 	if _, ok := claudeBillingCCHDigitsOffset(upstreamBody); !ok {
 		t.Fatalf("streaming Claude OAuth custom BaseURL body is missing CCH: %s", upstreamBody)
 	}
-	if got := upstreamHeaders.Get("User-Agent"); got != "claude-cli/2.1.302 (external, cli)" {
+	if got := upstreamHeaders.Get("User-Agent"); got != "claude-cli/2.1.358 (external, cli)" {
 		t.Fatalf("streaming User-Agent = %q, want CLI identity", got)
 	}
-	wantBetas := claudeCodeCLIBetas(payload, nil, true)
+	wantBetas := claudePersonaBetas(payload, nil, true)
 	if got := upstreamHeaders.Get("Anthropic-Beta"); got != wantBetas {
 		t.Fatalf("streaming Anthropic-Beta = %q, want %q", got, wantBetas)
 	}
@@ -11252,13 +11252,15 @@ func TestClaudeExecutor_ProbeStripsCaller1hTTLAndBetas(t *testing.T) {
 		t.Fatalf("probe body must have ttl stripped, got: %s", rawBody)
 	}
 
-	// 2. Verify forbidden betas are stripped from header
+	// 2. The probe keeps the quota beta list; operator-off betas stay off.
 	betas := seenHeaders.Get("Anthropic-Beta")
+	if !strings.HasPrefix(betas, "oauth-2025-04-20,interleaved-thinking-2025-05-14,redact-thinking-2026-02-12,context-management-2025-06-27,prompt-caching-scope-2026-01-05") {
+		t.Errorf("probe Anthropic-Beta = %q, want the quota list first", betas)
+	}
 	for _, forbidden := range []string{
 		"extended-cache-ttl-2025-04-11",
 		"server-side-fallback-2026-06-01",
 		"thinking-display-updates-2026-08-18",
-		"effort-2025-11-24",
 	} {
 		if strings.Contains(betas, forbidden) {
 			t.Errorf("probe Anthropic-Beta must not contain %s, got: %s", forbidden, betas)
@@ -11376,11 +11378,8 @@ func TestClaudeExecutor_DisabledThinkingStripsDisplayBeta(t *testing.T) {
 	}
 
 	betas := seenHeaders.Get("Anthropic-Beta")
-	if strings.Contains(betas, "thinking-display-updates-2026-08-18") {
-		t.Errorf("disabled thinking must not send thinking-display-updates beta, got: %s", betas)
-	}
-	if strings.Contains(betas, "effort-2025-11-24") {
-		t.Errorf("disabled thinking must not send effort beta, got: %s", betas)
+	if want := claudePersonaBetas([]byte(`{"model":"claude-sonnet-5"}`), nil, true); betas != want {
+		t.Errorf("disabled thinking must keep the main beta list\n got: %s\nwant: %s", betas, want)
 	}
 }
 

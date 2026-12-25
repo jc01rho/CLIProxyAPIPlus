@@ -224,7 +224,7 @@ func TestClaudeExecutorUpstreamCompressionAllPaths(t *testing.T) {
 				t.Fatalf("compressed Content-Length=%d, want %d", recorded[0].contentLength, len(recorded[0].body))
 			}
 			gunzipped := gunzipClaudeTestBody(t, recorded[0].body)
-			// Fork gzip appends whitespace padding after the signed body (Claude Code 2.1.302 fidelity); upstream equality must trim it.
+			// Fork gzip appends whitespace padding after the signed body (Claude Code 2.1.358 fidelity); upstream equality must trim it.
 			// Fork gzip resets billing cch to 00000 before compressing (signed body
 			// keeps the real cch on plaintext resend); compare after un-resetting it.
 			plainTrimmed := bytes.TrimRight(gunzipped, " \t\n")

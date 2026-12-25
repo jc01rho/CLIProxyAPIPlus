@@ -3576,7 +3576,7 @@ func resolveClaudeWirePolicy(cfg *config.Config, auth *cliproxyauth.Auth, apiKey
 		sensitiveWordsReplace:    attrWordsReplace,
 		sensitivePatternsReplace: attrPatternsReplace,
 		cacheUserID:              attrCache,
-		serverSideFallback:       cfg != nil && cfg.Claude.ServerSideFallback,
+		serverSideFallback:       cfg != nil && resolveClaudeRefusalFallbackMode(cfg) == claudeRefusalFallbackModeServer,
 	}
 	if cfg != nil {
 		settings.entrypoint = cfg.Claude.Cloak.Entrypoint
