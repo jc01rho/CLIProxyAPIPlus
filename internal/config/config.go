@@ -170,6 +170,9 @@ type Config struct {
 	// ClaudeWarmup sends one scheduled minimal request per Claude OAuth credential.
 	ClaudeWarmup ClaudeWarmupConfig `yaml:"claude-warmup,omitempty" json:"claude-warmup,omitempty"`
 
+	// ResetCreditAutoUse spends Claude and Codex reset credits about to expire.
+	ResetCreditAutoUse ResetCreditAutoUseConfig `yaml:"reset-credit-auto-use,omitempty" json:"reset-credit-auto-use,omitempty"`
+
 	// WebsocketAuth enables or disables authentication for the WebSocket API.
 	WebsocketAuth bool `yaml:"ws-auth" json:"ws-auth"`
 
