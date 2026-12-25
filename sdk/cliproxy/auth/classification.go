@@ -330,6 +330,26 @@ func authMetadataStringLocked(auth *Auth, key string) string {
 	}
 }
 
+func authMetadataBool(auth *Auth, key string) bool {
+	baseauth.MetadataMu.RLock()
+	defer baseauth.MetadataMu.RUnlock()
+	return authMetadataBoolLocked(auth, key)
+}
+
+func authMetadataBoolLocked(auth *Auth, key string) bool {
+	if auth == nil || auth.Metadata == nil {
+		return false
+	}
+	switch value := auth.Metadata[key].(type) {
+	case bool:
+		return value
+	case string:
+		return strings.EqualFold(strings.TrimSpace(value), "true")
+	default:
+		return false
+	}
+}
+
 // CodexModelsForPlan selects a catalog lazily so hosts can use their own
 // model registries without maintaining separate plan mappings.
 func CodexModelsForPlan[T any](plan string, pro, plus, team, free func() []T) []T {

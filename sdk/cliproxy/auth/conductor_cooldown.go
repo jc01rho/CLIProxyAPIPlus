@@ -6098,20 +6098,6 @@ const (
 	antigravityTOSAppealTextMetaKey = "tos_appeal_url_text"
 )
 
-func authMetadataBool(auth *Auth, key string) bool {
-	if auth == nil || auth.Metadata == nil {
-		return false
-	}
-	switch value := auth.Metadata[key].(type) {
-	case bool:
-		return value
-	case string:
-		return strings.EqualFold(strings.TrimSpace(value), "true")
-	default:
-		return false
-	}
-}
-
 // isStructuredAntigravityTOSPayload reports whether raw carries a structured
 // Google RPC 403 PERMISSION_DENIED error (HTTP 403 or gRPC code 7) containing
 // a google.rpc.ErrorInfo detail with reason=TOS_VIOLATION. Non-403 HTTP

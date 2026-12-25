@@ -535,8 +535,8 @@ func isClaudeSetupTokenAuth(auth *Auth) bool {
 		isClaudeSetupTokenKind(authMetadataStringLocked(auth, AttributeAuthKind)) {
 		return true
 	}
-	if authMetadataBool(auth, "is_setup_token") ||
-		authMetadataBool(auth, "setup_token") ||
+	if authMetadataBoolLocked(auth, "is_setup_token") ||
+		authMetadataBoolLocked(auth, "setup_token") ||
 		strings.EqualFold(authAttributeLocked(auth, "is_setup_token"), "true") ||
 		strings.EqualFold(authAttributeLocked(auth, "setup_token"), "true") {
 		return true
@@ -546,11 +546,19 @@ func isClaudeSetupTokenAuth(auth *Auth) bool {
 		authMetadataStringLocked(auth, AttributeAPIKey),
 		authMetadataStringLocked(auth, "access_token"),
 	} {
-		if strings.Contains(strings.ToLower(token), "sk-ant-oat") {
+		if hasClaudeSetupTokenPrefix(token) {
 			return true
 		}
 	}
 	return false
+}
+
+func hasClaudeSetupTokenPrefix(token string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(token))
+	if strings.HasPrefix(normalized, "bearer ") {
+		normalized = strings.TrimSpace(normalized[len("bearer "):])
+	}
+	return strings.HasPrefix(normalized, "sk-ant-oat")
 }
 
 func claudeGuardOrganizationKey(auth *Auth) string {

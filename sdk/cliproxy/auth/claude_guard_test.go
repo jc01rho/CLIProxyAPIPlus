@@ -762,6 +762,26 @@ func TestClaudeGuardAppliesToSetupTokenCredentials(t *testing.T) {
 			wantApplies: true,
 		},
 		{
+			name: "bearer_prefixed_sk_ant_oat",
+			auth: &Auth{
+				ID:         "setup-bearer-prefix",
+				Provider:   "claude",
+				Status:     StatusActive,
+				Attributes: map[string]string{AttributeAuthKind: AuthKindAPIKey, AttributeAPIKey: "Bearer sk-ant-oat01-prefixed"},
+			},
+			wantApplies: true,
+		},
+		{
+			name: "substring_fragment_not_prefix",
+			auth: &Auth{
+				ID:         "regular-apikey-with-fragment",
+				Provider:   "claude",
+				Status:     StatusActive,
+				Attributes: map[string]string{AttributeAuthKind: AuthKindAPIKey, AttributeAPIKey: "sk-ant-api03-note-sk-ant-oat"},
+			},
+			wantApplies: false,
+		},
+		{
 			name: "regular_console_api_key_skipped",
 			auth: &Auth{
 				ID:         "regular-console-apikey",
