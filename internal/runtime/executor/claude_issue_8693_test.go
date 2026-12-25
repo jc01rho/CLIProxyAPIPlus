@@ -825,7 +825,13 @@ func TestClaudeExecutor_FirstPartySignalBoundaries_Issue8693(t *testing.T) {
 		}, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatClaude}); errProbe != nil {
 			t.Fatalf("Execute(probe) error = %v", errProbe)
 		}
-		for _, hdr := range []string{"X-Claude-Code-Request-Class", "X-Claude-Code-Prompt-Id", "X-Claude-Code-Sandy-Plover"} {
+		if got := helps.HeaderValueCaseInsensitive(seenHeaders, "X-Claude-Code-Request-Class"); got != "auxiliary" {
+			t.Errorf("quota probe request class = %q, want auxiliary", got)
+		}
+		if got := helps.HeaderValueCaseInsensitive(seenHeaders, "X-Claude-1P-Request-Class"); got != "summary-extraction" {
+			t.Errorf("quota probe 1p class = %q, want summary-extraction", got)
+		}
+		for _, hdr := range []string{"X-Claude-Code-Prompt-Id", "X-Claude-Code-Sandy-Plover"} {
 			if got := helps.HeaderValueCaseInsensitive(seenHeaders, hdr); got != "" {
 				t.Errorf("quota probe unexpectedly sent %s = %q", hdr, got)
 			}

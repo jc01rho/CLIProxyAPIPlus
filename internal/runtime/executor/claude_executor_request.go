@@ -1652,12 +1652,19 @@ func applyClaudeHeadersWithDeviceProfile(
 	advisorNeeded := requestedMap[claudeAdvisorToolBeta] || claudeBodyHasAdvisorTool(body)
 
 	baseBetas := incomingBetas
+	// personaBetas marks a header taken from Claude Code's per-class lists. Those
+	// are sent whole, so the body-shape gating below does not apply to them.
+	personaBetas := !preserveCallerFingerprint && !confirmedClaudeCode && !countTokens
 	if !preserveCallerFingerprint {
 		cloakEntrypoint := config.ClaudeCloakEntrypointCLI
 		if wirePolicy.Cloak && !confirmedClaudeCode && cloakSettings.entrypoint != "" {
 			cloakEntrypoint = cloakSettings.entrypoint
 		}
-		baseBetas = claudeCodeCLIBetasForEntrypoint(body, requestedMap, useOAuthBetas, cloakEntrypoint)
+		if personaBetas {
+			baseBetas = claudePersonaBetas(body, claudeCallerBetaOrder(incomingBetas, extraBetas), useOAuthBetas)
+		} else {
+			baseBetas = claudeCodeCLIBetasForEntrypoint(body, requestedMap, useOAuthBetas, cloakEntrypoint)
+		}
 		if countTokens {
 			baseBetas = claudeCountTokensBetasForCredential(useOAuthBetas)
 			if advisorNeeded {
@@ -1708,7 +1715,7 @@ func applyClaudeHeadersWithDeviceProfile(
 	if preserveCallerFingerprint && advisorNeeded {
 		baseBetas = withClaudeAdvisorToolBeta(baseBetas)
 	}
-	if !claudeRequestSupportsEffort(body, nil) && !preserveThreadCapabilities {
+	if !personaBetas && !claudeRequestSupportsEffort(body, nil) && !preserveThreadCapabilities {
 		baseBetas = withoutClaudeBeta(baseBetas, claudeEffortBeta)
 	}
 	existingSet := make(map[string]bool)
@@ -1832,7 +1839,22 @@ func applyClaudeHeadersWithDeviceProfile(
 			}
 		}
 		reqProbeOrHelper := helps.IsClaudeProbeOrHelperRequest(body)
-		if !preserveThreadCapabilities {
+		if personaBetas {
+			// Operator settings that switch a feature off also drop its beta.
+			if cloakSettings.cacheTTL == config.ClaudeCloakCacheTTL5m && omitProxyExtendedCacheTTL && !requestedMap[claudeExtendedCacheTTLBeta] {
+				baseBetas = withoutClaudeBeta(baseBetas, claudeExtendedCacheTTLBeta)
+			}
+			if hd.InjectDiagnostics != nil && !*hd.InjectDiagnostics && !ojson.GetBytesNoCopy(body, "diagnostics").Exists() {
+				baseBetas = withoutClaudeBeta(baseBetas, claudeCacheDiagnosisBeta)
+			}
+			if reqProbeOrHelper {
+				baseBetas = withoutClaudeBeta(baseBetas, claudeThinkingDisplayUpdatesBeta)
+				baseBetas = withoutClaudeBeta(baseBetas, claudeExtendedCacheTTLBeta)
+				if !ojson.GetBytesNoCopy(body, "fallbacks").IsArray() {
+					baseBetas = withoutClaudeBeta(baseBetas, claudeServerSideFallbackBeta)
+				}
+			}
+		} else if !preserveThreadCapabilities {
 			// Per-turn gating remains unchanged outside caller-declared Threads.
 			if !claudeRequestSupportsEffort(body, nil) {
 				baseBetas = withoutClaudeBeta(baseBetas, claudeEffortBeta)
@@ -2047,13 +2069,17 @@ func applyClaudeHeadersWithDeviceProfile(
 	_, billingPromptID := helps.ExtractClaudeBillingTags(body)
 	labelled := !countTokens && !probeOrHelper
 	if labelled {
-		if !helps.IsClaudeSubagentRequest(incomingHeaders, body) {
-			identityHeader("X-Claude-1P-Request-Class", "main")
-			identityHeader("X-Claude-Code-Request-Class", "main")
-		}
+		identityHeader("X-Claude-1P-Request-Class", "main")
+		identityHeader("X-Claude-Code-Request-Class", "main")
 		if billingPromptID != "" {
 			identityHeader("X-Claude-Code-Prompt-Id", billingPromptID)
 		}
+	}
+	// Claude Code labels a title or quota request auxiliary in both class
+	// headers, and repeats that class on its token-count endpoint.
+	if !countTokens && probeOrHelper {
+		identityHeader("X-Claude-1P-Request-Class", "summary-extraction")
+		identityHeader("X-Claude-Code-Request-Class", "auxiliary")
 	}
 	// A first-party main turn to api.anthropic.com that carries a billing
 	// cc_prompt_id also sends the Sandy-Plover list, as current Claude Code does.

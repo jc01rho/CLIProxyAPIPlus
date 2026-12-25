@@ -1082,7 +1082,7 @@ func ExtractClaudeBillingTags(body []byte) (prevReq, promptID string) {
 			val = val[:end]
 		}
 		if IsValidClaudePromptID(val) {
-			promptID = strings.Clone(strings.ToLower(val))
+			promptID = strings.Clone(val)
 		}
 	}
 	return prevReq, promptID

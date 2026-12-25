@@ -155,15 +155,15 @@ func TestClaudeExecutor_CloakedExplicit5mTTLPreservedOnUserAndSystem_Issue8737(t
 				if tc.wantLiteral5mTTL && !strings.Contains(string(seenBody), `"ttl":"5m"`) {
 					t.Fatalf("expected caller explicit ttl:\"5m\" to survive cloaking, got body: %s", string(seenBody))
 				}
-				if betas := helps.HeaderValueCaseInsensitive(seenHeaders, "Anthropic-Beta"); strings.Contains(betas, claudeExtendedCacheTTLBeta) {
-					t.Fatalf("Anthropic-Beta = %q, must omit %q when outgoing body has no 1h marker", betas, claudeExtendedCacheTTLBeta)
+				if betas := helps.HeaderValueCaseInsensitive(seenHeaders, "Anthropic-Beta"); !strings.Contains(betas, claudeExtendedCacheTTLBeta) {
+					t.Fatalf("Anthropic-Beta = %q, must keep the whole main list with a caller 5m marker", betas)
 				}
 			})
 		}
 	}
 }
 
-func TestClaudeExecutor_ExplicitPromptCacheMode5mOmitsExtendedCacheTTLBeta_Issue8737(t *testing.T) {
+func TestClaudeExecutor_ExplicitPromptCacheMode5mKeepsBodyTTL_Issue8737(t *testing.T) {
 	tests := []struct {
 		name      string
 		payload   string
@@ -176,14 +176,14 @@ func TestClaudeExecutor_ExplicitPromptCacheMode5mOmitsExtendedCacheTTLBeta_Issue
 			payload:   `{"model":"claude-sonnet-5","prompt_cache_options":{"mode":"explicit"},"messages":[{"role":"user","content":[{"type":"text","text":"hello","cache_control":{"type":"ephemeral"}}]}]}`,
 			wantCount: 1,
 			want1h:    false,
-			wantBeta:  false,
+			wantBeta:  true,
 		},
 		{
 			name:      "explicit mode without markers",
 			payload:   `{"model":"claude-sonnet-5","prompt_cache_options":{"mode":"explicit"},"messages":[{"role":"user","content":"hello"}]}`,
 			wantCount: 0,
 			want1h:    false,
-			wantBeta:  false,
+			wantBeta:  true,
 		},
 		{
 			name:      "explicit mode with 1h marker keeps extended-cache-ttl beta",
@@ -387,7 +387,7 @@ func TestClaudeExecutor_CloakCacheTTLConfigPrecedenceAndMixedTTL_Issue8737(t *te
 		}
 	})
 
-	t.Run("top-level cache_control ttl=5m keeps 5m and drops beta", func(t *testing.T) {
+	t.Run("top-level cache_control ttl=5m keeps 5m", func(t *testing.T) {
 		auth := directClaudeOAuthAuth()
 		auth.Attributes["base_url"] = "https://api.anthropic.com"
 		topLevelPayload := []byte(`{"model":"claude-sonnet-5","cache_control":{"type":"ephemeral","ttl":"5m"},"system":[{"type":"text","text":"caller system"}],"messages":[{"role":"user","content":"hello"}]}`)
@@ -399,8 +399,8 @@ func TestClaudeExecutor_CloakCacheTTLConfigPrecedenceAndMixedTTL_Issue8737(t *te
 		if !strings.Contains(string(seenBody), `"ttl":"5m"`) {
 			t.Fatalf("top-level cache_control ttl=5m should survive materialization: %s", string(seenBody))
 		}
-		if betas := helps.HeaderValueCaseInsensitive(seenHeaders, "Anthropic-Beta"); strings.Contains(betas, claudeExtendedCacheTTLBeta) {
-			t.Fatalf("Anthropic-Beta = %q, must omit %q when top-level cache_control is 5m", betas, claudeExtendedCacheTTLBeta)
+		if betas := helps.HeaderValueCaseInsensitive(seenHeaders, "Anthropic-Beta"); !strings.Contains(betas, claudeExtendedCacheTTLBeta) {
+			t.Fatalf("Anthropic-Beta = %q, must keep the whole main list when top-level cache_control is 5m", betas)
 		}
 	})
 
@@ -444,7 +444,7 @@ func TestClaudeExecutor_CloakCacheTTLConfigPrecedenceAndMixedTTL_Issue8737(t *te
 			t.Fatalf("Anthropic-Beta = %q, must include %q after payload rule adds 1h", betas, claudeExtendedCacheTTLBeta)
 		}
 
-		// 2. User payload filter strips ttl fields on a default 1h request -> beta must be dropped.
+		// 2. User payload filter strips ttl fields on a default 1h request -> the body stays filtered.
 		cfgDrop1h := &config.Config{
 			Payload: config.PayloadConfig{
 				Filter: []config.PayloadFilterRule{{
@@ -463,8 +463,8 @@ func TestClaudeExecutor_CloakCacheTTLConfigPrecedenceAndMixedTTL_Issue8737(t *te
 		if helps.ClaudePayloadHas1hTTL(seenBody2) {
 			t.Fatalf("payload filter should have removed all 1h ttl fields: %s", string(seenBody2))
 		}
-		if betas := helps.HeaderValueCaseInsensitive(seenHeaders2, "Anthropic-Beta"); strings.Contains(betas, claudeExtendedCacheTTLBeta) {
-			t.Fatalf("Anthropic-Beta = %q, must omit %q after payload rule removes all 1h markers", betas, claudeExtendedCacheTTLBeta)
+		if betas := helps.HeaderValueCaseInsensitive(seenHeaders2, "Anthropic-Beta"); !strings.Contains(betas, claudeExtendedCacheTTLBeta) {
+			t.Fatalf("Anthropic-Beta = %q, must keep the whole main list after payload rule removes all 1h markers", betas)
 		}
 	})
 }
@@ -947,8 +947,8 @@ func TestClaudeExecutor_EvictedExplicit5mBreakpointDoesNotUpgradeTo1h_Issue8737(
 			if helps.ClaudePayloadHas1hTTL(seenBody) {
 				t.Fatalf("evicting tools[0] explicit 5m breakpoint must not upgrade remaining breakpoints to 1h: %s", string(seenBody))
 			}
-			if betas := helps.HeaderValueCaseInsensitive(seenHeaders, "Anthropic-Beta"); strings.Contains(betas, claudeExtendedCacheTTLBeta) {
-				t.Fatalf("Anthropic-Beta = %q, must omit %q when all remaining breakpoints are 5m", betas, claudeExtendedCacheTTLBeta)
+			if betas := helps.HeaderValueCaseInsensitive(seenHeaders, "Anthropic-Beta"); !strings.Contains(betas, claudeExtendedCacheTTLBeta) {
+				t.Fatalf("Anthropic-Beta = %q, must keep the whole main list when all remaining breakpoints are 5m", betas)
 			}
 		})
 	}
