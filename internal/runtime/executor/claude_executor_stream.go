@@ -24,6 +24,7 @@ import (
 
 func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (_ *cliproxyexecutor.StreamResult, err error) {
 	retryCtx, retryReq := ctx, req
+	retryOpts := opts
 	ctx = helps.EnsureSessionContext(ctx, opts, req.Payload)
 	if errExpand := expandClaudeResponsesCompaction(ctx, &req, &opts); errExpand != nil {
 		return nil, compactionExpandError(errExpand)
@@ -307,6 +308,8 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 	// Keep built-in cleanup before the final user payload rules.
 	stripEmptyAnthropicTextBlocksDoc(doc, baseURL)
 	stripPromptCacheOptionsDoc(doc)
+	// Automatic message-thread continuation (Claude OAuth path only).
+	mtState := e.prepareClaudeMessageThread(ctx, auth, apiKey, baseURL, doc, incomingHeaders, time.Now())
 	// User rules match the fully prepared business body and are applied only once.
 	touchedPayloadPaths := helps.ApplyPayloadConfigWithTrackedPathsDoc(
 		e.cfg, baseModel, to.String(), from.String(), "", doc, stripTranslatedDefaultMaxTokens(from, originalPayload, originalTranslated),
@@ -381,6 +384,14 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 	}
 	helps.RecordAPIResponseMetadata(ctx, e.cfg, httpResp.StatusCode, httpResp.Header.Clone())
 	if httpResp.StatusCode < 200 || httpResp.StatusCode >= 300 {
+		if mtState.continued && !claudeMessageThreadResend(ctx) && httpResp.StatusCode >= 400 && httpResp.StatusCode < 500 {
+			_ = httpResp.Body.Close()
+			res, errResend := e.ExecuteStream(context.WithValue(ctx, claudeMessageThreadResendKey{}, true), auth, retryReq, retryOpts)
+			if errResend != nil {
+				return nil, errResend
+			}
+			return res, nil
+		}
 		// Decompress error responses — pass the Content-Encoding value (may be empty)
 		// and let decodeResponseBody handle both header-declared and magic-byte-detected
 		// compression.  This keeps error-path behaviour consistent with the success path.
@@ -481,6 +492,7 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 			scanner := bufio.NewScanner(streamBody)
 			scanner.Buffer(nil, 52_428_800) // 50MB
 			var event bytes.Buffer
+			var sseBuf bytes.Buffer
 			var upstreamMessageID string
 			var upstreamStreamErr error
 			upstreamCompleted := false
@@ -526,6 +538,8 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 			}
 			for scanner.Scan() {
 				line := scanner.Bytes()
+				sseBuf.Write(append([]byte{}, line...))
+				sseBuf.WriteByte('\n')
 				helps.AppendAPIResponseChunk(ctx, e.cfg, line)
 				reporter.ObserveResponseModel(line)
 				streamUsage.ObserveClaudeStream(line)
@@ -708,6 +722,10 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 			if upstreamCompleted {
 				commitClaudeContinuity(diagnosticsState, upstreamMessageID, helps.HeaderValueCaseInsensitive(httpResp.Header, "request-id"))
 				e.rememberClaudeOAuthToolAliases(body, oauthToolNamesReverseMap, upstreamMessageID)
+				if mtState.applied && mtState.enabled {
+					replyFP := claudeReplyFingerprintFromSSE(sseBuf.Bytes())
+					e.storeClaudeMessageThreadAnchor(mtState, upstreamMessageID, replyFP, time.Now())
+				}
 			}
 			return
 		}
@@ -720,10 +738,13 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 		var upstreamMessageID string
 		var upstreamStreamErr error
 		var eventBuf bytes.Buffer
+		var sseBuf bytes.Buffer
 		upstreamCompleted := false
 		streamEventName := ""
 		for scanner.Scan() {
 			line := scanner.Bytes()
+			sseBuf.Write(append([]byte{}, line...))
+			sseBuf.WriteByte('\n')
 			eventBuf.Write(line)
 			eventBuf.WriteByte('\n')
 			if len(bytes.TrimSpace(line)) == 0 {
@@ -829,6 +850,10 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 		if upstreamCompleted {
 			commitClaudeContinuity(diagnosticsState, upstreamMessageID, helps.HeaderValueCaseInsensitive(httpResp.Header, "request-id"))
 			e.rememberClaudeOAuthToolAliases(body, oauthToolNamesReverseMap, upstreamMessageID)
+			if mtState.applied && mtState.enabled {
+				replyFP := claudeReplyFingerprintFromSSE(sseBuf.Bytes())
+				e.storeClaudeMessageThreadAnchor(mtState, upstreamMessageID, replyFP, time.Now())
+			}
 		}
 	}()
 	result := &cliproxyexecutor.StreamResult{Headers: httpResp.Header.Clone(), Chunks: out}

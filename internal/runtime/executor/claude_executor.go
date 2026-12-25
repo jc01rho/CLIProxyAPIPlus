@@ -48,6 +48,7 @@ type ClaudeExecutor struct {
 	oauthToolAliases *claudeOAuthToolAliasStore
 	threadBetas      *helps.ClaudeThreadBetaStore
 	advisorOwners    *helps.ClaudeAdvisorOwnerStore
+	messageThreads   *claudeMessageThreadStore
 }
 
 func (e *ClaudeExecutor) httpClient(ctx context.Context, auth *cliproxyauth.Auth, apiKey string) *http.Client {
@@ -449,6 +450,7 @@ func NewClaudeExecutor(cfg *config.Config) *ClaudeExecutor {
 		oauthToolAliases: &claudeOAuthToolAliasStore{},
 		threadBetas:      &helps.ClaudeThreadBetaStore{},
 		advisorOwners:    helps.NewClaudeAdvisorOwnerStore(),
+		messageThreads:   newClaudeMessageThreadStore(),
 	}
 }
 

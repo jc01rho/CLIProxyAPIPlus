@@ -147,6 +147,11 @@ type ClaudeConfig struct {
 	// (cortexkit/anthropic-auth CLAUDE_CODE_GZIPS_REQUEST_BODIES). Nil defaults to
 	// true; an explicit false keeps uncompressed bodies.
 	RequestGzip *bool `yaml:"request-gzip,omitempty" json:"request-gzip,omitempty"`
+	// MessageThreadContinuation enables cortexkit-style automatic message-thread
+	// continuation for the Claude OAuth path. Nil defaults to true.
+	MessageThreadContinuation *bool `yaml:"message-thread-continuation,omitempty" json:"message-thread-continuation,omitempty"`
+	// MessageThreads is an alias for MessageThreadContinuation.
+	MessageThreads *bool `yaml:"message-threads,omitempty" json:"message-threads,omitempty"`
 	// OAuthIncludeCreateAPIKey controls whether new Claude OAuth authorization
 	// URLs request the org:create_api_key scope in addition to ClaudeOAuthScope.
 	// Nil defaults to true to match native Claude Code.
@@ -182,6 +187,25 @@ type ClaudeCloakDefaults struct {
 // An unset value follows Claude Code and compresses.
 func (c *ClaudeConfig) RequestGzipEnabled() bool {
 	return c == nil || c.RequestGzip == nil || *c.RequestGzip
+}
+
+// DefaultClaudeMessageThreadContinuation is the default for automatic
+// message-thread continuation when no config value is provided.
+const DefaultClaudeMessageThreadContinuation = true
+
+// MessageThreadContinuationEnabled reports whether automatic message-thread
+// continuation is enabled. Nil defaults to true.
+func (c *ClaudeConfig) MessageThreadContinuationEnabled() bool {
+	if c == nil {
+		return DefaultClaudeMessageThreadContinuation
+	}
+	if c.MessageThreadContinuation != nil {
+		return *c.MessageThreadContinuation
+	}
+	if c.MessageThreads != nil {
+		return *c.MessageThreads
+	}
+	return DefaultClaudeMessageThreadContinuation
 }
 
 // OAuthIncludeCreateAPIKeyEnabled reports whether Claude OAuth authorization

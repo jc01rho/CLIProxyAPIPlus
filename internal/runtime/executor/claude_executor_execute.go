@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/clienterror"
@@ -19,6 +20,7 @@ import (
 
 func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (resp cliproxyexecutor.Response, err error) {
 	retryCtx, retryReq := ctx, req
+	retryOpts := opts
 	ctx = helps.EnsureSessionContext(ctx, opts, req.Payload)
 	if errExpand := expandClaudeResponsesCompaction(ctx, &req, &opts); errExpand != nil {
 		return resp, compactionExpandError(errExpand)
@@ -309,6 +311,9 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 	// Keep built-in cleanup before the final user payload rules.
 	stripEmptyAnthropicTextBlocksDoc(doc, baseURL)
 	stripPromptCacheOptionsDoc(doc)
+	// Automatic message-thread continuation (Claude OAuth path only). Runs before
+	// user payload rules so those rules remain the last semantic step.
+	mtState := e.prepareClaudeMessageThread(ctx, auth, apiKey, baseURL, doc, incomingHeaders, time.Now())
 	// User rules match the fully prepared business body and are applied only once.
 	touchedPayloadPaths := helps.ApplyPayloadConfigWithTrackedPathsDoc(
 		e.cfg, baseModel, to.String(), from.String(), "", doc, stripTranslatedDefaultMaxTokens(from, originalPayload, originalTranslated),
@@ -383,6 +388,10 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 	}
 	helps.RecordAPIResponseMetadata(ctx, e.cfg, httpResp.StatusCode, httpResp.Header.Clone())
 	if httpResp.StatusCode < 200 || httpResp.StatusCode >= 300 {
+		if mtState.continued && !claudeMessageThreadResend(ctx) && httpResp.StatusCode >= 400 && httpResp.StatusCode < 500 {
+			_ = httpResp.Body.Close()
+			return e.Execute(context.WithValue(ctx, claudeMessageThreadResendKey{}, true), auth, retryReq, retryOpts)
+		}
 		// Decompress error responses — pass the Content-Encoding value (may be empty)
 		// and let decodeResponseBody handle both header-declared and magic-byte-detected
 		// compression.  This keeps error-path behaviour consistent with the success path.
@@ -580,6 +589,9 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 			}
 		}
 		if upstreamStreamErr != nil {
+			if mtState.continued && !claudeMessageThreadResend(ctx) {
+				return e.Execute(context.WithValue(ctx, claudeMessageThreadResendKey{}, true), auth, retryReq, retryOpts)
+			}
 			upstreamStreamErr = wrapClaudeFastRequestError(fastRequest, httpResp.StatusCode, upstreamStreamErr)
 			helps.RecordAPIResponseError(ctx, e.cfg, upstreamStreamErr)
 			streamUsage.PublishFailure(ctx, reporter, upstreamStreamErr)
@@ -702,6 +714,15 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 				return resp, errRefusal
 			}
 		}
+	}
+	if mtState.applied && mtState.enabled && threadMessageID != "" {
+		var replyFP string
+		if upstreamStream {
+			replyFP = claudeReplyFingerprintFromSSE(data)
+		} else {
+			replyFP = claudeReplyFingerprintFromResponse(data)
+		}
+		e.storeClaudeMessageThreadAnchor(mtState, threadMessageID, replyFP, time.Now())
 	}
 	advisorState.RecordAccepted()
 	if upstreamStream {
