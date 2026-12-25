@@ -208,3 +208,22 @@ GOTOOLCHAIN=auto go test ./internal/auth/claude/ ./internal/runtime/executor/...
 ### 남은 위험
 - 2.1.302 값은 cortexkit 재구성 벡터 기준이며 실측 캡처로 검증하지 않았다.
 - metadata.user_id 순서와 billing 필드 추가로 배포 직후 프롬프트 캐시 적중률이 일시적으로 떨어질 수 있다.
+
+## 9. 2026-12-25: 2.1.358 / v2.31.0
+
+기준: cortexkit/anthropic-auth `b9a8bd928`(2.1.302) → `79fc5d6fd`(package `@cortexkit/anthropic-auth-core` 2.31.0).
+출처: `packages/opencode/src/tests/fixtures/claude-oauth-wire/README.md`의 "Changes for 2.1.358" 절과 같은 디렉터리의 `vectors.json`(sha256 `44f742fd96d3b4ce32ecdfc04a4aacd2e65e8dd21ba37237d87827b1538f5ee8`). 벡터 7개는 2.1.302와 같은 `input`으로 다시 생성됐고 모두 `source: reconstructed`다.
+
+아래는 cortexkit이 2.1.302에서 2.1.358로 바꾼 와이어 동작이다. 우리 코드의 적용 여부는 주장하지 않으며, 모든 행은 적용 예정이다.
+
+| # | 항목 | cortexkit 2.1.302 (b9a8bd928) | cortexkit 2.1.358 (79fc5d6fd) | 조치 |
+|---|------|-------------------------------|-------------------------------|------|
+| 1 | 버전 문자열 | `cc_version=2.1.302.<suffix>`, `User-Agent: claude-cli/2.1.302 (external, cli)` | `cc_version=2.1.358.<suffix>`, `User-Agent: claude-cli/2.1.358 (external, cli)`. suffix와 `cch` 규칙은 그대로이고 본문의 다른 내용도 바뀌지 않았다 | 적용 예정 |
+| 2 | stainless 헤더 | `x-stainless-package-version: 0.128.0` | `x-stainless-runtime-version: v26.12.1` 추가. `x-stainless-package-version`은 `0.128.0` 유지 | 적용 예정 |
+| 3 | 신규 요청 헤더 | 없음 | 모든 요청에 `x-claude-1p-request-class`. `x-claude-code-request-class`가 `main`인 곳에서는 `main`, `auxiliary`인 곳에서는 `summary-extraction` | 적용 예정 |
+| 4 | main beta 목록 | `thinking-token-count-2026-05-13`이 `interleaved-thinking-2025-05-14` 바로 뒤에 있고 `tool-provenance-2026-10-26`은 없음 | `tool-provenance-2026-10-26` 신규, `mid-conversation-tool-changes-2026-07-01` 바로 뒤. `thinking-token-count-2026-05-13`은 `interleaved-thinking-2025-05-14` 뒤에서 `tool-provenance-2026-10-26` 바로 뒤로 이동 | 적용 예정 |
+| 5 | server-side-fallback beta 위치 | 목록 끝 | `effort-2025-11-24` 바로 뒤. 이 위치는 Fable 5.2 거절 뒤 Claude Code 2.1.358이 보내는 `server-side-fallback-2026-06-01` 버전의 위치를 따른 것이고, client와 off 거절 모드 모두 같은 위치에 보낸다 | 적용 예정 |
+| 6 | 호스트/빠른 모드 beta | 목록 끝 | 호스트가 보낸 `fine-grained-tool-streaming-2025-05-14`와 fast mode는 계속 목록 끝 | 적용 예정 |
+| 7 | `thinking.block_binding` | replayed thinking이 있을 때만 전송 | 정책이 `drop_block` 또는 `error`이고 thinking이 adaptive면 첫 요청부터 전송. 이번 벡터에서는 정책이 있는 한 케이스가 thinking을 replay해서 벡터 출력 변화는 없다 | 적용 예정 |
+| 8 | `x-claude-code-sandy-plover` | 없음 | Claude Code 2.1.358은 지금까지 쓴 도구 목록 JSON을 이 헤더로 보내지만 cortexkit은 채택하지 않는다 | 적용 예정(미채택) |
+| 9 | 보조 요청 beta | title/summary 목록과 one-token quota 목록 | 벡터에는 없음. title/summary 목록은 `effort-2025-11-24` 앞에 `claude-code-side-query-2026-09-29`가 추가되고, one-token quota 목록은 `thinking-token-count-2026-05-13`을 뺀다 | 적용 예정 |
