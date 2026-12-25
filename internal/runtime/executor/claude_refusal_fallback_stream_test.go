@@ -147,3 +147,68 @@ func TestFoldRefusalFallbackEffortDropsMarkerMessages(t *testing.T) {
 		t.Fatalf("effort = %q, want low", effort)
 	}
 }
+
+func TestClaudeRefusalFallbackChainsNextTurnToServingReply(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		t.Run(map[bool]string{false: "non-stream", true: "stream"}[stream], func(t *testing.T) {
+			var billing []string
+			transport := roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+				body, errRead := io.ReadAll(r.Body)
+				if errRead != nil {
+					return nil, errRead
+				}
+				billing = append(billing, ojson.GetBytes(body, "system.0.text").String())
+				model := ojson.GetBytes(body, "model").String()
+				reply := successJSON(model)
+				if refused := len(billing) == 1; stream && refused {
+					reply = refusalSSE(model, "bio")
+				} else if stream {
+					reply = successSSE(model)
+				} else if refused {
+					reply = refusalJSON(model, "bio")
+				}
+				header := http.Header{"Content-Type": {"application/json"}, "Request-Id": {[]string{"req_refused_turn_1", "req_serving_turn_1", "req_turn_2"}[len(billing)-1]}}
+				if stream {
+					header.Set("Content-Type", "text/event-stream")
+				}
+				return &http.Response{StatusCode: http.StatusOK, Header: header, Body: io.NopCloser(strings.NewReader(reply)), Request: r}, nil
+			})
+			ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(transport))
+			cfg := refusalClientConfig()
+			gzipOff := false
+			cfg.Claude.RequestGzip = &gzipOff
+			auth := oauthClaudeAuth("https://api.anthropic.com")
+			auth.ID = "refusal-continuity-" + t.Name()
+			opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatClaude, Stream: stream,
+				Metadata: map[string]any{cliproxyexecutor.ExecutionSessionMetadataKey: t.Name()}}
+			executor := NewClaudeExecutor(cfg)
+			for _, messages := range []string{
+				`[{"role":"user","content":"one"}]`,
+				`[{"role":"user","content":"one"},{"role":"assistant","content":"ok"},{"role":"user","content":"two"}]`,
+			} {
+				req := cliproxyexecutor.Request{Model: "claude-opus-5-5", Payload: []byte(`{"model":"claude-opus-5-5","max_tokens":1024,"messages":` + messages + `}`)}
+				if !stream {
+					if _, errExecute := executor.Execute(ctx, auth, req, opts); errExecute != nil {
+						t.Fatal(errExecute)
+					}
+					continue
+				}
+				result, errStream := executor.ExecuteStream(ctx, auth, req, opts)
+				if errStream != nil {
+					t.Fatal(errStream)
+				}
+				for chunk := range result.Chunks {
+					if chunk.Err != nil {
+						t.Fatal(chunk.Err)
+					}
+				}
+			}
+			if len(billing) != 3 {
+				t.Fatalf("upstream requests = %d, want 3", len(billing))
+			}
+			if !strings.Contains(billing[2], "cc_prev_req=req_serving_turn_1;") {
+				t.Fatalf("next turn billing = %q, want the serving reply's request ID", billing[2])
+			}
+		})
+	}
+}

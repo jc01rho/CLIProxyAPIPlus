@@ -145,9 +145,6 @@ func claudePersonaBetas(body []byte, callerOrder []string, oauthToken bool) stri
 			add(fallback)
 		}
 	}
-	if claudeRequestUsesFastMode(body, nil) {
-		add(claudeFastModeBeta)
-	}
 	for _, beta := range claudePersonaBodyBetas {
 		if claudePersonaBodyNeedsBeta(beta, body, oauthToken) {
 			add(beta)

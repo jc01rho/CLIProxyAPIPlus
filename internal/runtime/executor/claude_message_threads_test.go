@@ -286,6 +286,17 @@ func TestMT_FingerprintsIgnorePerRequestMarkers(t *testing.T) {
 	}
 }
 
+func TestMT_EffortChangeStartsNewThread(t *testing.T) {
+	low := ojson.NewDoc([]byte(`{"model":"m","output_config":{"effort":"low"},"messages":[{"role":"system","content":"","output_config":{"effort":"low"}}]}`))
+	high := ojson.NewDoc([]byte(`{"model":"m","output_config":{"effort":"high"},"messages":[{"role":"system","content":"","output_config":{"effort":"high"}}]}`))
+	if claudeFixedFingerprint(low) == claudeFixedFingerprint(high) {
+		t.Fatal("a request-level effort change kept the fixed fingerprint")
+	}
+	if claudeMessageHashes(low)[0] == claudeMessageHashes(high)[0] {
+		t.Fatal("a message-level effort change kept the message fingerprint")
+	}
+}
+
 func TestMT_StorePrunesExpiredAnchors(t *testing.T) {
 	now := time.Date(2030, 1, 2, 3, 4, 0, 0, time.UTC)
 	store := newClaudeMessageThreadStore()

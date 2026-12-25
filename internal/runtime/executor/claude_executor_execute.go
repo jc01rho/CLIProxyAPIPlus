@@ -468,9 +468,11 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 			e.rememberClaudeOAuthToolAliases(body, oauthToolNamesReverseMap, msgID)
 		}
 		if clientRefusalFallback && isClaudeRefusalResponse(data) {
-			if reply, ok := e.retryClaudeRefusal(ctx, auth, httpClient, httpReq, bodyForUpstream, data, baseModel, true); ok {
+			if reply, requestID, ok := e.retryClaudeRefusal(ctx, auth, httpClient, httpReq, bodyForUpstream, data, baseModel, true); ok {
 				data, refusalRetried = reply, true
-				e.rememberClaudeOAuthToolAliases(body, oauthToolNamesReverseMap, claudeMessageIDFromSSE(data))
+				replyID := claudeMessageIDFromSSE(data)
+				commitClaudeContinuity(diagnosticsState, replyID, requestID)
+				e.rememberClaudeOAuthToolAliases(body, oauthToolNamesReverseMap, replyID)
 			}
 		}
 		lines := bytes.Split(data, []byte("\n"))
@@ -518,9 +520,11 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 		commitClaudeContinuity(diagnosticsState, messageID, helps.HeaderValueCaseInsensitive(httpResp.Header, "request-id"))
 		e.rememberClaudeOAuthToolAliases(body, oauthToolNamesReverseMap, messageID)
 		if clientRefusalFallback && isClaudeRefusalResponse(data) {
-			if reply, ok := e.retryClaudeRefusal(ctx, auth, httpClient, httpReq, bodyForUpstream, data, baseModel, false); ok {
+			if reply, requestID, ok := e.retryClaudeRefusal(ctx, auth, httpClient, httpReq, bodyForUpstream, data, baseModel, false); ok {
 				data, refusalRetried = reply, true
-				e.rememberClaudeOAuthToolAliases(body, oauthToolNamesReverseMap, claudeMessageIDFromResponse(data))
+				replyID := claudeMessageIDFromResponse(data)
+				commitClaudeContinuity(diagnosticsState, replyID, requestID)
+				e.rememberClaudeOAuthToolAliases(body, oauthToolNamesReverseMap, replyID)
 			}
 		}
 		reporter.ObserveResponseModel(data)

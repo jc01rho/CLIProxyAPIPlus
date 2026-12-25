@@ -498,8 +498,8 @@ func buildClaudeRefusalRetryBody(srcBody []byte, target string, maxTokens int, c
 
 // retryClaudeRefusal resends a refused request to the fallback models Anthropic
 // lists for the refusal category and returns the first complete reply that is
-// not itself a refusal, still in wire form.
-func (e *ClaudeExecutor) retryClaudeRefusal(ctx context.Context, auth *cliproxyauth.Auth, client *http.Client, httpReq *http.Request, sentBody, refusal []byte, baseModel string, stream bool) ([]byte, bool) {
+// not itself a refusal, still in wire form, with its upstream request ID.
+func (e *ClaudeExecutor) retryClaudeRefusal(ctx context.Context, auth *cliproxyauth.Auth, client *http.Client, httpReq *http.Request, sentBody, refusal []byte, baseModel string, stream bool) (reply []byte, requestID string, ok bool) {
 	srcModel := ojson.GetBytesNoCopy(sentBody, "model").String()
 	if srcModel == "" {
 		srcModel = baseModel
@@ -508,10 +508,10 @@ func (e *ClaudeExecutor) retryClaudeRefusal(ctx context.Context, auth *cliproxya
 	credit := refusalCreditFromData(refusal)
 	inputTokens := measuredRefusalInputTokensFromBytes(refusal)
 	if route == nil || inputTokens < 0 || refusalHadForwardedToolUse(refusal) {
-		return nil, false
+		return nil, "", false
 	}
 	if refusalHadForwardedContent(refusal) && (credit == "" || !refusalHasPrefillClaim(refusal)) {
-		return nil, false
+		return nil, "", false
 	}
 	tried := map[string]bool{}
 	folded := false
@@ -528,21 +528,21 @@ func (e *ClaudeExecutor) retryClaudeRefusal(ctx context.Context, auth *cliproxya
 		}
 		if target == "" {
 			if folded || !hasRefusalEffortMarkers(sentBody) {
-				return nil, false
+				return nil, "", false
 			}
 			folded = true
 			continue
 		}
 		tried[target] = true
 		retryBody := buildClaudeRefusalRetryBody(sentBody, target, maxTokens, credit, folded)
-		if reply, ok := e.sendClaudeRefusalRetry(ctx, auth, client, httpReq, retryBody, stream); ok {
-			return reply, true
+		if reply, requestID, ok = e.sendClaudeRefusalRetry(ctx, auth, client, httpReq, retryBody, stream); ok {
+			return reply, requestID, true
 		}
 	}
-	return nil, false
+	return nil, "", false
 }
 
-func (e *ClaudeExecutor) sendClaudeRefusalRetry(ctx context.Context, auth *cliproxyauth.Auth, client *http.Client, httpReq *http.Request, body []byte, stream bool) ([]byte, bool) {
+func (e *ClaudeExecutor) sendClaudeRefusalRetry(ctx context.Context, auth *cliproxyauth.Auth, client *http.Client, httpReq *http.Request, body []byte, stream bool) (reply []byte, requestID string, ok bool) {
 	req := httpReq.Clone(httpReq.Context())
 	req.Body = io.NopCloser(bytes.NewReader(body))
 	req.ContentLength = int64(len(body))
@@ -550,26 +550,26 @@ func (e *ClaudeExecutor) sendClaudeRefusalRetry(ctx context.Context, auth *clipr
 	resp, errDo := doClaudeUpstreamRequestWithBody(ctx, e.cfg, auth, true, client, req, body)
 	if errDo != nil {
 		helps.LogWithRequestID(ctx).Warnf("claude refusal fallback request failed: %v", errDo)
-		return nil, false
+		return nil, "", false
 	}
 	decoded, errDecode := decodeResponseBody(resp.Body, claudeResponseContentEncoding(resp.Header))
 	if errDecode != nil {
 		helps.LogWithRequestID(ctx).Warnf("claude refusal fallback response decode failed: %v", errDecode)
 		_ = resp.Body.Close()
-		return nil, false
+		return nil, "", false
 	}
-	reply, errRead := io.ReadAll(decoded)
+	data, errRead := io.ReadAll(decoded)
 	if errClose := decoded.Close(); errClose != nil {
 		log.Errorf("response body close error: %v", errClose)
 	}
 	if errRead != nil || resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		helps.LogWithRequestID(ctx).Warnf("claude refusal fallback failed: status=%d read_error=%v", resp.StatusCode, errRead)
-		return nil, false
+		return nil, "", false
 	}
-	if isClaudeRefusalResponse(reply) || (stream && !claudeSSECompletedCleanly(reply)) {
-		return nil, false
+	if isClaudeRefusalResponse(data) || (stream && !claudeSSECompletedCleanly(data)) {
+		return nil, "", false
 	}
-	return reply, true
+	return data, helps.HeaderValueCaseInsensitive(resp.Header, "request-id"), true
 }
 
 func claudeSSECompletedCleanly(data []byte) bool {

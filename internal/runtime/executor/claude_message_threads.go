@@ -206,14 +206,17 @@ func claudeMessageHashes(doc *ojson.Doc) []string {
 	}
 	out := make([]string, 0, len(msgs.Array()))
 	for _, m := range msgs.Array() {
-		out = append(out, claudeReplyFingerprint(m.Get("role").String(), m.Get("content").Raw))
+		// An effort marker lives next to the content, so it counts as history too.
+		out = append(out, claudeReplyFingerprint(m.Get("role").String(), m.Get("content").Raw)+m.Get("output_config").Raw)
 	}
 	return out
 }
 
+// claudeFixedFingerprint covers the fields cortexkit requires to stay the same
+// between the turns of one thread.
 func claudeFixedFingerprint(doc *ojson.Doc) string {
 	var parts []string
-	for _, field := range []string{"model", "system", "tools", "thinking", "tool_choice", "max_tokens", "temperature", "top_p", "top_k", "effort"} {
+	for _, field := range []string{"model", "system", "tools", "thinking", "output_config", "tool_choice", "context_management", "cache_control", "fallbacks"} {
 		v := doc.Get(field)
 		if !v.Exists() {
 			continue

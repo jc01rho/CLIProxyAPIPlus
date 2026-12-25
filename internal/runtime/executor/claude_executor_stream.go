@@ -567,10 +567,12 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 				return
 			}
 			if clientHold && upstreamCompleted && clienterror.IsClaudePolicyRefusalError(upstreamStreamErr) {
-				reply, retried := e.retryClaudeRefusal(ctx, auth, httpClient, httpReq, bodyForUpstream, bytes.Join(bufferedEvents, nil), baseModel, true)
+				reply, requestID, retried := e.retryClaudeRefusal(ctx, auth, httpClient, httpReq, bodyForUpstream, bytes.Join(bufferedEvents, nil), baseModel, true)
 				if retried {
 					streamUsage = helps.StreamUsageBuffer{}
-					e.rememberClaudeOAuthToolAliases(body, oauthToolNamesReverseMap, claudeMessageIDFromSSE(reply))
+					replyID := claudeMessageIDFromSSE(reply)
+					commitClaudeContinuity(diagnosticsState, replyID, requestID)
+					e.rememberClaudeOAuthToolAliases(body, oauthToolNamesReverseMap, replyID)
 					for _, rawEvent := range bytes.SplitAfter(reply, []byte("\n\n")) {
 						streamUsage.ObserveClaudeSSEEvent(rawEvent)
 						var restored bytes.Buffer
