@@ -1829,8 +1829,9 @@ plugins:
 #     upstream-api-key: "replace-with-amp-key"
 #     model-mappings: [{from: "client-model", to: "upstream-model"}]
 
-# Claude OAuth guard: limits traffic per organization (accounts sharing organization_uuid)
-# and per downstream API key. A limit of 0 disables that dimension. Hot-reloadable.
+# Claude OAuth and setup-token guard: limits traffic per organization (accounts sharing
+# organization_uuid, or auth ID when absent) and per downstream API key. Regular API keys
+# (sk-ant-api*) are excluded. A limit of 0 disables that dimension. Hot-reloadable.
 # claude-guard:
 #   enabled: false
 #   mode: "observe"            # observe: only log violations; enforce: apply the limits
