@@ -136,3 +136,14 @@ func TestClaudeRefusalFallbackHeldStreamForwardsRefusalWithoutCreditToken(t *tes
 		t.Fatalf("forwarded refusal = %s", out)
 	}
 }
+
+func TestFoldRefusalFallbackEffortDropsMarkerMessages(t *testing.T) {
+	got := foldRefusalFallbackEffort([]byte(`{"output_config":{"effort":"high"},"messages":[{"role":"user","content":"a"},{"role":"system","content":"","output_config":{"effort":"low"}},{"role":"user","content":"b"}]}`))
+	want := `[{"role":"user","content":"a"},{"role":"user","content":"b"}]`
+	if messages := ojson.GetBytes(got, "messages").Raw; messages != want {
+		t.Fatalf("messages = %s, want %s", messages, want)
+	}
+	if effort := ojson.GetBytes(got, "output_config.effort").String(); effort != "low" {
+		t.Fatalf("effort = %q, want low", effort)
+	}
+}

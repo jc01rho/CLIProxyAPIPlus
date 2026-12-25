@@ -3,7 +3,6 @@ package executor
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -259,84 +258,34 @@ func hasRefusalEffortMarkers(body []byte) bool {
 	return false
 }
 
-// foldRefusalFallbackEffort folds per-message effort into newest user turn (mutates a new doc).
-func foldRefusalFallbackEffortBytes(sourceModel string, body []byte) []byte {
+// foldRefusalFallbackEffort moves the effort in force at the newest user turn to
+// the top level, for targets that reject per-message effort. Messages that only
+// carried an effort marker are dropped.
+func foldRefusalFallbackEffort(body []byte) []byte {
 	doc := ojson.NewDoc(body)
-	msgs := doc.Get("messages")
-	if !msgs.IsArray() {
-		return body
-	}
-	// Rebuild messages
-	type msgMap = map[string]any
-	_ = msgMap{}
-	// We'll operate on raw JSON via ojson: collect folded messages as bytes.
-	// Simpler: use ojson doc manipulation.
-	// Find effort in newest user turn.
-	// Implementation: remove effort from all messages' output_config; set top-level output_config.effort.
-	var activeEffort string
-	newestUserEffort := ""
-	removed := false
-	arr := msgs.Array()
-	for _, m := range arr {
-		oc := m.Get("output_config")
-		hasEffort := oc.Exists() && oc.Type == ojson.JSON && oc.Get("effort").Type == ojson.String
-		if hasEffort {
-			activeEffort = oc.Get("effort").String()
-			removed = true
+	active, effort := "", doc.Get("output_config.effort").String()
+	var kept [][]byte
+	for _, message := range doc.Get("messages").Array() {
+		if marker := message.Get("output_config.effort").String(); marker != "" {
+			active = marker
 		}
-		if m.Get("role").String() == "user" {
-			newestUserEffort = activeEffort
+		role, content := message.Get("role").String(), message.Get("content")
+		if role == "user" && active != "" {
+			effort = active
 		}
-	}
-	_ = removed
-	_ = newestUserEffort
-	// This approach with ojson.Result slices is awkward; fall back to string-based rebuild is risky.
-	// Instead, do a simpler mutation: just set top-level output_config.effort and delete per-message effort via paths.
-	// Re-run cleanly using doc paths.
-	doc2 := ojson.NewDoc(body)
-	// delete per-message effort
-	msgs2 := doc2.Get("messages")
-	if msgs2.IsArray() {
-		for i, m := range msgs2.Array() {
-			oc := m.Get("output_config")
-			if oc.Exists() && oc.Type == ojson.JSON && oc.Get("effort").Exists() {
-				_ = doc2.Delete(fmt.Sprintf("messages.%d.output_config.effort", i))
-			}
+		if role == "system" && message.Get("output_config").Exists() && (content.String() == "" || content.Raw == "[]") {
+			continue
 		}
-	}
-	// set top-level effort
-	effort := newestUserEffort
-	if effort == "" {
-		effort = ojson.GetBytesNoCopy(body, "output_config.effort").String()
+		messageDoc := ojson.NewDoc([]byte(message.Raw))
+		_ = messageDoc.Delete("output_config")
+		kept = append(kept, messageDoc.Bytes())
 	}
 	if effort == "" {
 		effort = "high"
 	}
-	if !doc2.Get("output_config").Exists() {
-		_ = doc2.SetRawBytes("output_config", []byte(`{}`))
-	}
-	_ = doc2.Set("output_config.effort", effort)
-	_ = removed
-	_ = sourceModel
-	return doc2.Bytes()
-}
-
-// redactClaudeRefusalCredit strips fallback_credit_token from stop_details in a body.
-func redactClaudeRefusalCredit(body []byte) []byte {
-	if !bytes.Contains(body, []byte("fallback_credit_token")) {
-		return body
-	}
-	doc := ojson.NewDoc(body)
-	// top-level stop_details
-	_ = doc.Delete("stop_details.fallback_credit_token")
-	// delta.stop_details (SSE)
-	// find message_delta frames? For a full SSE blob, we can't easily path. Do string replace as fallback.
-	// For non-stream JSON, path delta.stop_details.fallback_credit_token
-	_ = doc.Delete("delta.stop_details.fallback_credit_token")
-	out := doc.Bytes()
-	// Also handle SSE frames: remove "fallback_credit_token":"..." from any stop_details.
-	// Simple targeted removal via bytes replace is risky; instead leave SSE credit redaction to caller per-event.
-	return out
+	_ = doc.SetRawBytes("messages", append(append([]byte{'['}, bytes.Join(kept, []byte{','})...), ']'))
+	_ = doc.Set("output_config.effort", effort)
+	return doc.Bytes()
 }
 
 // redactClaudeRefusalCreditSSE redacts credit token from a single SSE event's data.
@@ -366,14 +315,10 @@ func redactClaudeRefusalCreditSSE(event []byte) []byte {
 		if changed {
 			newPayload := doc.Bytes()
 			// rebuild line preserving "data: " prefix
-			prefix := line[:len(line)-len(trimmed)] // leading whitespace
-			_ = prefix
-			// find the "data:" in original line
 			idx := bytes.Index(line, []byte("data:"))
 			if idx >= 0 {
 				lead := line[:idx]
 				lines[i] = append(append([]byte{}, lead...), append([]byte("data: "), newPayload...)...)
-				// preserve trailing? no
 			}
 		}
 	}
@@ -525,7 +470,7 @@ func refusalHadForwardedToolUse(data []byte) bool {
 }
 
 // buildClaudeRefusalRetryBody builds the retry body from the source final body.
-func buildClaudeRefusalRetryBody(srcBody []byte, target string, maxTokens int, credit string, fold bool, sourceModel string) []byte {
+func buildClaudeRefusalRetryBody(srcBody []byte, target string, maxTokens int, credit string, fold bool) []byte {
 	doc := ojson.NewDoc(srcBody)
 	_ = doc.Set("model", target)
 	_ = doc.Set("max_tokens", maxTokens)
@@ -536,7 +481,7 @@ func buildClaudeRefusalRetryBody(srcBody []byte, target string, maxTokens int, c
 		_ = doc.Delete("fallback_credit_token")
 	}
 	if fold {
-		out := foldRefusalFallbackEffortBytes(sourceModel, doc.Bytes())
+		out := foldRefusalFallbackEffort(doc.Bytes())
 		doc = ojson.NewDoc(out)
 		_ = doc.Set("model", target)
 		_ = doc.Set("max_tokens", maxTokens)
@@ -549,15 +494,6 @@ func buildClaudeRefusalRetryBody(srcBody []byte, target string, maxTokens int, c
 		return body
 	}
 	return signed
-}
-
-// redactClaudeRefusalCreditSSEBlob redacts credit tokens from every SSE event in a blob.
-func redactClaudeRefusalCreditSSEBlob(data []byte) []byte {
-	events := bytes.Split(data, []byte("\n\n"))
-	for i, ev := range events {
-		events[i] = redactClaudeRefusalCreditSSE(ev)
-	}
-	return bytes.Join(events, []byte("\n\n"))
 }
 
 // retryClaudeRefusal resends a refused request to the fallback models Anthropic
@@ -598,7 +534,7 @@ func (e *ClaudeExecutor) retryClaudeRefusal(ctx context.Context, auth *cliproxya
 			continue
 		}
 		tried[target] = true
-		retryBody := buildClaudeRefusalRetryBody(sentBody, target, maxTokens, credit, folded, srcModel)
+		retryBody := buildClaudeRefusalRetryBody(sentBody, target, maxTokens, credit, folded)
 		if reply, ok := e.sendClaudeRefusalRetry(ctx, auth, client, httpReq, retryBody, stream); ok {
 			return reply, true
 		}

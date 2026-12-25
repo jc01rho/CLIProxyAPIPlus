@@ -264,6 +264,12 @@ func BuildConfigChangeDetails(oldCfg, newCfg *config.Config) []string {
 	if oldCfg.Claude.ToolSearch != newCfg.Claude.ToolSearch {
 		changes = append(changes, fmt.Sprintf("claude.tool-search: %t -> %t", oldCfg.Claude.ToolSearch, newCfg.Claude.ToolSearch))
 	}
+	if oldCfg.Claude.RefusalFallbackMode != newCfg.Claude.RefusalFallbackMode {
+		changes = append(changes, fmt.Sprintf("claude.refusal-fallback-mode: %q -> %q", oldCfg.Claude.RefusalFallbackMode, newCfg.Claude.RefusalFallbackMode))
+	}
+	if oldOn, newOn := oldCfg.Claude.MessageThreadContinuationEnabled(), newCfg.Claude.MessageThreadContinuationEnabled(); oldOn != newOn {
+		changes = append(changes, fmt.Sprintf("claude.message-thread-continuation: %t -> %t", oldOn, newOn))
+	}
 	if oldCfg.Claude.ServerSideFallback != newCfg.Claude.ServerSideFallback {
 		changes = append(changes, fmt.Sprintf("claude.server-side-fallback: %t -> %t", oldCfg.Claude.ServerSideFallback, newCfg.Claude.ServerSideFallback))
 	}

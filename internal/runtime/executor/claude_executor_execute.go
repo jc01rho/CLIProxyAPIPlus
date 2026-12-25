@@ -390,7 +390,7 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 	if httpResp.StatusCode < 200 || httpResp.StatusCode >= 300 {
 		if mtState.applied && !claudeMessageThreadResend(ctx) && e.claudeMessageThreadRejected(httpResp, mtState) {
 			_ = httpResp.Body.Close()
-			return e.Execute(context.WithValue(ctx, claudeMessageThreadResendKey{}, true), auth, retryReq, retryOpts)
+			return e.Execute(context.WithValue(retryCtx, claudeMessageThreadResendKey{}, true), auth, retryReq, retryOpts)
 		}
 		// Decompress error responses — pass the Content-Encoding value (may be empty)
 		// and let decodeResponseBody handle both header-declared and magic-byte-detected

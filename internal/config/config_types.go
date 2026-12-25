@@ -130,7 +130,8 @@ type ClaudeConfig struct {
 	// explicitly configured by the caller or payload rules.
 	ServerSideFallback bool `yaml:"server-side-fallback" json:"server-side-fallback"`
 	// RefusalFallbackMode selects how Claude OAuth refusal fallbacks are handled:
-	// "client" (default), "server", or "off". See refusal-fallback docs.
+	// "client", "server", or "off". Empty means "server" when ServerSideFallback is
+	// set and "off" otherwise.
 	RefusalFallbackMode string `yaml:"refusal-fallback-mode" json:"refusal-fallback-mode"`
 	// UpstreamRequestCompression enables gzip request bodies for https://api.anthropic.com.
 	UpstreamRequestCompression bool `yaml:"upstream-request-compression" json:"upstream-request-compression"`
