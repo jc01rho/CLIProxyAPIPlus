@@ -233,4 +233,4 @@ GOTOOLCHAIN=auto go test ./internal/auth/claude/ ./internal/runtime/executor/...
 - 강제 `tool_choice`는 cortexkit처럼 지우지 않고 `auto`로 바꾼다. 대상 모델에 Fable·Mythos 5.1과 5.2를 추가했다.
 - fast mode beta는 계속 보내지 않고, 로그인 redirect URI는 로컬 콜백을 유지한다.
 - 확인된 네이티브 클라이언트의 beta 목록과 요청 종류 헤더는 클라이언트 값을 따른다.
-- 기기 ID는 `account_uuid`에서 만들어 새 자격증명에 저장한다. 이미 저장된 기기 ID는 바꾸지 않는다.
+- 기기 ID는 자격증명마다 무작위로 하나씩 만들어 저장한다. 같은 계정의 자격증명끼리도 값을 공유하지 않으며, 이미 저장된 기기 ID는 바꾸지 않는다.
