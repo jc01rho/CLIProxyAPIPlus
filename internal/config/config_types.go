@@ -871,6 +871,61 @@ type QuotaExceeded struct {
 	AntigravityCredits bool `yaml:"antigravity-credits" json:"antigravity-credits"`
 }
 
+// ClaudeGuardConfig configures the organization and API-key concurrency and
+// request/token rate guard for Claude OAuth traffic. Zero limits disable that
+// dimension; Mode defaults to observe so enabling the section never enforces
+// silently.
+type ClaudeGuardConfig struct {
+	Enabled             bool             `yaml:"enabled" json:"enabled"`
+	Mode                string           `yaml:"mode" json:"mode"`
+	QueueTimeoutSeconds int              `yaml:"queue-timeout-seconds" json:"queue-timeout-seconds"`
+	Organization        ClaudeGuardLimit `yaml:"organization" json:"organization"`
+	APIKey              ClaudeGuardLimit `yaml:"api-key" json:"api-key"`
+}
+
+// ClaudeGuardLimit holds the limits for one guard layer.
+type ClaudeGuardLimit struct {
+	MaxConcurrency       int `yaml:"max-concurrency" json:"max-concurrency"`
+	MaxRequestsPerMinute int `yaml:"max-requests-per-minute" json:"max-requests-per-minute"`
+	MaxTokensPerMinute   int `yaml:"max-tokens-per-minute" json:"max-tokens-per-minute"`
+}
+
+const (
+	ClaudeGuardModeObserve = "observe"
+	ClaudeGuardModeEnforce = "enforce"
+)
+
+// NormalizeClaudeGuardConfig trims the guard mode, clamps negative limits to
+// zero and defaults an empty mode to observe.
+func (cfg *Config) NormalizeClaudeGuardConfig() {
+	if cfg == nil {
+		return
+	}
+	switch strings.ToLower(strings.TrimSpace(cfg.ClaudeGuard.Mode)) {
+	case ClaudeGuardModeEnforce:
+		cfg.ClaudeGuard.Mode = ClaudeGuardModeEnforce
+	default:
+		cfg.ClaudeGuard.Mode = ClaudeGuardModeObserve
+	}
+	if cfg.ClaudeGuard.QueueTimeoutSeconds < 0 {
+		cfg.ClaudeGuard.QueueTimeoutSeconds = 0
+	}
+	normalizeClaudeGuardLimit(&cfg.ClaudeGuard.Organization)
+	normalizeClaudeGuardLimit(&cfg.ClaudeGuard.APIKey)
+}
+
+func normalizeClaudeGuardLimit(limit *ClaudeGuardLimit) {
+	if limit.MaxConcurrency < 0 {
+		limit.MaxConcurrency = 0
+	}
+	if limit.MaxRequestsPerMinute < 0 {
+		limit.MaxRequestsPerMinute = 0
+	}
+	if limit.MaxTokensPerMinute < 0 {
+		limit.MaxTokensPerMinute = 0
+	}
+}
+
 // NormalizeRoutingStrategy normalizes a configured routing strategy alias into
 // its canonical name and reports whether the value is supported.
 func NormalizeRoutingStrategy(strategy string) (string, bool) {

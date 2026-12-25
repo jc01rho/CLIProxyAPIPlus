@@ -92,6 +92,9 @@ func BuildConfigChangeDetails(oldCfg, newCfg *config.Config) []string {
 	if oldCfg.SlowResponseCooldownSkipSingleCandidate != newCfg.SlowResponseCooldownSkipSingleCandidate {
 		changes = append(changes, fmt.Sprintf("slow-response-cooldown-skip-single-candidate: %t -> %t", oldCfg.SlowResponseCooldownSkipSingleCandidate, newCfg.SlowResponseCooldownSkipSingleCandidate))
 	}
+	if !reflect.DeepEqual(oldCfg.ClaudeGuard, newCfg.ClaudeGuard) {
+		changes = append(changes, fmt.Sprintf("claude-guard: enabled=%t mode=%s queue-timeout-seconds=%d", newCfg.ClaudeGuard.Enabled, newCfg.ClaudeGuard.Mode, newCfg.ClaudeGuard.QueueTimeoutSeconds))
+	}
 	if oldCfg.CooldownStatusCode != newCfg.CooldownStatusCode {
 		changes = append(changes, fmt.Sprintf("cooldown-status-code: %d -> %d", oldCfg.CooldownStatusCode, newCfg.CooldownStatusCode))
 	}

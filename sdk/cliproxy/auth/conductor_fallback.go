@@ -532,6 +532,9 @@ func (m *Manager) executeWithRouteFallback(
 	if lastErr == nil {
 		return resp, nil
 	}
+	if isClaudeGuardError(lastErr) {
+		lastErr = wrapRequestStopError(finalizeClaudeGuardError(lastErr))
+	}
 	if !fallbackAllowed {
 		return cliproxyexecutor.Response{}, lastErr
 	}
@@ -592,6 +595,9 @@ func (m *Manager) executeStreamWithRouteFallback(
 	if lastErr == nil {
 		return result, nil
 	}
+	if isClaudeGuardError(lastErr) {
+		lastErr = wrapRequestStopError(finalizeClaudeGuardError(lastErr))
+	}
 	if !fallbackAllowed {
 		return nil, lastErr
 	}
@@ -635,6 +641,9 @@ func (m *Manager) executeStreamWithRouteFallback(
 
 func (m *Manager) shouldAllowRouteModelFallback(err error) bool {
 	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	if isClaudeGuardError(err) {
 		return false
 	}
 	switch statusCodeFromError(err) {
