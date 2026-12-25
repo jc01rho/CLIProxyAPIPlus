@@ -523,3 +523,23 @@ func TestRefusedCreditDoesNotStarveTheOthers(t *testing.T) {
 		})
 	}
 }
+
+// A multi-use grant keeps one request id through a refusal, a lost answer and a
+// restart, so the two claims cannot both be carried out.
+func TestMultiUseGrantKeepsRequestIDAcrossRefusalAndRestart(t *testing.T) {
+	o := usableGrant()
+	o.left = 2
+	f := claudeFake(o, reply{status: 429}, reply{err: errors.New("connection reset")})
+	cfg := &config.ResetCreditAutoUseConfig{Claude: true}
+	first, _ := testScheduler(f, cfg)
+	run(first)
+	first.lastSweep = time.Time{}
+	run(first)
+	restarted, _ := testScheduler(f, cfg)
+	run(restarted)
+
+	claims := f.claims()
+	if len(claims) != 3 || claims[1]["request_id"] != claims[2]["request_id"] {
+		t.Fatalf("claims = %v", claims)
+	}
+}

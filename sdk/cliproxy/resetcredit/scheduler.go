@@ -256,9 +256,13 @@ func eligibleProvider(auth *coreauth.Auth) string {
 }
 
 // requestID is derived from what is being claimed rather than generated, so a
-// retry after a lost answer or a restart cannot spend a second use: the upstream
-// sees the same id until the uses left change or it definitively refuses.
+// retry after a lost answer or a restart cannot spend a second use. A refusal
+// moves to a new id only when one use is left: the refusal count does not survive
+// a restart, and only a credit with several uses could then be spent twice.
 func requestID(account, creditID string, remaining, refusals int) string {
+	if remaining > 1 {
+		refusals = 0
+	}
 	name := strings.Join([]string{"reset-credit", account, creditID, strconv.Itoa(remaining), strconv.Itoa(refusals)}, "\x00")
 	return uuid.NewSHA1(uuid.NameSpaceURL, []byte(name)).String()
 }
