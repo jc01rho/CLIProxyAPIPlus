@@ -2051,7 +2051,7 @@ func applyClaudeHeadersWithDeviceProfile(
 			}
 		}
 	}
-	// Claude Code 2.1.302 labels each main-thread Messages request with
+	// Claude Code 2.1.358 labels each main-thread Messages request with
 	// X-Claude-Code-Request-Class "main" and repeats the billing block's
 	// cc_prompt_id in X-Claude-Code-Prompt-Id. Count-token, quota-probe and helper
 	// requests carry neither header (as upstream), and a subagent turn is never
@@ -2235,7 +2235,7 @@ func doClaudeUpstreamRequest(client *http.Client, req *http.Request, body []byte
 const claudeGzipRejectionReadLimit = 8192
 
 // doClaudeUpstreamRequestWithBody sends the final signed body, gzipped when
-// upstream.claude.request-gzip is on and Claude Code 2.1.302 would gzip it.
+// upstream.claude.request-gzip is on and Claude Code 2.1.358 would gzip it.
 // Compression is transport framing only: body stays the logged, retried and
 // signed identity body, and only the bytes on the wire change (cch reset to
 // 00000 plus whitespace padding). A rejected gzipped body is resent

@@ -14,7 +14,7 @@ func TestApplyClaudeHeadersUsesMeasuredBaseline351RequestClass(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "https://api.anthropic.com/v1/messages?beta=true", nil)
 	body := []byte(`{"model":"claude-opus-5","messages":[{"role":"user","content":"hi"}]}`)
 
-	// The fork ships the 2.1.302 persona by default; this test opts into the measured 2.1.351 baseline.
+	// The fork ships the 2.1.358 persona by default; this test opts into the measured 2.1.351 baseline.
 	cfg := &config.Config{ClaudeHeaderDefaults: config.ClaudeHeaderDefaults{UserAgent: "claude-cli/2.1.351 (external, cli)"}}
 	if errApply := applyClaudeHeaders(req, auth, "sk-ant-oat01-baseline-351", false, nil, body, cfg, nil, false); errApply != nil {
 		t.Fatalf("applyClaudeHeaders() error = %v", errApply)

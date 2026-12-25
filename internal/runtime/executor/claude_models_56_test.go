@@ -182,7 +182,7 @@ func TestClaude56ThinkingNormalizesBeforeBlockBinding(t *testing.T) {
 }
 
 func TestClaude56DefaultFingerprintBaselineMeets21354(t *testing.T) {
-	// The fork ships the 2.1.302 persona by default; this test opts into the
+	// The fork ships the 2.1.358 persona by default; this test opts into the
 	// measured 2.1.354 baseline through claude-header-defaults.
 	cfg := &config.Config{ClaudeHeaderDefaults: config.ClaudeHeaderDefaults{UserAgent: "claude-cli/2.1.354 (external, cli)"}}
 	if got := helps.DefaultClaudeVersion(cfg); got != "2.1.354" {

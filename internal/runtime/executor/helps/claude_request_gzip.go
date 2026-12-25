@@ -22,7 +22,7 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-// Request-body gzip as Claude Code 2.1.302 sends it (cortexkit/anthropic-auth
+// Request-body gzip as Claude Code 2.1.358 sends it (cortexkit/anthropic-auth
 // b9a8bd928 request-gzip.ts). Claude Code gzips a request body of at least
 // 4096 characters when it talks straight to api.anthropic.com. Before
 // compressing it resets cch in the billing block to 00000 and appends a
@@ -62,7 +62,7 @@ func ClaudeRequestGzipLatched() bool { return claudeRequestGzipLatched.Load() }
 func ResetClaudeRequestGzipLatchForTest() { claudeRequestGzipLatched.Store(false) }
 
 // ClaudeRequestGzipEnabled reports the upstream.claude.request-gzip setting,
-// which defaults to on like Claude Code 2.1.302.
+// which defaults to on like Claude Code 2.1.358.
 func ClaudeRequestGzipEnabled(cfg *config.Config) bool {
 	return cfg != nil && cfg.Claude.RequestGzipEnabled()
 }

@@ -140,7 +140,7 @@ type ClaudeConfig struct {
 	// session-date-pin-days is ignored.
 	SessionDatePinDays *int `yaml:"session-date-pin-days" json:"session-date-pin-days"`
 	// RequestGzip gzips OAuth request bodies of at least 4096 characters sent
-	// straight to api.anthropic.com without a proxy, as Claude Code 2.1.302 does
+	// straight to api.anthropic.com without a proxy, as Claude Code 2.1.358 does
 	// (cortexkit/anthropic-auth CLAUDE_CODE_GZIPS_REQUEST_BODIES). Nil defaults to
 	// true; an explicit false keeps uncompressed bodies.
 	RequestGzip *bool `yaml:"request-gzip,omitempty" json:"request-gzip,omitempty"`

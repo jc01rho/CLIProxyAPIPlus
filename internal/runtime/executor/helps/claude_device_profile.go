@@ -22,10 +22,10 @@ import (
 const (
 	// DefaultClaudeCodeVersion is the Claude Code release the OAuth wire
 	// profile follows (cortexkit/anthropic-auth b9a8bd928 persona).
-	DefaultClaudeCodeVersion               = "2.1.302"
+	DefaultClaudeCodeVersion               = "2.1.358"
 	defaultClaudeFingerprintUserAgent      = "claude-cli/" + DefaultClaudeCodeVersion + " (external, cli)"
 	defaultClaudeFingerprintPackageVersion = "0.128.0"
-	defaultClaudeFingerprintRuntimeVersion = "v26.3.0"
+	defaultClaudeFingerprintRuntimeVersion = "v26.12.1"
 	// nativeClaudeCodeFloorVersion and nativeClaudeCodeFloorPackageVersion are
 	// the oldest measured native Claude Code release recognized as a confirmed
 	// client. They stay at 2.1.280 / 0.112.1 so newer native clients between
