@@ -353,7 +353,7 @@ func (m *Manager) normalizeSessionAffinityNeverTerminalError(err error, provider
 	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
-	if isRequestTerminatedError(err) || isCredentialTerminatedError(err) || isRequestStopError(err) || isSchedulerRejectError(err) || isRequestInvalidError(err) || isSessionAffinityRetryError(err) {
+	if isRequestTerminatedError(err) || isCredentialTerminatedError(err) || isRequestStopError(err) || isSchedulerRejectError(err) || isRequestInvalidError(err) || isSessionAffinityRetryError(err) || isClaudeGuardError(err) {
 		return err
 	}
 	var authErr *Error
@@ -1824,6 +1824,10 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 	// exit free it on any path that did not.
 	var heldProviderSlot *providerSlot
 	defer func() { heldProviderSlot.release() }()
+	var heldClaudeGuard *claudeGuardSlot
+	defer func() { heldClaudeGuard.release() }()
+	claudeGuardSkipped := make(map[string]struct{})
+	var claudeQueueDeadline time.Time
 	for {
 		if attemptBudgetReached(ctx, maxRetryCredentials, attempted, executed) {
 			if lastErr != nil {
@@ -1860,6 +1864,15 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 			updateInFlightScopeProvider(ctx, provider)
 		}
 		if errPick != nil {
+			if upstreamErr == nil && isClaudeGuardBusyError(lastErr) {
+				if wait, errWait := m.waitClaudeGuardQueue(ctx, &claudeQueueDeadline, lastErr); errWait != nil {
+					return cliproxyexecutor.Response{}, errWait
+				} else if wait {
+					releaseClaudeGuardSkipped(tried, claudeGuardSkipped)
+					continue
+				}
+				return cliproxyexecutor.Response{}, wrapRequestStopError(finalizeClaudeGuardError(lastErr))
+			}
 			if shouldReturnLastErrorOnPickFailure(homeMode, lastErr, errPick) {
 				return cliproxyexecutor.Response{}, roundPickFailureError(lastErr, upstreamErr, errPick)
 			}
@@ -1887,6 +1900,14 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 		if len(models) == 0 {
 			continue
 		}
+		heldClaudeGuard.release()
+		claudeGuardSlot, errClaudeGuard := m.acquireClaudeGuardSlot(execCtx, auth, provider, opts, req)
+		if errClaudeGuard != nil {
+			lastErr = keepPreferredCandidateError(lastErr, errClaudeGuard)
+			claudeGuardSkipped[auth.ID] = struct{}{}
+			continue
+		}
+		heldClaudeGuard = claudeGuardSlot
 		heldProviderSlot.release()
 		providerSlot, errProviderSlot := m.acquireProviderSlot(execCtx, auth)
 		if errProviderSlot != nil {
@@ -2656,6 +2677,10 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 	// free it on any path that neither handed it off nor released it.
 	var heldProviderSlot *providerSlot
 	defer func() { heldProviderSlot.release() }()
+	var heldClaudeGuard *claudeGuardSlot
+	defer func() { heldClaudeGuard.release() }()
+	claudeGuardSkipped := make(map[string]struct{})
+	var claudeQueueDeadline time.Time
 	for {
 		allowSameAuthRetry := homeMode && homeSameAuthRetryPending && lastHomeAuthID != "" && homeSameAuthRetries[lastHomeAuthID] == 0
 		if attemptBudgetReached(ctx, maxRetryCredentials, attempted, executed) && !allowSameAuthRetry {
@@ -2713,6 +2738,15 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 			}
 		}
 		if errPick != nil {
+			if upstreamErr == nil && isClaudeGuardBusyError(lastErr) {
+				if wait, errWait := m.waitClaudeGuardQueue(ctx, &claudeQueueDeadline, lastErr); errWait != nil {
+					return nil, errWait
+				} else if wait {
+					releaseClaudeGuardSkipped(tried, claudeGuardSkipped)
+					continue
+				}
+				return nil, wrapRequestStopError(finalizeClaudeGuardError(lastErr))
+			}
 			preferredErr := preferredExecutionAttemptError(lastErr, upstreamErr)
 			var homeCooldown *homeDispatchRetryAfterError
 			if homeMode && lastErr != nil && errors.As(errPick, &homeCooldown) && homeCooldown != nil {
@@ -2879,6 +2913,14 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 			}
 			continue
 		}
+		heldClaudeGuard.release()
+		claudeGuardSlot, errClaudeGuard := m.acquireClaudeGuardSlot(execCtx, auth, provider, opts, req)
+		if errClaudeGuard != nil {
+			lastErr = keepPreferredCandidateError(lastErr, errClaudeGuard)
+			claudeGuardSkipped[auth.ID] = struct{}{}
+			continue
+		}
+		heldClaudeGuard = claudeGuardSlot
 		heldProviderSlot.release()
 		providerSlot, errProviderSlot := m.acquireProviderSlot(execCtx, auth)
 		if errProviderSlot != nil {
@@ -3205,6 +3247,7 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 			continue
 		}
 		streamResult = providerSlot.holdUntilStreamEnd(ctx, streamResult)
+		streamResult = heldClaudeGuard.holdUntilStreamEnd(ctx, streamResult)
 		if selection != nil {
 			if m.retainHomeWebsocketSelection(ctx, opts, routeModel, selection) {
 				return wrapHomeStream(ctx, streamResult, nil, releaseAttempt), nil

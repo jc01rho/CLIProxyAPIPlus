@@ -163,6 +163,10 @@ type Config struct {
 	// Routing controls credential selection behavior.
 	Routing RoutingConfig `yaml:"routing" json:"routing"`
 
+	// ClaudeGuard configures the organization and API-key concurrency and
+	// request/token rate guard for Claude OAuth traffic.
+	ClaudeGuard ClaudeGuardConfig `yaml:"claude-guard" json:"claude-guard"`
+
 	// ClaudeWarmup sends one scheduled minimal request per Claude OAuth credential.
 	ClaudeWarmup ClaudeWarmupConfig `yaml:"claude-warmup,omitempty" json:"claude-warmup,omitempty"`
 

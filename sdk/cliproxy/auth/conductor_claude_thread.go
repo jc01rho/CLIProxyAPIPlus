@@ -80,6 +80,9 @@ func shouldRewriteClaudeThreadOwnerUnavailable(err error) bool {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
+	if isClaudeGuardError(err) {
+		return false
+	}
 	if isRequestTerminatedError(err) || isRequestStopError(err) {
 		return false
 	}
