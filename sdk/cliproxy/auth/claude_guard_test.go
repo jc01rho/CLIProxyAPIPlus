@@ -684,7 +684,7 @@ func TestClaudeGuardQueueStopsOnContextCancel(t *testing.T) {
 	}
 }
 
-func TestClaudeGuardAppliesToSetupTokenCredentials(t *testing.T) {
+func TestClaudeGuardAppliesToOAuthOnlyAndExcludesAPIKeyAndSetupToken(t *testing.T) {
 	m := NewManager(nil, nil, nil)
 	m.SetConfig(&internalconfig.Config{
 		ClaudeGuard: internalconfig.ClaudeGuardConfig{
@@ -698,128 +698,184 @@ func TestClaudeGuardAppliesToSetupTokenCredentials(t *testing.T) {
 		name        string
 		auth        *Auth
 		wantApplies bool
+		wantOrgKey  string
 	}{
 		{
-			name: "apikey_attr_sk_ant_oat",
+			name: "personal_oauth_without_org_uuid",
+			auth: &Auth{
+				ID:         "personal-oauth-file",
+				Provider:   "claude",
+				Status:     StatusActive,
+				Attributes: map[string]string{AttributeAuthKind: AuthKindOAuth, AttributeSourceBackend: AuthSourceFile},
+				Metadata:   map[string]any{"access_token": "sk-ant-oat01-personal"},
+			},
+			wantApplies: true,
+			wantOrgKey:  "auth:personal-oauth-file",
+		},
+		{
+			name: "org_oauth_with_org_uuid",
+			auth: &Auth{
+				ID:         "org-oauth-file",
+				Provider:   "claude",
+				Status:     StatusActive,
+				Attributes: map[string]string{AttributeAuthKind: AuthKindOAuth, AttributeSourceBackend: AuthSourceFile},
+				Metadata:   map[string]any{"access_token": "sk-ant-oat01-org", "organization_uuid": "org-123"},
+			},
+			wantApplies: true,
+			wantOrgKey:  "org:org-123",
+		},
+		{
+			name: "config_direct_api_key_sk_ant_api_skipped",
+			auth: &Auth{
+				ID:       "config-console-key",
+				Provider: "claude",
+				Status:   StatusActive,
+				Attributes: map[string]string{
+					AttributeSource:      "config:claude[abc]",
+					AttributeConfigIndex: "0",
+					AttributeAPIKey:      "sk-ant-api03-console",
+				},
+			},
+			wantApplies: false,
+		},
+		{
+			name: "config_direct_api_key_sk_ant_oat_skipped",
+			auth: &Auth{
+				ID:       "config-oat-key",
+				Provider: "claude",
+				Status:   StatusActive,
+				Attributes: map[string]string{
+					AttributeSource:      "config:claude[def]",
+					AttributeConfigIndex: "0",
+					AttributeAPIKey:      "sk-ant-oat01-config",
+				},
+			},
+			wantApplies: false,
+		},
+		{
+			name: "config_source_even_with_oauth_metadata_skipped",
+			auth: &Auth{
+				ID:         "config-oauth-meta",
+				Provider:   "claude",
+				Status:     StatusActive,
+				Attributes: map[string]string{AttributeSource: "config:claude[ghi]", AttributeAuthKind: AuthKindOAuth},
+				Metadata:   map[string]any{"access_token": "sk-ant-oat01-config"},
+			},
+			wantApplies: false,
+		},
+		{
+			name: "apikey_attr_sk_ant_oat_skipped",
 			auth: &Auth{
 				ID:         "setup-apikey-attr",
 				Provider:   "claude",
 				Status:     StatusActive,
 				Attributes: map[string]string{AttributeAuthKind: AuthKindAPIKey, AttributeAPIKey: "sk-ant-oat01-setup"},
 			},
-			wantApplies: true,
+			wantApplies: false,
 		},
 		{
-			name: "config_api_key_sk_ant_oat",
-			auth: &Auth{
-				ID:         "setup-config-key",
-				Provider:   "claude",
-				Status:     StatusActive,
-				Attributes: map[string]string{AttributeAPIKey: "sk-ant-oat01-config"},
-			},
-			wantApplies: true,
-		},
-		{
-			name: "setup_token_attr_auth_kind",
-			auth: &Auth{
-				ID:         "setup-attr-kind",
-				Provider:   "claude",
-				Status:     StatusActive,
-				Attributes: map[string]string{AttributeAuthKind: "setup_token", AttributeAPIKey: "opaque-token"},
-			},
-			wantApplies: true,
-		},
-		{
-			name: "setup_token_meta_auth_kind",
-			auth: &Auth{
-				ID:       "setup-meta-kind",
-				Provider: "claude",
-				Status:   StatusActive,
-				Metadata: map[string]any{AttributeAuthKind: "setup-token", "access_token": "opaque-token"},
-			},
-			wantApplies: true,
-		},
-		{
-			name: "setup_token_is_setup_token_flag",
-			auth: &Auth{
-				ID:         "setup-is-flag",
-				Provider:   "claude",
-				Status:     StatusActive,
-				Attributes: map[string]string{AttributeAuthKind: AuthKindAPIKey, AttributeAPIKey: "opaque-token"},
-				Metadata:   map[string]any{"is_setup_token": true},
-			},
-			wantApplies: true,
-		},
-		{
-			name: "setup_token_bool_flag",
-			auth: &Auth{
-				ID:         "setup-bool-flag",
-				Provider:   "claude",
-				Status:     StatusActive,
-				Attributes: map[string]string{AttributeAuthKind: AuthKindAPIKey},
-				Metadata:   map[string]any{"setup_token": true, "access_token": "opaque-token"},
-			},
-			wantApplies: true,
-		},
-		{
-			name: "bearer_prefixed_sk_ant_oat",
+			name: "bearer_prefixed_apikey_sk_ant_oat_skipped",
 			auth: &Auth{
 				ID:         "setup-bearer-prefix",
 				Provider:   "claude",
 				Status:     StatusActive,
 				Attributes: map[string]string{AttributeAuthKind: AuthKindAPIKey, AttributeAPIKey: "Bearer sk-ant-oat01-prefixed"},
 			},
+			wantApplies: false,
+		},
+		{
+			name: "setup_token_attr_auth_kind_skipped",
+			auth: &Auth{
+				ID:         "setup-attr-kind",
+				Provider:   "claude",
+				Status:     StatusActive,
+				Attributes: map[string]string{AttributeAuthKind: "setup_token", AttributeAPIKey: "sk-ant-oat01-setup"},
+			},
+			wantApplies: false,
+		},
+		{
+			name: "setup_token_meta_auth_kind_skipped",
+			auth: &Auth{
+				ID:       "setup-meta-kind",
+				Provider: "claude",
+				Status:   StatusActive,
+				Metadata: map[string]any{AttributeAuthKind: "setup-token", "access_token": "sk-ant-oat01-setup"},
+			},
+			wantApplies: false,
+		},
+		{
+			name: "setup_token_is_setup_token_flag_skipped",
+			auth: &Auth{
+				ID:       "setup-is-flag",
+				Provider: "claude",
+				Status:   StatusActive,
+				Metadata: map[string]any{"is_setup_token": true, "access_token": "sk-ant-oat01-setup"},
+			},
+			wantApplies: false,
+		},
+		{
+			name: "setup_token_bool_flag_skipped",
+			auth: &Auth{
+				ID:       "setup-bool-flag",
+				Provider: "claude",
+				Status:   StatusActive,
+				Metadata: map[string]any{"setup_token": true, "access_token": "sk-ant-oat01-setup"},
+			},
+			wantApplies: false,
+		},
+		{
+			name: "setup_token_restricted_scopes_skipped",
+			auth: &Auth{
+				ID:         "setup-restricted-scopes",
+				Provider:   "claude",
+				Status:     StatusActive,
+				Attributes: map[string]string{AttributeAuthKind: AuthKindOAuth, AttributeSourceBackend: AuthSourceFile},
+				Metadata:   map[string]any{"access_token": "sk-ant-oat01-setup", "scopes": "user:inference user:ccr_inference user:file_upload"},
+			},
+			wantApplies: false,
+		},
+		{
+			name: "setup_token_restricted_scope_slice_skipped",
+			auth: &Auth{
+				ID:         "setup-restricted-scope-slice",
+				Provider:   "claude",
+				Status:     StatusActive,
+				Attributes: map[string]string{AttributeAuthKind: AuthKindOAuth, AttributeSourceBackend: AuthSourceFile},
+				Metadata:   map[string]any{"access_token": "sk-ant-oat01-setup", "scope": []any{"user:inference", "user:file_upload"}},
+			},
+			wantApplies: false,
+		},
+		{
+			name: "oauth_with_profile_scope_applies",
+			auth: &Auth{
+				ID:         "oauth-profile-scope",
+				Provider:   "claude",
+				Status:     StatusActive,
+				Attributes: map[string]string{AttributeAuthKind: AuthKindOAuth, AttributeSourceBackend: AuthSourceFile},
+				Metadata:   map[string]any{"access_token": "sk-ant-oat01-profile", "scopes": "user:profile user:inference"},
+			},
 			wantApplies: true,
+			wantOrgKey:  "auth:oauth-profile-scope",
 		},
 		{
-			name: "substring_fragment_not_prefix",
+			name: "oauth_with_office_scope_applies",
 			auth: &Auth{
-				ID:         "regular-apikey-with-fragment",
+				ID:         "oauth-office-scope",
 				Provider:   "claude",
 				Status:     StatusActive,
-				Attributes: map[string]string{AttributeAuthKind: AuthKindAPIKey, AttributeAPIKey: "sk-ant-api03-note-sk-ant-oat"},
+				Attributes: map[string]string{AttributeAuthKind: AuthKindOAuth, AttributeSourceBackend: AuthSourceFile},
+				Metadata:   map[string]any{"access_token": "sk-ant-oat01-office", "scope": "user:office user:inference", "organization_uuid": "org-office"},
 			},
-			wantApplies: false,
-		},
-		{
-			name: "regular_console_api_key_skipped",
-			auth: &Auth{
-				ID:         "regular-console-apikey",
-				Provider:   "claude",
-				Status:     StatusActive,
-				Attributes: map[string]string{AttributeAuthKind: AuthKindAPIKey, AttributeAPIKey: "sk-ant-api03-console"},
-			},
-			wantApplies: false,
-		},
-		{
-			name: "console_api_key_with_stale_setup_markers_skipped",
-			auth: &Auth{
-				ID:         "console-apikey-stale-markers",
-				Provider:   "claude",
-				Status:     StatusActive,
-				Attributes: map[string]string{AttributeAuthKind: "setup_token", AttributeAPIKey: "sk-ant-api03-console"},
-				Metadata:   map[string]any{"is_setup_token": true, "access_token": "sk-ant-oat01-stale"},
-			},
-			wantApplies: false,
-		},
-		{
-			name: "non_oat_api_key_ignores_stale_access_token",
-			auth: &Auth{
-				ID:         "opaque-apikey-stale-oat",
-				Provider:   "claude",
-				Status:     StatusActive,
-				Attributes: map[string]string{AttributeAuthKind: AuthKindAPIKey, AttributeAPIKey: "opaque-apikey"},
-				Metadata:   map[string]any{"access_token": "sk-ant-oat01-stale"},
-			},
-			wantApplies: false,
+			wantApplies: true,
+			wantOrgKey:  "org:org-office",
 		},
 		{
 			name: "non_claude_provider_skipped",
 			auth: &Auth{
-				ID:         "codex-provider-setup",
+				ID:         "codex-provider-oauth",
 				Provider:   "codex",
 				Status:     StatusActive,
-				Attributes: map[string]string{AttributeAuthKind: "setup_token", AttributeAPIKey: "sk-ant-oat01-other"},
+				Attributes: map[string]string{AttributeAuthKind: AuthKindOAuth},
 			},
 			wantApplies: false,
 		},
@@ -839,55 +895,95 @@ func TestClaudeGuardAppliesToSetupTokenCredentials(t *testing.T) {
 				return
 			}
 			if slot == nil || err != nil {
-				t.Fatalf("first setup-token slot = (%v, %v), want acquired slot", slot, err)
+				t.Fatalf("first oauth slot = (%v, %v), want acquired slot", slot, err)
 			}
 			defer slot.release()
-			if gotOrg := claudeGuardOrganizationKey(tc.auth); gotOrg != "auth:"+tc.auth.ID {
-				t.Fatalf("organization key = %q, want %q", gotOrg, "auth:"+tc.auth.ID)
+			if gotOrg := claudeGuardOrganizationKey(tc.auth); gotOrg != tc.wantOrgKey {
+				t.Fatalf("organization key = %q, want %q", gotOrg, tc.wantOrgKey)
 			}
 			slot2, err2 := m.acquireClaudeGuardSlot(context.Background(), tc.auth, tc.auth.Provider, cliproxyexecutor.Options{}, req)
 			if slot2 != nil || !isClaudeGuardBusyError(err2) {
-				t.Fatalf("second setup-token slot = (%v, %v), want busy guard rejection", slot2, err2)
+				t.Fatalf("second oauth slot = (%v, %v), want busy guard rejection", slot2, err2)
 			}
 		})
 	}
 }
 
-func TestClaudeGuardEnforcesSetupTokenExecutionLimit(t *testing.T) {
-	m := NewManager(nil, nil, nil)
-	m.SetConfig(&internalconfig.Config{
-		ClaudeGuard: internalconfig.ClaudeGuardConfig{
-			Enabled:      true,
-			Mode:         internalconfig.ClaudeGuardModeEnforce,
-			Organization: internalconfig.ClaudeGuardLimit{MaxConcurrency: 1},
-		},
+func TestClaudeGuardSkipsDirectAPIKeyAndEnforcesPersonalOAuth(t *testing.T) {
+	cfg := internalconfig.ClaudeGuardConfig{
+		Enabled:      true,
+		Mode:         internalconfig.ClaudeGuardModeEnforce,
+		Organization: internalconfig.ClaudeGuardLimit{MaxConcurrency: 1},
+	}
+
+	t.Run("direct_api_key_is_not_limited", func(t *testing.T) {
+		m := NewManager(nil, nil, nil)
+		m.SetConfig(&internalconfig.Config{ClaudeGuard: cfg})
+		executor := newClaudeGuardTestExecutor(t)
+		m.RegisterExecutor(executor)
+		auth := &Auth{
+			ID:       "claude-direct-apikey-exec",
+			Provider: "claude",
+			Status:   StatusActive,
+			Attributes: map[string]string{
+				AttributeSource:      "config:claude[direct]",
+				AttributeConfigIndex: "0",
+				AttributeAPIKey:      "sk-ant-oat01-direct-config",
+			},
+		}
+		registry.GetGlobalRegistry().RegisterClient(auth.ID, "claude", []*registry.ModelInfo{{ID: claudeGuardTestModel}})
+		t.Cleanup(func() { registry.GetGlobalRegistry().UnregisterClient(auth.ID) })
+		if _, err := m.Register(WithSkipPersist(context.Background()), auth); err != nil {
+			t.Fatalf("register auth: %v", err)
+		}
+
+		executor.blockAuth = auth.ID
+		done1 := make(chan error, 1)
+		go func() { done1 <- executeClaudeGuardRequest(context.Background(), m) }()
+		awaitClaudeGuardEntry(t, executor.entered)
+
+		executor.blockAuth = ""
+		if err := executeClaudeGuardRequest(context.Background(), m); err != nil {
+			t.Fatalf("concurrent direct API key request error = %v, want allowed without guard", err)
+		}
+
+		close(executor.release)
+		if err1 := awaitClaudeGuardDone(t, done1); err1 != nil {
+			t.Fatalf("first direct API key request error = %v", err1)
+		}
 	})
-	executor := newClaudeGuardTestExecutor(t)
-	m.RegisterExecutor(executor)
-	auth := &Auth{
-		ID:         "claude-setup-token-exec",
-		Provider:   "claude",
-		Status:     StatusActive,
-		Attributes: map[string]string{AttributeAuthKind: AuthKindAPIKey, AttributeAPIKey: "sk-ant-oat01-exec-setup"},
-	}
-	registry.GetGlobalRegistry().RegisterClient(auth.ID, "claude", []*registry.ModelInfo{{ID: claudeGuardTestModel}})
-	t.Cleanup(func() { registry.GetGlobalRegistry().UnregisterClient(auth.ID) })
-	if _, err := m.Register(WithSkipPersist(context.Background()), auth); err != nil {
-		t.Fatalf("register auth: %v", err)
-	}
 
-	executor.blockAuth = auth.ID
-	done1 := make(chan error, 1)
-	go func() { done1 <- executeClaudeGuardRequest(context.Background(), m) }()
-	awaitClaudeGuardEntry(t, executor.entered)
+	t.Run("personal_oauth_without_org_uuid_is_limited", func(t *testing.T) {
+		m := NewManager(nil, nil, nil)
+		m.SetConfig(&internalconfig.Config{ClaudeGuard: cfg})
+		executor := newClaudeGuardTestExecutor(t)
+		m.RegisterExecutor(executor)
+		auth := &Auth{
+			ID:         "claude-personal-oauth-exec",
+			Provider:   "claude",
+			Status:     StatusActive,
+			Attributes: map[string]string{AttributeAuthKind: AuthKindOAuth, AttributeSourceBackend: AuthSourceFile},
+			Metadata:   map[string]any{"access_token": "sk-ant-oat01-personal-exec"},
+		}
+		registry.GetGlobalRegistry().RegisterClient(auth.ID, "claude", []*registry.ModelInfo{{ID: claudeGuardTestModel}})
+		t.Cleanup(func() { registry.GetGlobalRegistry().UnregisterClient(auth.ID) })
+		if _, err := m.Register(WithSkipPersist(context.Background()), auth); err != nil {
+			t.Fatalf("register auth: %v", err)
+		}
 
-	assertClaudeGuardRejected(t, executeClaudeGuardRequest(context.Background(), m))
+		executor.blockAuth = auth.ID
+		done1 := make(chan error, 1)
+		go func() { done1 <- executeClaudeGuardRequest(context.Background(), m) }()
+		awaitClaudeGuardEntry(t, executor.entered)
 
-	close(executor.release)
-	if err1 := awaitClaudeGuardDone(t, done1); err1 != nil {
-		t.Fatalf("first setup-token request error = %v", err1)
-	}
-	if err := executeClaudeGuardRequest(context.Background(), m); err != nil {
-		t.Fatalf("setup-token request after release error = %v", err)
-	}
+		assertClaudeGuardRejected(t, executeClaudeGuardRequest(context.Background(), m))
+
+		close(executor.release)
+		if err1 := awaitClaudeGuardDone(t, done1); err1 != nil {
+			t.Fatalf("first personal OAuth request error = %v", err1)
+		}
+		if err := executeClaudeGuardRequest(context.Background(), m); err != nil {
+			t.Fatalf("personal OAuth request after release error = %v", err)
+		}
+	})
 }

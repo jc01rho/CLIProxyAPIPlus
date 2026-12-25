@@ -36,7 +36,7 @@ const (
 	// write session bindings.
 	sessionAffinityBypassMetadataKey = "session_affinity_bypass"
 	// claudeGuardFallbackMetadataKey marks the fallback chain of a request the
-	// guard rejected; Claude OAuth and setup-token credentials are skipped on it.
+	// guard rejected; Claude OAuth credentials are skipped on it.
 	claudeGuardFallbackMetadataKey = "claude_guard_fallback"
 )
 
@@ -88,7 +88,7 @@ func carriesServerSideContinuation(payload []byte) bool {
 }
 
 // claudeGuard counts in-flight requests and request/token rate for Claude OAuth
-// and setup-token traffic per organization and per downstream API key. The organization layer
+// traffic per organization and per downstream API key. The organization layer
 // caps the shared upstream account family (credentials sharing organization_uuid)
 // while the API-key layer isolates downstream clients. Limits of zero disable
 // that dimension. State persists across config reloads; a changed limit resets
@@ -510,7 +510,10 @@ func claudeGuardApplies(provider string, auth *Auth) bool {
 	if canonicalSchedulingProvider(provider) != "claude" && !strings.EqualFold(strings.TrimSpace(auth.Provider), "claude") {
 		return false
 	}
-	return auth.AuthKind() == AuthKindOAuth || isClaudeSetupTokenAuth(auth)
+	if auth.AuthSourceKind() == AuthSourceConfig || isClaudeSetupTokenMarker(auth) {
+		return false
+	}
+	return auth.AuthKind() == AuthKindOAuth
 }
 
 func isClaudeSetupTokenKind(kind string) bool {
@@ -522,23 +525,16 @@ func isClaudeSetupTokenKind(kind string) bool {
 	}
 }
 
-// isClaudeSetupTokenAuth reports whether auth carries a Claude setup-token
-// marker or sk-ant-oat* effective token so setup tokens share the OAuth guard
-// even when configured or stored as API-key credentials. An effective
-// sk-ant-api* Console key stays excluded even if stale markers remain.
-func isClaudeSetupTokenAuth(auth *Auth) bool {
+// isClaudeSetupTokenMarker reports whether auth explicitly marks itself as a
+// setup-token credential (via auth_kind, boolean flags, or inference-only
+// scopes without user:profile/user:office) so setup-token registrations stay
+// excluded even when OAuth-shaped token metadata is also present.
+func isClaudeSetupTokenMarker(auth *Auth) bool {
 	if auth == nil {
 		return false
 	}
 	baseauth.MetadataMu.RLock()
 	defer baseauth.MetadataMu.RUnlock()
-	effective := effectiveClaudeTokenLocked(auth)
-	if hasClaudeTokenPrefix(effective, "sk-ant-api") {
-		return false
-	}
-	if hasClaudeTokenPrefix(effective, "sk-ant-oat") {
-		return true
-	}
 	if isClaudeSetupTokenKind(authAttributeLocked(auth, AttributeAuthKind)) ||
 		isClaudeSetupTokenKind(authMetadataStringLocked(auth, AttributeAuthKind)) {
 		return true
@@ -549,25 +545,36 @@ func isClaudeSetupTokenAuth(auth *Auth) bool {
 		strings.EqualFold(authAttributeLocked(auth, "setup_token"), "true") {
 		return true
 	}
-	return false
+	return isClaudeSetupTokenScopeLocked(auth)
 }
 
-func effectiveClaudeTokenLocked(auth *Auth) string {
-	if token := authAttributeLocked(auth, AttributeAPIKey); token != "" {
-		return token
+func authScopeStringLocked(auth *Auth, key string) string {
+	if s := authMetadataStringLocked(auth, key); s != "" {
+		return s
 	}
-	if token := authMetadataStringLocked(auth, AttributeAPIKey); token != "" {
-		return token
+	if auth != nil && auth.Metadata != nil {
+		switch raw := auth.Metadata[key].(type) {
+		case []string:
+			return strings.Join(raw, " ")
+		case []any:
+			parts := make([]string, 0, len(raw))
+			for _, item := range raw {
+				if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+					parts = append(parts, strings.TrimSpace(s))
+				}
+			}
+			return strings.Join(parts, " ")
+		}
 	}
-	return authMetadataStringLocked(auth, "access_token")
+	return authAttributeLocked(auth, key)
 }
 
-func hasClaudeTokenPrefix(token, prefix string) bool {
-	normalized := strings.ToLower(strings.TrimSpace(token))
-	if strings.HasPrefix(normalized, "bearer ") {
-		normalized = strings.TrimSpace(normalized[len("bearer "):])
+func isClaudeSetupTokenScopeLocked(auth *Auth) bool {
+	scopes := strings.ToLower(strings.TrimSpace(authScopeStringLocked(auth, "scopes")))
+	if scopes == "" {
+		scopes = strings.ToLower(strings.TrimSpace(authScopeStringLocked(auth, "scope")))
 	}
-	return strings.HasPrefix(normalized, prefix)
+	return scopes != "" && !strings.Contains(scopes, "user:profile") && !strings.Contains(scopes, "user:office")
 }
 
 func claudeGuardOrganizationKey(auth *Auth) string {
@@ -616,8 +623,8 @@ func (m *Manager) claudeGuardSettings() internalconfig.ClaudeGuardConfig {
 }
 
 // acquireClaudeGuardSlot reserves one Claude guard slot for the selected OAuth
-// or setup-token credential. It is a no-op outside Claude OAuth/setup-token
-// credentials, in Home mode, when disabled,
+// credential. It is a no-op outside Claude OAuth credentials (including
+// directly configured API keys and setup tokens), in Home mode, when disabled,
 // and for non-Claude providers. Enforce-mode denials return a busy guard error;
 // observe-mode violations are logged and the request continues.
 func (m *Manager) acquireClaudeGuardSlot(ctx context.Context, auth *Auth, provider string, opts cliproxyexecutor.Options, req cliproxyexecutor.Request) (*claudeGuardSlot, error) {

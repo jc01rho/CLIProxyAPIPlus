@@ -306,7 +306,7 @@ func TestClaudeGuardFallbackFailureReturnsGuardRejection(t *testing.T) {
 	}
 }
 
-func TestClaudeGuardFallbackSkipsOtherSetupTokenCredentials(t *testing.T) {
+func TestClaudeGuardFallbackSkipsPersonalOAuthAndAllowsDirectAPIKey(t *testing.T) {
 	selector := NewSessionAffinitySelector(&RoundRobinSelector{})
 	t.Cleanup(selector.Stop)
 	cfg := internalconfig.ClaudeGuardConfig{
@@ -330,54 +330,56 @@ func TestClaudeGuardFallbackSkipsOtherSetupTokenCredentials(t *testing.T) {
 			t.Fatalf("register auth: %v", err)
 		}
 	}
-	setupA := &Auth{
-		ID:         "guard-route-setup-a",
+	personalOAuthA := &Auth{
+		ID:         "guard-route-personal-oauth-a",
 		Provider:   "claude",
 		Status:     StatusActive,
-		Attributes: map[string]string{AttributeAuthKind: AuthKindAPIKey, AttributeAPIKey: "sk-ant-oat01-a"},
+		Attributes: map[string]string{AttributeAuthKind: AuthKindOAuth, AttributeSourceBackend: AuthSourceFile},
+		Metadata:   map[string]any{"access_token": "sk-ant-oat01-a"},
 	}
-	// setupB serves the fallback Claude model and stays unsaturated so only the
+	// personalOAuthB serves the fallback Claude model and stays unsaturated so only the
 	// guard-fallback credential filter prevents it from handling the fallback hop.
-	setupB := &Auth{
-		ID:       "guard-route-setup-b",
-		Provider: "claude",
-		Status:   StatusActive,
-		Metadata: map[string]any{"is_setup_token": true, "access_token": "sk-ant-oat01-b"},
+	personalOAuthB := &Auth{
+		ID:         "guard-route-personal-oauth-b",
+		Provider:   "claude",
+		Status:     StatusActive,
+		Attributes: map[string]string{AttributeAuthKind: AuthKindOAuth, AttributeSourceBackend: AuthSourceFile},
+		Metadata:   map[string]any{"access_token": "sk-ant-oat01-b"},
 	}
-	register(setupA, &registry.ModelInfo{ID: claudeGuardTestModel})
-	register(setupB, &registry.ModelInfo{ID: guardFallbackClaudeModel})
+	register(personalOAuthA, &registry.ModelInfo{ID: claudeGuardTestModel})
+	register(personalOAuthB, &registry.ModelInfo{ID: guardFallbackClaudeModel})
 	register(&Auth{ID: "guard-route-fallback", Provider: guardFallbackProvider, Status: StatusActive}, &registry.ModelInfo{ID: guardFallbackModel})
 
 	payload := []byte("{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}")
 	runSession := func() (string, error) {
 		resp, err := m.Execute(context.Background(), []string{"claude"},
 			cliproxyexecutor.Request{Model: claudeGuardTestModel, Payload: payload},
-			cliproxyexecutor.Options{Headers: http.Header{"Session-Id": []string{"setup-fallback-session"}}, OriginalRequest: payload})
+			cliproxyexecutor.Options{Headers: http.Header{"Session-Id": []string{"personal-oauth-fallback-session"}}, OriginalRequest: payload})
 		return string(resp.Payload), err
 	}
 
 	bound, err := runSession()
 	if err != nil {
-		t.Fatalf("first setup-token request error = %v", err)
+		t.Fatalf("first personal OAuth request error = %v", err)
 	}
-	if bound != setupA.ID {
-		t.Fatalf("first setup-token request bound to %q, want %q", bound, setupA.ID)
+	if bound != personalOAuthA.ID {
+		t.Fatalf("first personal OAuth request bound to %q, want %q", bound, personalOAuthA.ID)
 	}
-	slotA, denialA := m.claudeGuard.acquire(cfg, "auth:"+setupA.ID, "", 1)
+	slotA, denialA := m.claudeGuard.acquire(cfg, "auth:"+personalOAuthA.ID, "", 1)
 	if slotA == nil || denialA != nil {
-		t.Fatalf("saturate setupA = (%v, %v), want slot", slotA, denialA)
+		t.Fatalf("saturate personalOAuthA = (%v, %v), want slot", slotA, denialA)
 	}
 	claudeCalls := len(claudeExec.Calls())
 
 	got, err := runSession()
 	if err != nil {
-		t.Fatalf("over-limit setup-token request error = %v, want fallback", err)
+		t.Fatalf("over-limit personal OAuth request error = %v, want fallback", err)
 	}
 	if got != "guard-route-fallback" {
 		t.Fatalf("over-limit request served by %q, want guard-route-fallback", got)
 	}
 	if calls := claudeExec.Calls(); len(calls) != claudeCalls {
-		t.Fatalf("claude executor calls = %v, want setupB skipped cleanly during fallback", calls)
+		t.Fatalf("claude executor calls = %v, want personalOAuthB skipped cleanly during fallback", calls)
 	}
 
 	slotA.release()
@@ -386,5 +388,30 @@ func TestClaudeGuardFallbackSkipsOtherSetupTokenCredentials(t *testing.T) {
 		if errAfter != nil || after != bound {
 			t.Fatalf("request after release = (%s, %v), want bound %s", after, errAfter, bound)
 		}
+	}
+
+	// Direct claude-api-key fallback target stays eligible during an OAuth guard spillover.
+	directKeyFallback := &Auth{
+		ID:       "guard-route-direct-apikey",
+		Provider: "claude",
+		Status:   StatusActive,
+		Attributes: map[string]string{
+			AttributeSource:      "config:claude[direct]",
+			AttributeConfigIndex: "0",
+			AttributeAPIKey:      "sk-ant-oat01-direct",
+		},
+	}
+	register(directKeyFallback, &registry.ModelInfo{ID: guardFallbackClaudeModel})
+	slotA2, denialA2 := m.claudeGuard.acquire(cfg, "auth:"+personalOAuthA.ID, "", 1)
+	if slotA2 == nil || denialA2 != nil {
+		t.Fatalf("re-saturate personalOAuthA = (%v, %v), want slot", slotA2, denialA2)
+	}
+	defer slotA2.release()
+	gotDirect, errDirect := runSession()
+	if errDirect != nil {
+		t.Fatalf("over-limit fallback with direct API key error = %v, want served", errDirect)
+	}
+	if gotDirect != directKeyFallback.ID {
+		t.Fatalf("over-limit fallback served by %q, want %q", gotDirect, directKeyFallback.ID)
 	}
 }
