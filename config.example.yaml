@@ -660,6 +660,14 @@ upstream:
     # is resent uncompressed once and gzip stays off for the rest of the process.
     # Set false to keep uncompressed bodies.
     request-gzip: true
+
+    # Default false. When true, follow-up Claude OAuth requests continue the previous reply
+    # (thread.previous_message_id) and omit the system prompt and tools already sent.
+    # message-thread-continuation: false
+
+    # Default "off". "client" retries a safety refusal on Anthropic's listed fallback models and
+    # holds an OAuth stream until a refusal is ruled out; "server" asks Anthropic to fall back.
+    # refusal-fallback-mode: "off"
     # When true, inject Anthropic server-side refusal fallbacks on cloaked Claude requests
     # when the request body does not already specify fallbacks:
     #   claude-opus-5-5 and claude-opus-5-6 -> claude-opus-4-8

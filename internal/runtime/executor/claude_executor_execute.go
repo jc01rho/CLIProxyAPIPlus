@@ -388,7 +388,7 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 	}
 	helps.RecordAPIResponseMetadata(ctx, e.cfg, httpResp.StatusCode, httpResp.Header.Clone())
 	if httpResp.StatusCode < 200 || httpResp.StatusCode >= 300 {
-		if mtState.continued && !claudeMessageThreadResend(ctx) && httpResp.StatusCode >= 400 && httpResp.StatusCode < 500 {
+		if mtState.continued && !claudeMessageThreadResend(ctx) && claudeMessageThreadRejected(httpResp.StatusCode) {
 			_ = httpResp.Body.Close()
 			return e.Execute(context.WithValue(ctx, claudeMessageThreadResendKey{}, true), auth, retryReq, retryOpts)
 		}
@@ -589,9 +589,6 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 			}
 		}
 		if upstreamStreamErr != nil {
-			if mtState.continued && !claudeMessageThreadResend(ctx) {
-				return e.Execute(context.WithValue(ctx, claudeMessageThreadResendKey{}, true), auth, retryReq, retryOpts)
-			}
 			upstreamStreamErr = wrapClaudeFastRequestError(fastRequest, httpResp.StatusCode, upstreamStreamErr)
 			helps.RecordAPIResponseError(ctx, e.cfg, upstreamStreamErr)
 			streamUsage.PublishFailure(ctx, reporter, upstreamStreamErr)

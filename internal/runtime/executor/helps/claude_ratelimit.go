@@ -22,10 +22,8 @@ const (
 	maxClaudeRateLimitWindow = 7*24*time.Hour + time.Hour
 )
 
-// ClaudeHeadersIndicateUnifiedRateLimitRejection reports whether response headers explicitly
-// declare an Anthropic shared 5h or 7d rate-limit rejection. An overage-only or Fable-only rejection
-// remains model-scoped when shared subscription windows are not rejected (status "allowed", "allowed_warning",
-// or unexhausted when omitted).
+// claudeUnifiedWindowExhausted reports a shared window that is rejected or whose
+// raw utilization reached 1.
 func claudeUnifiedWindowExhausted(headers http.Header, statusKey, utilizationKey string) bool {
 	if strings.ToLower(strings.TrimSpace(getHeaderCaseInsensitive(headers, statusKey))) == "rejected" {
 		return true
@@ -38,6 +36,10 @@ func claudeUnifiedWindowExhausted(headers http.Header, statusKey, utilizationKey
 	return err == nil && used >= 1
 }
 
+// ClaudeHeadersIndicateUnifiedRateLimitRejection reports whether response headers explicitly
+// declare an Anthropic shared 5h or 7d rate-limit rejection. An overage-only or Fable-only rejection
+// remains model-scoped when shared subscription windows are not rejected (status "allowed", "allowed_warning",
+// or unexhausted when omitted).
 func ClaudeHeadersIndicateUnifiedRateLimitRejection(headers http.Header) bool {
 	if headers == nil {
 		return false

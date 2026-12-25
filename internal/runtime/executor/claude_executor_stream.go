@@ -384,7 +384,7 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 	}
 	helps.RecordAPIResponseMetadata(ctx, e.cfg, httpResp.StatusCode, httpResp.Header.Clone())
 	if httpResp.StatusCode < 200 || httpResp.StatusCode >= 300 {
-		if mtState.continued && !claudeMessageThreadResend(ctx) && httpResp.StatusCode >= 400 && httpResp.StatusCode < 500 {
+		if mtState.continued && !claudeMessageThreadResend(ctx) && claudeMessageThreadRejected(httpResp.StatusCode) {
 			_ = httpResp.Body.Close()
 			res, errResend := e.ExecuteStream(context.WithValue(ctx, claudeMessageThreadResendKey{}, true), auth, retryReq, retryOpts)
 			if errResend != nil {
@@ -538,8 +538,10 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 			}
 			for scanner.Scan() {
 				line := scanner.Bytes()
-				sseBuf.Write(append([]byte{}, line...))
-				sseBuf.WriteByte('\n')
+				if mtState.applied {
+					sseBuf.Write(line)
+					sseBuf.WriteByte('\n')
+				}
 				helps.AppendAPIResponseChunk(ctx, e.cfg, line)
 				reporter.ObserveResponseModel(line)
 				streamUsage.ObserveClaudeStream(line)
@@ -747,8 +749,10 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 		streamEventName := ""
 		for scanner.Scan() {
 			line := scanner.Bytes()
-			sseBuf.Write(append([]byte{}, line...))
-			sseBuf.WriteByte('\n')
+			if mtState.applied {
+				sseBuf.Write(line)
+				sseBuf.WriteByte('\n')
+			}
 			eventBuf.Write(line)
 			eventBuf.WriteByte('\n')
 			if len(bytes.TrimSpace(line)) == 0 {

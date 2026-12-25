@@ -70,7 +70,19 @@ func (s *claudeMessageThreadStore) set(a claudeMessageThreadAnchor) {
 	if s.entries == nil {
 		s.entries = make(map[string]claudeMessageThreadAnchor)
 	}
+	for key, entry := range s.entries {
+		if a.completedAt.Sub(entry.completedAt) > claudeMessageThreadAnchorTTL {
+			delete(s.entries, key)
+		}
+	}
 	s.entries[s.key(a.identity, a.session)] = a
+}
+
+// claudeMessageThreadRejected reports the statuses that can mean Anthropic no
+// longer accepts a thread continuation. Rate limits and auth errors are not
+// about the thread, so they keep the normal error path.
+func claudeMessageThreadRejected(status int) bool {
+	return status == http.StatusBadRequest || status == http.StatusNotFound
 }
 
 // claudeMessageThreadTurnState captures per-request state for committing an anchor.

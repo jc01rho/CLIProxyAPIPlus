@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
@@ -234,5 +235,27 @@ func TestMT_RejectionResend(t *testing.T) {
 	}
 	if !ojson.GetBytes(calls[2], "tools").Exists() {
 		t.Errorf("resend should include tools")
+	}
+}
+
+func TestMT_RejectionStatuses(t *testing.T) {
+	for status, want := range map[int]bool{400: true, 404: true, 401: false, 403: false, 429: false, 500: false} {
+		if got := claudeMessageThreadRejected(status); got != want {
+			t.Errorf("claudeMessageThreadRejected(%d) = %v, want %v", status, got, want)
+		}
+	}
+}
+
+func TestMT_StorePrunesExpiredAnchors(t *testing.T) {
+	now := time.Date(2030, 1, 2, 3, 4, 0, 0, time.UTC)
+	store := newClaudeMessageThreadStore()
+	store.set(claudeMessageThreadAnchor{identity: "a", session: "old", completedAt: now})
+	if _, ok := store.get("b", "old", now); ok {
+		t.Fatal("anchor leaked to another credential")
+	}
+	later := now.Add(claudeMessageThreadAnchorTTL + time.Second)
+	store.set(claudeMessageThreadAnchor{identity: "a", session: "new", completedAt: later})
+	if len(store.entries) != 1 {
+		t.Fatalf("stored anchors = %d, want the expired one pruned", len(store.entries))
 	}
 }

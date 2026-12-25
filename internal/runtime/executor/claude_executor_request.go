@@ -2060,7 +2060,7 @@ func applyClaudeHeadersWithDeviceProfile(
 	// cc_prompt_id in X-Claude-Code-Prompt-Id. Quota-probe and title/summary
 	// helper Messages requests are "auxiliary" and carry the first-party
 	// "summary-extraction" class instead of "main"; count-token requests carry
-	// neither header, and a subagent turn is never labelled "main". The fork
+	// neither header, and a subagent turn counts as a "main" turn. The fork
 	// keeps this labelling on every base URL so the cloaked persona stays
 	// identical behind a gateway. A confirmed native client keeps the values it
 	// sent. An unconfirmed caller never contributes these identity headers: every
@@ -2081,12 +2081,6 @@ func applyClaudeHeadersWithDeviceProfile(
 			identityHeader("X-Claude-Code-Prompt-Id", billingPromptID)
 		}
 	} else if probeOrHelper && !countTokens && !confirmedClaudeCode {
-		identityHeader("X-Claude-1P-Request-Class", "summary-extraction")
-		identityHeader("X-Claude-Code-Request-Class", "auxiliary")
-	}
-	// Claude Code labels a title or quota request auxiliary in both class
-	// headers, and repeats that class on its token-count endpoint.
-	if !countTokens && probeOrHelper {
 		identityHeader("X-Claude-1P-Request-Class", "summary-extraction")
 		identityHeader("X-Claude-Code-Request-Class", "auxiliary")
 	}
