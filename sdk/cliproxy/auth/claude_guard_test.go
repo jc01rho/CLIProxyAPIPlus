@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -556,6 +557,17 @@ func TestClaudeGuardSkipsAPIKeyCredentialsAndDisabledConfig(t *testing.T) {
 		t.Fatalf("api-key credential slot = (%v, %v), want (nil, nil)", slot, err)
 	}
 
+	otherProviderAuth := &Auth{
+		ID:         "codex-oauth-credential",
+		Provider:   "codex",
+		Status:     StatusActive,
+		Attributes: map[string]string{AttributeAuthKind: AuthKindOAuth},
+	}
+	slot, err = m.acquireClaudeGuardSlot(context.Background(), otherProviderAuth, "codex", cliproxyexecutor.Options{}, cliproxyexecutor.Request{Model: "gpt-6"})
+	if slot != nil || err != nil {
+		t.Fatalf("non-Claude credential slot = (%v, %v), want (nil, nil)", slot, err)
+	}
+
 	oauthAuth := &Auth{
 		ID:         "claude-oauth-credential",
 		Provider:   "claude",
@@ -579,4 +591,94 @@ func TestClaudeGuardSkipsAPIKeyCredentialsAndDisabledConfig(t *testing.T) {
 		t.Fatalf("oauth credential slot = (%v, %v), want slot", slot, err)
 	}
 	slot.release()
+}
+
+func TestClaudeGuardOrganizationKeyFallsBackToAuthID(t *testing.T) {
+	auth := &Auth{
+		ID:         "claude-no-org-auth",
+		Provider:   "claude",
+		Status:     StatusActive,
+		Attributes: map[string]string{AttributeAuthKind: AuthKindOAuth},
+	}
+	if got := claudeGuardOrganizationKey(auth); got != "auth:claude-no-org-auth" {
+		t.Fatalf("organization key = %q, want auth:claude-no-org-auth", got)
+	}
+}
+
+func TestClaudeGuardObserveToEnforceResetsBuckets(t *testing.T) {
+	m, _, _ := newClaudeGuardTestManager(t, internalconfig.ClaudeGuardConfig{
+		Enabled: true,
+		Mode:    internalconfig.ClaudeGuardModeObserve,
+		APIKey:  internalconfig.ClaudeGuardLimit{MaxRequestsPerMinute: 1},
+	})
+	ctx := claudeGuardTestContext("key-switch")
+	for i := 0; i < 3; i++ {
+		if err := executeClaudeGuardRequest(ctx, m); err != nil {
+			t.Fatalf("observe request %d error = %v", i+1, err)
+		}
+	}
+	m.SetConfig(&internalconfig.Config{ClaudeGuard: internalconfig.ClaudeGuardConfig{
+		Enabled: true,
+		Mode:    internalconfig.ClaudeGuardModeEnforce,
+		APIKey:  internalconfig.ClaudeGuardLimit{MaxRequestsPerMinute: 1},
+	}})
+	if err := executeClaudeGuardRequest(ctx, m); err != nil {
+		t.Fatalf("first enforce request after observe switch error = %v, want fresh bucket", err)
+	}
+	assertClaudeGuardRejected(t, executeClaudeGuardRequest(ctx, m))
+}
+
+func TestClaudeGuardOversizedTPMRequestIsRejectedWithoutQueueWait(t *testing.T) {
+	m, _, _ := newClaudeGuardTestManager(t, internalconfig.ClaudeGuardConfig{
+		Enabled:             true,
+		Mode:                internalconfig.ClaudeGuardModeEnforce,
+		QueueTimeoutSeconds: 5,
+		APIKey:              internalconfig.ClaudeGuardLimit{MaxTokensPerMinute: 100},
+	})
+	useClaudeGuardFakeClock(m)
+	var sleepCalls atomic.Int32
+	m.claudeGuard.sleep = func(context.Context, time.Duration) error {
+		sleepCalls.Add(1)
+		return nil
+	}
+	ctx := claudeGuardTestContext("key-oversized")
+	req := cliproxyexecutor.Request{Model: claudeGuardTestModel, Payload: []byte(`{}`)}
+	opts := cliproxyexecutor.Options{Metadata: map[string]any{cliproxyexecutor.EstimatedInputTokensMetadataKey: 500}}
+	_, err := m.Execute(ctx, []string{"claude"}, req, opts)
+	assertClaudeGuardRejected(t, err)
+	if sleepCalls.Load() != 0 {
+		t.Fatalf("queue sleeps = %d, want 0 for an oversized token request", sleepCalls.Load())
+	}
+	if !strings.Contains(err.Error(), "cannot admit") {
+		t.Fatalf("error = %q, want oversized token explanation", err.Error())
+	}
+}
+
+func TestClaudeGuardQueueStopsOnContextCancel(t *testing.T) {
+	m, executor, auths := newClaudeGuardTestManager(t, internalconfig.ClaudeGuardConfig{
+		Enabled:             true,
+		Mode:                internalconfig.ClaudeGuardModeEnforce,
+		QueueTimeoutSeconds: 5,
+		Organization:        internalconfig.ClaudeGuardLimit{MaxConcurrency: 1},
+	})
+	useClaudeGuardFakeClock(m)
+	executor.blockAuth = auths[0].ID
+	done1 := make(chan error, 1)
+	go func() { done1 <- executeClaudeGuardRequest(context.Background(), m) }()
+	awaitClaudeGuardEntry(t, executor.entered)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	m.claudeGuard.sleep = func(ctx context.Context, _ time.Duration) error {
+		cancel()
+		return ctx.Err()
+	}
+	err := executeClaudeGuardRequest(ctx, m)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("queued request error = %v, want context.Canceled", err)
+	}
+	close(executor.release)
+	if err1 := awaitClaudeGuardDone(t, done1); err1 != nil {
+		t.Fatalf("first request error = %v", err1)
+	}
 }

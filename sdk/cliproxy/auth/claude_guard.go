@@ -38,11 +38,13 @@ const (
 // that dimension. State persists across config reloads; a changed limit resets
 // only the affected bucket.
 type claudeGuard struct {
-	mu       sync.Mutex
-	inflight map[string]int
-	buckets  map[string]*claudeTokenBucket
-	now      func() time.Time
-	sleep    func(context.Context, time.Duration) error
+	mu        sync.Mutex
+	inflight  map[string]int
+	buckets   map[string]*claudeTokenBucket
+	lastMode  string
+	lastPrune time.Time
+	now       func() time.Time
+	sleep     func(context.Context, time.Duration) error
 }
 
 type claudeTokenBucket struct {
@@ -72,11 +74,13 @@ func claudeGuardSleepContext(ctx context.Context, wait time.Duration) error {
 }
 
 type claudeGuardDenial struct {
-	layer      string
-	kind       string
-	limit      int
-	current    int
-	retryAfter time.Duration
+	layer         string
+	kind          string
+	limit         int
+	current       int
+	requestTokens int
+	permanent     bool
+	retryAfter    time.Duration
 }
 
 func (d *claudeGuardDenial) message() string {
@@ -93,6 +97,9 @@ func (d *claudeGuardDenial) message() string {
 	case claudeGuardKindRPM:
 		return fmt.Sprintf("claude guard: %s max-requests-per-minute %d reached", identity, d.limit)
 	default:
+		if d.permanent {
+			return fmt.Sprintf("claude guard: %s max-tokens-per-minute %d cannot admit a request estimated at %d tokens", identity, d.limit, d.requestTokens)
+		}
 		return fmt.Sprintf("claude guard: %s max-tokens-per-minute %d reached", identity, d.limit)
 	}
 }
@@ -101,6 +108,7 @@ func (d *claudeGuardDenial) message() string {
 type claudeGuardError struct {
 	base       *Error
 	retryAfter time.Duration
+	permanent  bool
 }
 
 func newClaudeGuardError(code string, denial *claudeGuardDenial) *claudeGuardError {
@@ -116,6 +124,7 @@ func newClaudeGuardError(code string, denial *claudeGuardDenial) *claudeGuardErr
 			Retryable:  code == claudeGuardBusyCode,
 		},
 		retryAfter: retryAfter,
+		permanent:  denial != nil && denial.permanent,
 	}
 }
 
@@ -172,6 +181,11 @@ func isClaudeGuardBusyError(err error) bool {
 	return errors.As(err, &guardErr) && guardErr != nil && guardErr.base != nil && guardErr.base.Code == claudeGuardBusyCode
 }
 
+func isClaudeGuardPermanentError(err error) bool {
+	var guardErr *claudeGuardError
+	return errors.As(err, &guardErr) && guardErr != nil && guardErr.permanent
+}
+
 // finalizeClaudeGuardError promotes an internal busy marker to the final
 // client-facing rejection while keeping the denial message and Retry-After.
 func finalizeClaudeGuardError(err error) error {
@@ -190,6 +204,7 @@ func finalizeClaudeGuardError(err error) error {
 			Retryable:  false,
 		},
 		retryAfter: guardErr.retryAfter,
+		permanent:  guardErr.permanent,
 	}
 }
 
@@ -280,7 +295,20 @@ func (g *claudeGuard) commitBucketLocked(key string, capacity, cost float64, now
 		bucket.updated = now
 	}
 	bucket.tokens -= cost
+	if bucket.tokens < 0 {
+		bucket.tokens = 0
+	}
 	return bucket.tokens
+}
+
+// pruneFullBucketsLocked drops fully refilled buckets: a fresh bucket starts at
+// capacity, so deleting one is behaviour-preserving and bounds map growth.
+func (g *claudeGuard) pruneFullBucketsLocked(now time.Time) {
+	for key, bucket := range g.buckets {
+		if bucket == nil || claudeBucketTokensAt(bucket, bucket.capacity, now) >= bucket.capacity {
+			delete(g.buckets, key)
+		}
+	}
 }
 
 func claudeBucketRetryAfter(available, capacity, cost float64) time.Duration {
@@ -320,6 +348,19 @@ func (g *claudeGuard) acquire(cfg internalconfig.ClaudeGuardConfig, orgKey, keyK
 	enforce := claudeGuardEnforcing(cfg)
 	g.mu.Lock()
 	defer g.mu.Unlock()
+
+	mode := internalconfig.ClaudeGuardModeObserve
+	if enforce {
+		mode = internalconfig.ClaudeGuardModeEnforce
+	}
+	if g.lastMode != "" && g.lastMode != mode {
+		clear(g.buckets)
+	}
+	g.lastMode = mode
+	if g.lastPrune.IsZero() || now.Sub(g.lastPrune) >= time.Minute {
+		g.pruneFullBucketsLocked(now)
+		g.lastPrune = now
+	}
 
 	var denial *claudeGuardDenial
 	consider := func(candidate *claudeGuardDenial) {
@@ -365,6 +406,17 @@ func (g *claudeGuard) acquire(cfg internalconfig.ClaudeGuardConfig, orgKey, keyK
 	}
 	for _, check := range bucketChecks {
 		available := claudeBucketTokensAt(g.buckets[check.key], check.capacity, now)
+		if check.kind == claudeGuardKindTPM && check.cost > check.capacity {
+			consider(&claudeGuardDenial{
+				layer:         check.layer,
+				kind:          check.kind,
+				limit:         int(check.capacity),
+				current:       int(math.Floor(available)),
+				requestTokens: tokens,
+				permanent:     true,
+			})
+			continue
+		}
 		if available < check.cost {
 			limit := int(check.capacity)
 			consider(&claudeGuardDenial{
@@ -491,7 +543,7 @@ func (m *Manager) acquireClaudeGuardSlot(ctx context.Context, auth *Auth, provid
 // candidate was rejected by the guard. It returns false once the configured
 // queue timeout is exhausted or no queue is configured.
 func (m *Manager) waitClaudeGuardQueue(ctx context.Context, deadline *time.Time, lastErr error) (bool, error) {
-	if !isClaudeGuardBusyError(lastErr) {
+	if !isClaudeGuardBusyError(lastErr) || isClaudeGuardPermanentError(lastErr) {
 		return false, nil
 	}
 	cfg := m.claudeGuardSettings()

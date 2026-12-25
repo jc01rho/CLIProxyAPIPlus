@@ -914,6 +914,16 @@ func (cfg *Config) NormalizeClaudeGuardConfig() {
 	normalizeClaudeGuardLimit(&cfg.ClaudeGuard.APIKey)
 }
 
+// Validate rejects an unknown guard mode so a typo cannot silently disable
+// enforcement.
+func (c ClaudeGuardConfig) Validate() error {
+	mode := strings.ToLower(strings.TrimSpace(c.Mode))
+	if mode == "" || mode == ClaudeGuardModeObserve || mode == ClaudeGuardModeEnforce {
+		return nil
+	}
+	return fmt.Errorf("claude-guard.mode must be %q or %q, got %q", ClaudeGuardModeObserve, ClaudeGuardModeEnforce, c.Mode)
+}
+
 func normalizeClaudeGuardLimit(limit *ClaudeGuardLimit) {
 	if limit.MaxConcurrency < 0 {
 		limit.MaxConcurrency = 0

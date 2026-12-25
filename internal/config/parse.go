@@ -143,6 +143,9 @@ func validateStartupConfigWith(data []byte, optional bool, configFile string, lo
 	}
 
 	cfg.CredentialConcurrency = cfg.CredentialConcurrency.WithDefaults()
+	if errValidate := cfg.ClaudeGuard.Validate(); errValidate != nil {
+		return nil, errValidate
+	}
 	cfg.NormalizeClaudeGuardConfig()
 	if errValidate := cfg.CredentialInFlight.Validate(); errValidate != nil {
 		return nil, errValidate

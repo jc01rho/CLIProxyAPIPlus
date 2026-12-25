@@ -60,3 +60,14 @@ func TestClaudeGuardConfigModeDefaultsToObserve(t *testing.T) {
 		t.Fatalf("negative organization limits = %+v, want zero", cfg.ClaudeGuard.Organization)
 	}
 }
+
+func TestClaudeGuardConfigRejectsUnknownMode(t *testing.T) {
+	yamlData := `
+claude-guard:
+  enabled: true
+  mode: enforcee
+`
+	if _, err := ParseConfigBytes([]byte(yamlData)); err == nil {
+		t.Fatal("ParseConfigBytes accepted unknown claude-guard.mode, want validation error")
+	}
+}
