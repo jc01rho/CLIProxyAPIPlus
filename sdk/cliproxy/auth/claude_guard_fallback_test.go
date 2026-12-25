@@ -330,21 +330,22 @@ func TestClaudeGuardFallbackSkipsOtherSetupTokenCredentials(t *testing.T) {
 			t.Fatalf("register auth: %v", err)
 		}
 	}
-	claudeModels := []*registry.ModelInfo{{ID: claudeGuardTestModel}, {ID: guardFallbackClaudeModel}}
 	setupA := &Auth{
 		ID:         "guard-route-setup-a",
 		Provider:   "claude",
 		Status:     StatusActive,
 		Attributes: map[string]string{AttributeAuthKind: AuthKindAPIKey, AttributeAPIKey: "sk-ant-oat01-a"},
 	}
+	// setupB serves the fallback Claude model and stays unsaturated so only the
+	// guard-fallback credential filter prevents it from handling the fallback hop.
 	setupB := &Auth{
 		ID:       "guard-route-setup-b",
 		Provider: "claude",
 		Status:   StatusActive,
 		Metadata: map[string]any{"is_setup_token": true, "access_token": "sk-ant-oat01-b"},
 	}
-	register(setupA, claudeModels...)
-	register(setupB, claudeModels...)
+	register(setupA, &registry.ModelInfo{ID: claudeGuardTestModel})
+	register(setupB, &registry.ModelInfo{ID: guardFallbackClaudeModel})
 	register(&Auth{ID: "guard-route-fallback", Provider: guardFallbackProvider, Status: StatusActive}, &registry.ModelInfo{ID: guardFallbackModel})
 
 	payload := []byte("{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}")
@@ -359,13 +360,12 @@ func TestClaudeGuardFallbackSkipsOtherSetupTokenCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first setup-token request error = %v", err)
 	}
+	if bound != setupA.ID {
+		t.Fatalf("first setup-token request bound to %q, want %q", bound, setupA.ID)
+	}
 	slotA, denialA := m.claudeGuard.acquire(cfg, "auth:"+setupA.ID, "", 1)
 	if slotA == nil || denialA != nil {
 		t.Fatalf("saturate setupA = (%v, %v), want slot", slotA, denialA)
-	}
-	slotB, denialB := m.claudeGuard.acquire(cfg, "auth:"+setupB.ID, "", 1)
-	if slotB == nil || denialB != nil {
-		t.Fatalf("saturate setupB = (%v, %v), want slot", slotB, denialB)
 	}
 	claudeCalls := len(claudeExec.Calls())
 
@@ -377,11 +377,10 @@ func TestClaudeGuardFallbackSkipsOtherSetupTokenCredentials(t *testing.T) {
 		t.Fatalf("over-limit request served by %q, want guard-route-fallback", got)
 	}
 	if calls := claudeExec.Calls(); len(calls) != claudeCalls {
-		t.Fatalf("claude executor calls = %v, want none while setup tokens saturated", calls)
+		t.Fatalf("claude executor calls = %v, want setupB skipped cleanly during fallback", calls)
 	}
 
 	slotA.release()
-	slotB.release()
 	for i := 0; i != 3; i++ {
 		after, errAfter := runSession()
 		if errAfter != nil || after != bound {

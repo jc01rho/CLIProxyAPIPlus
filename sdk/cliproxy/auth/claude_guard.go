@@ -523,14 +523,22 @@ func isClaudeSetupTokenKind(kind string) bool {
 }
 
 // isClaudeSetupTokenAuth reports whether auth carries a Claude setup-token
-// marker or sk-ant-oat* token so setup tokens share the OAuth guard even when
-// configured or stored as API-key credentials.
+// marker or sk-ant-oat* effective token so setup tokens share the OAuth guard
+// even when configured or stored as API-key credentials. An effective
+// sk-ant-api* Console key stays excluded even if stale markers remain.
 func isClaudeSetupTokenAuth(auth *Auth) bool {
 	if auth == nil {
 		return false
 	}
 	baseauth.MetadataMu.RLock()
 	defer baseauth.MetadataMu.RUnlock()
+	effective := effectiveClaudeTokenLocked(auth)
+	if hasClaudeTokenPrefix(effective, "sk-ant-api") {
+		return false
+	}
+	if hasClaudeTokenPrefix(effective, "sk-ant-oat") {
+		return true
+	}
 	if isClaudeSetupTokenKind(authAttributeLocked(auth, AttributeAuthKind)) ||
 		isClaudeSetupTokenKind(authMetadataStringLocked(auth, AttributeAuthKind)) {
 		return true
@@ -541,24 +549,25 @@ func isClaudeSetupTokenAuth(auth *Auth) bool {
 		strings.EqualFold(authAttributeLocked(auth, "setup_token"), "true") {
 		return true
 	}
-	for _, token := range []string{
-		authAttributeLocked(auth, AttributeAPIKey),
-		authMetadataStringLocked(auth, AttributeAPIKey),
-		authMetadataStringLocked(auth, "access_token"),
-	} {
-		if hasClaudeSetupTokenPrefix(token) {
-			return true
-		}
-	}
 	return false
 }
 
-func hasClaudeSetupTokenPrefix(token string) bool {
+func effectiveClaudeTokenLocked(auth *Auth) string {
+	if token := authAttributeLocked(auth, AttributeAPIKey); token != "" {
+		return token
+	}
+	if token := authMetadataStringLocked(auth, AttributeAPIKey); token != "" {
+		return token
+	}
+	return authMetadataStringLocked(auth, "access_token")
+}
+
+func hasClaudeTokenPrefix(token, prefix string) bool {
 	normalized := strings.ToLower(strings.TrimSpace(token))
 	if strings.HasPrefix(normalized, "bearer ") {
 		normalized = strings.TrimSpace(normalized[len("bearer "):])
 	}
-	return strings.HasPrefix(normalized, "sk-ant-oat")
+	return strings.HasPrefix(normalized, prefix)
 }
 
 func claudeGuardOrganizationKey(auth *Auth) string {

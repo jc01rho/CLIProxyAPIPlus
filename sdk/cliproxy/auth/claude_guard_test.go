@@ -792,6 +792,28 @@ func TestClaudeGuardAppliesToSetupTokenCredentials(t *testing.T) {
 			wantApplies: false,
 		},
 		{
+			name: "console_api_key_with_stale_setup_markers_skipped",
+			auth: &Auth{
+				ID:         "console-apikey-stale-markers",
+				Provider:   "claude",
+				Status:     StatusActive,
+				Attributes: map[string]string{AttributeAuthKind: "setup_token", AttributeAPIKey: "sk-ant-api03-console"},
+				Metadata:   map[string]any{"is_setup_token": true, "access_token": "sk-ant-oat01-stale"},
+			},
+			wantApplies: false,
+		},
+		{
+			name: "non_oat_api_key_ignores_stale_access_token",
+			auth: &Auth{
+				ID:         "opaque-apikey-stale-oat",
+				Provider:   "claude",
+				Status:     StatusActive,
+				Attributes: map[string]string{AttributeAuthKind: AuthKindAPIKey, AttributeAPIKey: "opaque-apikey"},
+				Metadata:   map[string]any{"access_token": "sk-ant-oat01-stale"},
+			},
+			wantApplies: false,
+		},
+		{
 			name: "non_claude_provider_skipped",
 			auth: &Auth{
 				ID:         "codex-provider-setup",
