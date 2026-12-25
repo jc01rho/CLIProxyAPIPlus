@@ -13,7 +13,6 @@ const (
 	cortexkitClientID           = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
 	cortexkitAuthorizeMaxURL    = "https://claude.com/cai/oauth/authorize"
 	cortexkitAuthorizeConsole   = "https://platform.claude.com/oauth/authorize"
-	cortexkitCodeCallbackURL    = "https://platform.claude.com/oauth/code/callback"
 	cortexkitTokenURL           = "https://platform.claude.com/v1/oauth/token"
 	cortexkitAxiosUserAgent     = "axios/1.15.2"
 	cortexkitOAuthScopes        = "org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload"
@@ -41,7 +40,7 @@ func TestCortexkitAuthorizeURLQueryMatchesCoreAuth(t *testing.T) {
 		"code":                  "true",
 		"client_id":             cortexkitClientID,
 		"response_type":         "code",
-		"redirect_uri":          cortexkitCodeCallbackURL,
+		"redirect_uri":          RedirectURI,
 		"scope":                 cortexkitOAuthScopes,
 		"code_challenge":        challenge,
 		"code_challenge_method": "S256",
@@ -149,7 +148,7 @@ func TestCortexkitExchangeCodeRequestMatchesCoreAuth(t *testing.T) {
 		}
 	}
 
-	wantBody := `{"code":"mycode","state":"mystate","grant_type":"authorization_code","client_id":"` + cortexkitClientID + `","redirect_uri":"` + cortexkitCodeCallbackURL + `","code_verifier":"myverifier"}`
+	wantBody := `{"code":"mycode","state":"mystate","grant_type":"authorization_code","client_id":"` + cortexkitClientID + `","redirect_uri":"` + RedirectURI + `","code_verifier":"myverifier"}`
 	if got := string(gotBody); got != wantBody {
 		t.Errorf("token exchange body = %s, want %s", got, wantBody)
 	}

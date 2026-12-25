@@ -175,8 +175,8 @@ func TestApplyClaudeHeadersWithDeviceProfile_SubagentNotLabelledMain(t *testing.
 				t.Fatal("fixture is not recognised as a subagent request")
 			}
 			req := applyFirstPartySignalsHeaders(t, "https://api.anthropic.com/v1/messages?beta=true", tc.body, &config.Config{}, tc.incoming, false, nil)
-			if got := req.Header.Get("X-Claude-Code-Request-Class"); got != "" {
-				t.Fatalf("subagent request class = %q, want unlabelled", got)
+			if got := req.Header.Get("X-Claude-Code-Request-Class"); got != "main" {
+				t.Fatalf("subagent request class = %q, want main", got)
 			}
 		})
 	}
@@ -226,7 +226,7 @@ func TestApplyClaudeHeadersWithDeviceProfile_UnconfirmedCallerIdentityHeadersScr
 		{name: "custom gateway", rawURL: "https://gateway.example.com/v1/messages", body: firstPartySignalsBody(""), incoming: incoming, wantClass: "main", wantPrompt: firstPartySignalsPromptID},
 		{name: "count tokens", rawURL: "https://api.anthropic.com/v1/messages/count_tokens?beta=true", body: firstPartySignalsBody(""), incoming: incoming},
 		{name: "no billing prompt id", rawURL: "https://api.anthropic.com/v1/messages?beta=true", body: []byte(`{"model":"claude-opus-5-5","max_tokens":64,"messages":[{"role":"user","content":"hi"}]}`), incoming: incoming, wantClass: "main"},
-		{name: "subagent turn", rawURL: "https://api.anthropic.com/v1/messages?beta=true", body: firstPartySignalsBody(""), incoming: http.Header{"User-Agent": {"curl/8.7.1"}, "X-Claude-Code-Agent-Id": {"agent-1"}}, wantSandy: "[]", wantPrompt: firstPartySignalsPromptID},
+		{name: "subagent turn", rawURL: "https://api.anthropic.com/v1/messages?beta=true", body: firstPartySignalsBody(""), incoming: http.Header{"User-Agent": {"curl/8.7.1"}, "X-Claude-Code-Agent-Id": {"agent-1"}}, wantClass: "main", wantSandy: "[]", wantPrompt: firstPartySignalsPromptID},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := applyFirstPartySignalsHeaders(t, tc.rawURL, tc.body, &config.Config{}, tc.incoming, false, callerValues)

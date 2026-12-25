@@ -26,17 +26,29 @@ const (
 // declare an Anthropic shared 5h or 7d rate-limit rejection. An overage-only or Fable-only rejection
 // remains model-scoped when shared subscription windows are not rejected (status "allowed", "allowed_warning",
 // or unexhausted when omitted).
+func claudeUnifiedWindowExhausted(headers http.Header, statusKey, utilizationKey string) bool {
+	if strings.ToLower(strings.TrimSpace(getHeaderCaseInsensitive(headers, statusKey))) == "rejected" {
+		return true
+	}
+	raw := strings.TrimSpace(getHeaderCaseInsensitive(headers, utilizationKey))
+	if raw == "" {
+		return false
+	}
+	used, err := strconv.ParseFloat(raw, 64)
+	return err == nil && used >= 1
+}
+
 func ClaudeHeadersIndicateUnifiedRateLimitRejection(headers http.Header) bool {
 	if headers == nil {
 		return false
 	}
 	unifiedStatus := strings.ToLower(strings.TrimSpace(getHeaderCaseInsensitive(headers, "Anthropic-Ratelimit-Unified-Status")))
 	status5h := strings.ToLower(strings.TrimSpace(getHeaderCaseInsensitive(headers, "Anthropic-Ratelimit-Unified-5h-Status")))
-	if status5h == "rejected" {
+	if status5h == "rejected" || claudeUnifiedWindowExhausted(headers, "Anthropic-Ratelimit-Unified-5h-Status", "Anthropic-Ratelimit-Unified-5h-Utilization") {
 		return true
 	}
 	status7d := strings.ToLower(strings.TrimSpace(getHeaderCaseInsensitive(headers, "Anthropic-Ratelimit-Unified-7d-Status")))
-	if status7d == "rejected" {
+	if status7d == "rejected" || claudeUnifiedWindowExhausted(headers, "Anthropic-Ratelimit-Unified-7d-Status", "Anthropic-Ratelimit-Unified-7d-Utilization") {
 		return true
 	}
 	if unifiedStatus != "rejected" {
@@ -249,10 +261,10 @@ func parseClaudeRateLimitResetWithFuzz(headers http.Header, now time.Time, minFu
 	if unifiedStatus == "rejected" {
 		rejectedWindows = append(rejectedWindows, "unified")
 	}
-	if status5h == "rejected" {
+	if status5h == "rejected" || claudeUnifiedWindowExhausted(headers, "Anthropic-Ratelimit-Unified-5h-Status", "Anthropic-Ratelimit-Unified-5h-Utilization") {
 		rejectedWindows = append(rejectedWindows, "5h")
 	}
-	if status7d == "rejected" {
+	if status7d == "rejected" || claudeUnifiedWindowExhausted(headers, "Anthropic-Ratelimit-Unified-7d-Status", "Anthropic-Ratelimit-Unified-7d-Utilization") {
 		rejectedWindows = append(rejectedWindows, "7d")
 	}
 	if status7dOI == "rejected" {
@@ -272,7 +284,7 @@ func parseClaudeRateLimitResetWithFuzz(headers http.Header, now time.Time, minFu
 	}
 
 	// 2. 5-hour window reset (only when rejected)
-	if status5h == "rejected" {
+	if status5h == "rejected" || claudeUnifiedWindowExhausted(headers, "Anthropic-Ratelimit-Unified-5h-Status", "Anthropic-Ratelimit-Unified-5h-Utilization") {
 		if raw := getHeaderCaseInsensitive(headers, "Anthropic-Ratelimit-Unified-5h-Reset"); raw != "" {
 			if t, ok := parseUnixOrTimestamp(raw); ok && t.After(now) {
 				candidateDeadlines = append(candidateDeadlines, t)
@@ -281,7 +293,7 @@ func parseClaudeRateLimitResetWithFuzz(headers http.Header, now time.Time, minFu
 	}
 
 	// 3. 7-day window reset (only when rejected)
-	if status7d == "rejected" {
+	if status7d == "rejected" || claudeUnifiedWindowExhausted(headers, "Anthropic-Ratelimit-Unified-7d-Status", "Anthropic-Ratelimit-Unified-7d-Utilization") {
 		if raw := getHeaderCaseInsensitive(headers, "Anthropic-Ratelimit-Unified-7d-Reset"); raw != "" {
 			if t, ok := parseUnixOrTimestamp(raw); ok && t.After(now) {
 				candidateDeadlines = append(candidateDeadlines, t)
@@ -300,6 +312,8 @@ func parseClaudeRateLimitResetWithFuzz(headers http.Header, now time.Time, minFu
 
 	// 5. Unified reset header:
 	unifiedRejected := !overageOnlyRejection && (unifiedStatus == "rejected" || status5h == "rejected" || status7d == "rejected" || status7dOI == "rejected" ||
+		claudeUnifiedWindowExhausted(headers, "Anthropic-Ratelimit-Unified-5h-Status", "Anthropic-Ratelimit-Unified-5h-Utilization") ||
+		claudeUnifiedWindowExhausted(headers, "Anthropic-Ratelimit-Unified-7d-Status", "Anthropic-Ratelimit-Unified-7d-Utilization") ||
 		(unifiedStatus == "" && !isClaudeWindowAllowed(status5h) && !isClaudeWindowAllowed(status7d)))
 
 	if unifiedRejected {
@@ -444,6 +458,40 @@ func parseUnixOrTimestamp(raw string) (time.Time, bool) {
 	}
 	if t, err := http.ParseTime(raw); err == nil {
 		return t, true
+	}
+	if t, ok := parseClaudeZoneLessTimestamp(raw); ok {
+		return t, true
+	}
+	return time.Time{}, false
+}
+
+// parseClaudeZoneLessTimestamp reads an ISO-8601 timestamp that carries no zone.
+// Claude Code reads such values as UTC, whatever the host time zone is.
+func parseClaudeZoneLessTimestamp(raw string) (time.Time, bool) {
+	normalized := raw
+	if strings.HasPrefix(normalized, "+") {
+		if dash := strings.IndexByte(normalized, '-'); dash > 1 {
+			year := strings.TrimLeft(normalized[1:dash], "0")
+			if len(year) < 4 {
+				year = strings.Repeat("0", 4-len(year)) + year
+			}
+			normalized = year + normalized[dash:]
+		}
+	}
+	if len(normalized) > 10 {
+		switch normalized[10] {
+		case 't', ' ':
+			normalized = normalized[:10] + "T" + normalized[11:]
+		}
+	}
+	for _, layout := range []string{
+		"2006-01-02T15:04:05.999999999",
+		"2006-01-02T15:04:05",
+		"2006-01-02T15:04",
+	} {
+		if t, err := time.ParseInLocation(layout, normalized, time.UTC); err == nil {
+			return t.UTC(), true
+		}
 	}
 	return time.Time{}, false
 }

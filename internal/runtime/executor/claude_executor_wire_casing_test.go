@@ -40,6 +40,7 @@ var claudeCode2_1_302WireHeaderOrder = []string{
 	"anthropic-dangerous-direct-browser-access",
 	"anthropic-version",
 	"x-app",
+	"x-claude-1p-request-class",
 	"x-claude-code-request-class",
 	"x-client-request-id",
 }
