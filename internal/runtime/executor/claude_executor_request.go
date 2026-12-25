@@ -469,7 +469,11 @@ func applyClaudePreservedThinkingBindingDoc(doc *ojson.Doc) bool {
 			return false
 		}
 	}
-	if !claudeDocHasSignedThinkingBlock(doc) {
+	// Claude Code sends the policy for Opus 5.6 and Sonnet 5.6 from the first
+	// adaptive request on, before any signed thinking can be replayed.
+	fromFirstRequest := (isClaudeOpus56Model(model) || isClaudeSonnet56Model(model)) &&
+		strings.EqualFold(strings.TrimSpace(thinking.Get("type").String()), "adaptive")
+	if !fromFirstRequest && !claudeDocHasSignedThinkingBlock(doc) {
 		return false
 	}
 	if !thinking.Exists() {
