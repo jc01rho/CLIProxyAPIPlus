@@ -129,6 +129,9 @@ type ClaudeConfig struct {
 	// specify fallbacks. Default false leaves cross-model fallbacks omitted unless
 	// explicitly configured by the caller or payload rules.
 	ServerSideFallback bool `yaml:"server-side-fallback" json:"server-side-fallback"`
+	// RefusalFallbackMode selects how Claude OAuth refusal fallbacks are handled:
+	// "client" (default), "server", or "off". See refusal-fallback docs.
+	RefusalFallbackMode string `yaml:"refusal-fallback-mode" json:"refusal-fallback-mode"`
 	// UpstreamRequestCompression enables gzip request bodies for https://api.anthropic.com.
 	UpstreamRequestCompression bool `yaml:"upstream-request-compression" json:"upstream-request-compression"`
 	// SessionDatePinDays retains the cloaked currentDate pin per session for
