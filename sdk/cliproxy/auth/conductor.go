@@ -381,6 +381,10 @@ type Manager struct {
 	// providerConcurrencyGate enforces per-provider config max-concurrency caps;
 	// nil (a Manager built without NewManager) disables them.
 	providerConcurrencyGate *providerConcurrencyGate
+
+	// claudeGuard enforces the Claude OAuth organization and API-key
+	// concurrency and request/token rate limits.
+	claudeGuard *claudeGuard
 }
 
 // NewManager constructs a manager with optional custom selector and hook.
@@ -402,6 +406,7 @@ func NewManager(store Store, selector Selector, hook Hook) *Manager {
 	manager := &Manager{
 		inFlightTracker:         newInFlightTracker(),
 		providerConcurrencyGate: newProviderConcurrencyGate(),
+		claudeGuard:             newClaudeGuard(),
 		startedAt:               startedAt,
 		store:                   store,
 		authLoadGate:            semaphore.NewWeighted(math.MaxInt64),
