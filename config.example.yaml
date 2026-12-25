@@ -1829,6 +1829,23 @@ plugins:
 #     upstream-api-key: "replace-with-amp-key"
 #     model-mappings: [{from: "client-model", to: "upstream-model"}]
 
+# Claude OAuth guard: limits traffic per organization (accounts sharing organization_uuid)
+# and per downstream API key. A limit of 0 disables that dimension. Hot-reloadable.
+# claude-guard:
+#   enabled: false
+#   mode: "observe"            # observe: only log violations; enforce: apply the limits
+#   on-exceed: "reject"        # reject: 429 with Retry-After; fallback: serve that one request
+#                              # through routing.fallback-chain, leaving session affinity untouched
+#   queue-timeout-seconds: 20  # wait this long for capacity before on-exceed applies
+#   organization:
+#     max-concurrency: 12
+#     max-requests-per-minute: 75
+#     max-tokens-per-minute: 14000000
+#   api-key:
+#     max-concurrency: 10
+#     max-requests-per-minute: 60
+#     max-tokens-per-minute: 12000000
+
 # Scheduled Claude OAuth warmup: one minimal request per Claude OAuth credential so
 # each account's 5-hour usage window starts at the scheduled time. Hot-reloadable.
 # Missed fires (server down) are skipped. Trigger manually with
@@ -1840,4 +1857,12 @@ plugins:
 #   model: "claude-haiku-4-5-20251001"
 #   max-tokens: 25
 #   jitter: "60s"              # max random delay between accounts
+
+# Spend Claude / Codex usage-limit reset credits shortly before they expire.
+# Spending a credit cannot be undone. Both default to off. Hot-reloadable.
+# A Claude grant that may only be used at the usage limit is left alone until then.
+# reset-credit-auto-use:
+#   claude: false
+#   codex: false
+#   before-expiry: "30m"       # default 30m, minimum 5m
 

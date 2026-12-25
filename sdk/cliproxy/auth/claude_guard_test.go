@@ -454,6 +454,7 @@ func TestClaudeGuardRejectsWithoutFallbackChain(t *testing.T) {
 			FallbackMaxDepth: 1,
 		},
 	})
+	m.SetFallbackChain([]string{"ollama-deepseek-v4.1-flash"}, 1)
 	executor := newClaudeGuardTestExecutor(t)
 	m.RegisterExecutor(executor)
 	auth := &Auth{

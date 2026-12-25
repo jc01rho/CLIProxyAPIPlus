@@ -93,9 +93,10 @@ func BuildConfigChangeDetails(oldCfg, newCfg *config.Config) []string {
 		changes = append(changes, fmt.Sprintf("slow-response-cooldown-skip-single-candidate: %t -> %t", oldCfg.SlowResponseCooldownSkipSingleCandidate, newCfg.SlowResponseCooldownSkipSingleCandidate))
 	}
 	if !reflect.DeepEqual(oldCfg.ClaudeGuard, newCfg.ClaudeGuard) {
-		changes = append(changes, fmt.Sprintf("claude-guard: enabled %t -> %t, mode %s -> %s, queue-timeout-seconds %d -> %d, organization %+v -> %+v, api-key %+v -> %+v",
+		changes = append(changes, fmt.Sprintf("claude-guard: enabled %t -> %t, mode %s -> %s, on-exceed %s -> %s, queue-timeout-seconds %d -> %d, organization %+v -> %+v, api-key %+v -> %+v",
 			oldCfg.ClaudeGuard.Enabled, newCfg.ClaudeGuard.Enabled,
 			oldCfg.ClaudeGuard.Mode, newCfg.ClaudeGuard.Mode,
+			oldCfg.ClaudeGuard.OnExceed, newCfg.ClaudeGuard.OnExceed,
 			oldCfg.ClaudeGuard.QueueTimeoutSeconds, newCfg.ClaudeGuard.QueueTimeoutSeconds,
 			oldCfg.ClaudeGuard.Organization, newCfg.ClaudeGuard.Organization,
 			oldCfg.ClaudeGuard.APIKey, newCfg.ClaudeGuard.APIKey))
@@ -324,6 +325,10 @@ func BuildConfigChangeDetails(oldCfg, newCfg *config.Config) []string {
 	if !reflect.DeepEqual(oldCfg.ClaudeWarmup, newCfg.ClaudeWarmup) {
 		o, n := oldCfg.ClaudeWarmup, newCfg.ClaudeWarmup
 		changes = append(changes, fmt.Sprintf("claude-warmup: enabled %t -> %t, schedule %q -> %q, timezone %q -> %q, model %q -> %q, max-tokens %d -> %d, jitter %q -> %q", o.Enabled, n.Enabled, o.Schedule, n.Schedule, o.Timezone, n.Timezone, o.Model, n.Model, o.MaxTokens, n.MaxTokens, o.Jitter, n.Jitter))
+	}
+	if !reflect.DeepEqual(oldCfg.ResetCreditAutoUse, newCfg.ResetCreditAutoUse) {
+		o, n := oldCfg.ResetCreditAutoUse, newCfg.ResetCreditAutoUse
+		changes = append(changes, fmt.Sprintf("reset-credit-auto-use: claude %t -> %t, codex %t -> %t, before-expiry %q -> %q", o.Claude, n.Claude, o.Codex, n.Codex, o.BeforeExpiry, n.BeforeExpiry))
 	}
 	if !reflect.DeepEqual(oldCfg.Routing.TokenThresholdRules, newCfg.Routing.TokenThresholdRules) {
 		changes = append(changes, fmt.Sprintf("routing.token-threshold-rules: %d -> %d entries", len(oldCfg.Routing.TokenThresholdRules), len(newCfg.Routing.TokenThresholdRules)))
