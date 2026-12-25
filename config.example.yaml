@@ -666,7 +666,8 @@ upstream:
     # message-thread-continuation: false
 
     # Default "off". "client" retries a safety refusal on Anthropic's listed fallback models and
-    # holds an OAuth stream until a refusal is ruled out; "server" asks Anthropic to fall back.
+    # holds a Claude-format OAuth stream until the reply ends, so nothing arrives live. Streams
+    # translated to another format are not retried. "server" asks Anthropic to fall back.
     # refusal-fallback-mode: "off"
     # When true, inject Anthropic server-side refusal fallbacks on cloaked Claude requests
     # when the request body does not already specify fallbacks:

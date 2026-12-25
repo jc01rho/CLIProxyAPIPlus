@@ -229,7 +229,7 @@ GOTOOLCHAIN=auto go test ./internal/auth/claude/ ./internal/runtime/executor/...
 | 9 | 보조 요청 beta | title/summary 목록과 one-token quota 목록 | 벡터에는 없음. title/summary 목록은 `effort-2025-11-24` 앞에 `claude-code-side-query-2026-09-29`가 추가되고, one-token quota 목록은 `thinking-token-count-2026-05-13`을 뺀다 | 적용 |
 
 ### 남긴 차이
-- `upstream.claude.message-thread-continuation`(이어지는 요청에서 system·tools 생략)과 `upstream.claude.refusal-fallback-mode`(client/server/off)는 구현했지만 기본 꺼짐이다. cortexkit은 둘 다 기본으로 켠다. client 모드는 거절 여부가 정해질 때까지 OAuth 스트림을 붙잡아 둔다.
+- `upstream.claude.message-thread-continuation`(이어지는 요청에서 system·tools 생략)과 `upstream.claude.refusal-fallback-mode`(client/server/off)는 구현했지만 기본 꺼짐이다. cortexkit은 둘 다 기본으로 켠다. client 모드는 응답이 끝날 때까지 Claude 형식 OAuth 스트림을 붙잡아 두며, 다른 형식으로 변환하는 스트림은 재시도하지 않는다. 이어가기 요청이 거절된 경우에도 재시도하지 않는다.
 - 강제 `tool_choice`는 cortexkit처럼 지우지 않고 `auto`로 바꾼다. 대상 모델에 Fable·Mythos 5.1과 5.2를 추가했다.
 - fast mode beta는 계속 보내지 않고, 로그인 redirect URI는 로컬 콜백을 유지한다.
 - 확인된 네이티브 클라이언트의 beta 목록과 요청 종류 헤더는 클라이언트 값을 따른다.

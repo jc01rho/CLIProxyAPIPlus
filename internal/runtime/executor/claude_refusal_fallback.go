@@ -2,12 +2,18 @@ package executor
 
 import (
 	"bytes"
+	"context"
 	"fmt"
+	"io"
+	"net/http"
 	"strings"
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/clienterror"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
+	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
+	log "github.com/sirupsen/logrus"
 )
 
 // Refusal fallback modes, matching cortexkit's refusal-fallback modes.
@@ -186,12 +192,6 @@ func measuredRefusalInputTokensFromBytes(data []byte) int {
 	// try SSE message_delta usage merged with message_start usage; approximate by scanning last usage
 	// fallback: scan all "usage" objects
 	best := -1
-	// find any usage with input_tokens
-	var search func([]byte)
-	search = nil
-	_ = search
-	// simple: iterate over bytes for "input_tokens"
-	// Use ojson on each data line
 	for _, line := range bytes.Split(data, []byte("\n")) {
 		trimmed := bytes.TrimSpace(line)
 		if !bytes.HasPrefix(trimmed, []byte("data:")) {
@@ -225,8 +225,7 @@ func measuredRefusalInputTokensFromBytes(data []byte) int {
 				}
 				return true
 			})
-			if v, ok := m["input_tokens"]; ok {
-				_ = v
+			if _, ok := m["input_tokens"]; ok {
 				if n := measuredRefusalInputTokens(m); n >= 0 {
 					// merge cache from best not tracked; use delta alone if complete
 					if m["cache_read_input_tokens"] == nil && m["cache_creation_input_tokens"] == nil {
@@ -552,8 +551,6 @@ func buildClaudeRefusalRetryBody(srcBody []byte, target string, maxTokens int, c
 	return signed
 }
 
-var _ = fmt.Sprintf
-
 // redactClaudeRefusalCreditSSEBlob redacts credit tokens from every SSE event in a blob.
 func redactClaudeRefusalCreditSSEBlob(data []byte) []byte {
 	events := bytes.Split(data, []byte("\n\n"))
@@ -561,4 +558,90 @@ func redactClaudeRefusalCreditSSEBlob(data []byte) []byte {
 		events[i] = redactClaudeRefusalCreditSSE(ev)
 	}
 	return bytes.Join(events, []byte("\n\n"))
+}
+
+// retryClaudeRefusal resends a refused request to the fallback models Anthropic
+// lists for the refusal category and returns the first complete reply that is
+// not itself a refusal, still in wire form.
+func (e *ClaudeExecutor) retryClaudeRefusal(ctx context.Context, auth *cliproxyauth.Auth, client *http.Client, httpReq *http.Request, sentBody, refusal []byte, baseModel string, stream bool) ([]byte, bool) {
+	srcModel := ojson.GetBytesNoCopy(sentBody, "model").String()
+	if srcModel == "" {
+		srcModel = baseModel
+	}
+	route := claudeRefusalFallbackRoute(srcModel, refusalCategoryFromData(refusal))
+	credit := refusalCreditFromData(refusal)
+	inputTokens := measuredRefusalInputTokensFromBytes(refusal)
+	if route == nil || inputTokens < 0 || refusalHadForwardedToolUse(refusal) {
+		return nil, false
+	}
+	if refusalHadForwardedContent(refusal) && (credit == "" || !refusalHasPrefillClaim(refusal)) {
+		return nil, false
+	}
+	tried := map[string]bool{}
+	folded := false
+	for ctx.Err() == nil {
+		target, maxTokens := "", -1
+		for _, model := range route {
+			if tried[model] {
+				continue
+			}
+			if fit := fitRefusalFallbackMaxTokens(model, sentBody, inputTokens); fit >= 0 {
+				target, maxTokens = model, fit
+				break
+			}
+		}
+		if target == "" {
+			if folded || !hasRefusalEffortMarkers(sentBody) {
+				return nil, false
+			}
+			folded = true
+			continue
+		}
+		tried[target] = true
+		retryBody := buildClaudeRefusalRetryBody(sentBody, target, maxTokens, credit, folded, srcModel)
+		if reply, ok := e.sendClaudeRefusalRetry(ctx, auth, client, httpReq, retryBody, stream); ok {
+			return reply, true
+		}
+	}
+	return nil, false
+}
+
+func (e *ClaudeExecutor) sendClaudeRefusalRetry(ctx context.Context, auth *cliproxyauth.Auth, client *http.Client, httpReq *http.Request, body []byte, stream bool) ([]byte, bool) {
+	req := httpReq.Clone(httpReq.Context())
+	req.Body = io.NopCloser(bytes.NewReader(body))
+	req.ContentLength = int64(len(body))
+	req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }
+	resp, errDo := doClaudeUpstreamRequestWithBody(ctx, e.cfg, auth, true, client, req, body)
+	if errDo != nil {
+		helps.LogWithRequestID(ctx).Warnf("claude refusal fallback request failed: %v", errDo)
+		return nil, false
+	}
+	decoded, errDecode := decodeResponseBody(resp.Body, claudeResponseContentEncoding(resp.Header))
+	if errDecode != nil {
+		helps.LogWithRequestID(ctx).Warnf("claude refusal fallback response decode failed: %v", errDecode)
+		_ = resp.Body.Close()
+		return nil, false
+	}
+	reply, errRead := io.ReadAll(decoded)
+	if errClose := decoded.Close(); errClose != nil {
+		log.Errorf("response body close error: %v", errClose)
+	}
+	if errRead != nil || resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		helps.LogWithRequestID(ctx).Warnf("claude refusal fallback failed: status=%d read_error=%v", resp.StatusCode, errRead)
+		return nil, false
+	}
+	if isClaudeRefusalResponse(reply) || (stream && !claudeSSECompletedCleanly(reply)) {
+		return nil, false
+	}
+	return reply, true
+}
+
+func claudeSSECompletedCleanly(data []byte) bool {
+	var messageID string
+	var streamErr error
+	completed := false
+	for _, event := range bytes.Split(data, []byte("\n\n")) {
+		observeClaudeSSEEvent(event, &messageID, &completed, &streamErr)
+	}
+	return completed && streamErr == nil
 }

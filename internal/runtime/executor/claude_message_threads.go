@@ -5,15 +5,18 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"github.com/MoeForge/moego/json"
+	"io"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/ojson"
+	"github.com/MoeForge/moego/regexp"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
+	log "github.com/sirupsen/logrus"
 )
 
 // claudeMessageThreadAnchorTTL is the allowed age of a stored anchor.
@@ -34,10 +37,12 @@ type claudeMessageThreadAnchor struct {
 type claudeMessageThreadStore struct {
 	mu      sync.Mutex
 	entries map[string]claudeMessageThreadAnchor
+	// disabled holds credentials whose thread creation Anthropic rejected.
+	disabled map[string]bool
 }
 
 func newClaudeMessageThreadStore() *claudeMessageThreadStore {
-	return &claudeMessageThreadStore{entries: make(map[string]claudeMessageThreadAnchor)}
+	return &claudeMessageThreadStore{entries: make(map[string]claudeMessageThreadAnchor), disabled: make(map[string]bool)}
 }
 
 func (s *claudeMessageThreadStore) key(identity, session string) string {
@@ -78,11 +83,62 @@ func (s *claudeMessageThreadStore) set(a claudeMessageThreadAnchor) {
 	s.entries[s.key(a.identity, a.session)] = a
 }
 
-// claudeMessageThreadRejected reports the statuses that can mean Anthropic no
-// longer accepts a thread continuation. Rate limits and auth errors are not
-// about the thread, so they keep the normal error path.
-func claudeMessageThreadRejected(status int) bool {
-	return status == http.StatusBadRequest || status == http.StatusNotFound
+func (s *claudeMessageThreadStore) disable(identity string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.disabled[identity] = true
+}
+
+func (s *claudeMessageThreadStore) isDisabled(identity string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.disabled[identity]
+}
+
+var (
+	claudeThreadCreateOnlyField = regexp.MustCompile("\\b(?:system|tools|tool_choice)\\b")
+	claudeThreadFieldRejected   = regexp.MustCompile("(?i)(?:^|\\W)thread\\s*[:.]|[\"'`]thread[\"'`]|(?:field|parameter|property|argument|input)s?\\s*[:=]?\\s+thread\\b|^\\s*thread\\s+(?:is|was)\\b")
+)
+
+// claudeMessageThreadRejected reports whether an error response refuses the
+// thread itself, so the full request is worth sending once without it. Other
+// errors keep the normal path. The body stays readable for the caller.
+func (e *ClaudeExecutor) claudeMessageThreadRejected(resp *http.Response, state claudeMessageThreadTurnState) bool {
+	if resp.StatusCode != http.StatusBadRequest && resp.StatusCode != http.StatusNotFound {
+		return false
+	}
+	decoded, errDecode := decodeResponseBody(resp.Body, claudeResponseContentEncoding(resp.Header))
+	if errDecode != nil {
+		return false
+	}
+	body, errRead := io.ReadAll(decoded)
+	if errClose := decoded.Close(); errClose != nil {
+		log.Errorf("response body close error: %v", errClose)
+	}
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	resp.Header.Del("Content-Encoding")
+	if errRead != nil {
+		return false
+	}
+	errType := ojson.GetBytes(body, "error.type").String()
+	code := ojson.GetBytes(body, "error.details.error_code").String()
+	message := ojson.GetBytes(body, "error.message").String()
+	if state.continued {
+		if resp.StatusCode == http.StatusNotFound {
+			return errType == "not_found_error" && code == "thread_not_found"
+		}
+		return errType == "invalid_request_error" &&
+			(strings.HasPrefix(code, "thread_") || claudeThreadCreateOnlyField.MatchString(message))
+	}
+	if resp.StatusCode != http.StatusBadRequest {
+		return false
+	}
+	if !strings.HasPrefix(code, "thread_") && !strings.Contains(message, claudeMessageThreadsBeta) && !claudeThreadFieldRejected.MatchString(message) {
+		return false
+	}
+	e.messageThreadStore().disable(state.identity)
+	log.Warn("claude message threads were rejected; this credential uses full requests until restart")
+	return true
 }
 
 // claudeMessageThreadTurnState captures per-request state for committing an anchor.
@@ -92,8 +148,6 @@ type claudeMessageThreadTurnState struct {
 	continued        bool
 	identity         string
 	session          string
-	originalBody     []byte
-	anchorMessageID  string
 	messageCount     int
 	messageHashes    []string
 	fixedFingerprint string
@@ -152,8 +206,7 @@ func claudeMessageHashes(doc *ojson.Doc) []string {
 	}
 	out := make([]string, 0, len(msgs.Array()))
 	for _, m := range msgs.Array() {
-		h := sha256.Sum256([]byte(m.Raw))
-		out = append(out, hex.EncodeToString(h[:]))
+		out = append(out, claudeReplyFingerprint(m.Get("role").String(), m.Get("content").Raw))
 	}
 	return out
 }
@@ -162,29 +215,55 @@ func claudeFixedFingerprint(doc *ojson.Doc) string {
 	var parts []string
 	for _, field := range []string{"model", "system", "tools", "thinking", "tool_choice", "max_tokens", "temperature", "top_p", "top_k", "effort"} {
 		v := doc.Get(field)
-		if v.Exists() {
-			parts = append(parts, field+"="+v.Raw)
+		if !v.Exists() {
+			continue
 		}
+		raw := v.Raw
+		if field == "system" || field == "tools" {
+			raw = claudeThreadCanonicalContent(raw)
+		}
+		parts = append(parts, field+"="+raw)
 	}
 	h := sha256.Sum256([]byte(strings.Join(parts, "\n")))
 	return hex.EncodeToString(h[:])
 }
 
-// claudeReplyFingerprint computes a fingerprint of an assistant message's content.
-// The content JSON is canonicalized (sorted keys) so that reconstructed SSE
-// content matches the original upstream content byte-for-byte at the semantic level.
+// claudeReplyFingerprint computes a fingerprint of one message.
 func claudeReplyFingerprint(role, contentRaw string) string {
-	canonical := contentRaw
-	if bytes := []byte(strings.TrimSpace(contentRaw)); len(bytes) > 0 && (bytes[0] == '[' || bytes[0] == '{') {
-		var v any
-		if err := json.Unmarshal(bytes, &v); err == nil {
-			if b, err := json.Marshal(v); err == nil {
-				canonical = string(b)
-			}
-		}
-	}
-	h := sha256.Sum256([]byte(role + "\x00" + canonical))
+	h := sha256.Sum256([]byte(role + "\x00" + claudeThreadCanonicalContent(contentRaw)))
 	return hex.EncodeToString(h[:])
+}
+
+// claudeThreadCanonicalContent drops what changes between turns of one
+// conversation without changing its content: cache markers move to the newest
+// message (turning a string into a text block), and the billing block is
+// recomputed for every request.
+func claudeThreadCanonicalContent(raw string) string {
+	var value any
+	if errUnmarshal := json.Unmarshal([]byte(raw), &value); errUnmarshal != nil {
+		return raw
+	}
+	if text, ok := value.(string); ok {
+		value = []any{map[string]any{"type": "text", "text": text}}
+	}
+	if blocks, ok := value.([]any); ok {
+		kept := make([]any, 0, len(blocks))
+		for _, item := range blocks {
+			if block, isBlock := item.(map[string]any); isBlock {
+				if text, _ := block["text"].(string); strings.HasPrefix(text, "x-anthropic-billing-header") {
+					continue
+				}
+				delete(block, "cache_control")
+			}
+			kept = append(kept, item)
+		}
+		value = kept
+	}
+	canonical, errMarshal := json.Marshal(value)
+	if errMarshal != nil {
+		return raw
+	}
+	return string(canonical)
 }
 
 // claudeReplyFingerprintFromResponse extracts the assistant reply fingerprint from a non-stream response.
@@ -203,8 +282,6 @@ func claudeReplyFingerprintFromResponse(data []byte) string {
 	return claudeReplyFingerprint(role, content.Raw)
 }
 
-// claudeReplyFingerprintFromSSE extracts the assistant reply fingerprint from an SSE stream.
-
 func claudeMessageThreadEventPayload(event []byte) []byte {
 	var lines [][]byte
 	for _, line := range bytes.Split(event, []byte("\n")) {
@@ -219,6 +296,7 @@ func claudeMessageThreadEventPayload(event []byte) []byte {
 	return bytes.Join(lines, []byte("\n"))
 }
 
+// claudeReplyFingerprintFromSSE extracts the assistant reply fingerprint from an SSE stream.
 func claudeReplyFingerprintFromSSE(data []byte) string {
 	// Reconstruct content blocks.
 	type block struct {
@@ -279,16 +357,6 @@ func claudeReplyFingerprintFromSSE(data []byte) string {
 			}
 		}
 	}
-	if eventBuf.Len() > 0 {
-		payload := claudeMessageThreadEventPayload(eventBuf.Bytes())
-		if bytes.HasPrefix(payload, []byte("{")) && ojson.ValidBytes(payload) {
-			root := ojson.ParseBytes(payload)
-			if root.Get("type").String() == "content_block_start" {
-				// already handled in loop mostly; skip
-			}
-		}
-	}
-
 	// Build content array JSON.
 	var contentBlocks []map[string]any
 	seen := make(map[int]bool)
@@ -313,9 +381,6 @@ func claudeReplyFingerprintFromSSE(data []byte) string {
 		default:
 			contentBlocks = append(contentBlocks, map[string]any{"type": b.typ})
 		}
-	}
-	if len(contentBlocks) == 0 {
-		// fallback: try to find any text
 	}
 	raw, _ := json.Marshal(contentBlocks)
 	return claudeReplyFingerprint(role, string(raw))
@@ -355,6 +420,9 @@ func (e *ClaudeExecutor) prepareClaudeMessageThread(
 	if identity == "" {
 		return state
 	}
+	if e.messageThreadStore().isDisabled(identity) {
+		return state
+	}
 	session := claudeMessageThreadSessionKey(incoming, doc, doc.Bytes())
 	if session == "" {
 		return state
@@ -363,8 +431,6 @@ func (e *ClaudeExecutor) prepareClaudeMessageThread(
 	state.applied = true
 	state.identity = identity
 	state.session = session
-
-	state.originalBody = bytes.Clone(doc.Bytes())
 
 	// Look up anchor.
 	anchor, hasAnchor := e.messageThreadStore().get(identity, session, now)
@@ -439,12 +505,10 @@ func (e *ClaudeExecutor) prepareClaudeMessageThread(
 		// Set thread continue.
 		threadVal := `{"type":"continue","previous_message_id":` + jsonString(anchor.messageID) + `}`
 		_ = doc.SetRawBytes("thread", []byte(threadVal))
-		// diagnostics.previous_message_id set by existing diagnostics injection? The existing code injects diagnostics with previousMessageID from continuity, not our anchor. We override here.
 		diagVal := `{"previous_message_id":` + jsonString(anchor.messageID) + `}`
 		_ = doc.SetRawBytes("diagnostics", []byte(diagVal))
 
 		state.continued = true
-		state.anchorMessageID = anchor.messageID
 		state.messageCount = len(currentHashes) // full conversation count for new anchor later
 		state.messageHashes = currentHashes
 		state.fixedFingerprint = currentFixed
@@ -489,8 +553,6 @@ func (e *ClaudeExecutor) storeClaudeMessageThreadAnchor(state claudeMessageThrea
 	}
 	e.messageThreadStore().set(a)
 }
-
-// isAnthropicUpstreamBase is defined elsewhere; reuse.
 
 type claudeMessageThreadResendKey struct{}
 

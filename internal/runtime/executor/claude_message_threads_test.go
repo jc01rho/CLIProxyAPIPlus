@@ -191,7 +191,7 @@ func TestMT_RejectionResend(t *testing.T) {
 			return &http.Response{
 				StatusCode: http.StatusBadRequest,
 				Header:     http.Header{"Content-Type": {"application/json"}},
-				Body:       io.NopCloser(strings.NewReader(`{"error":{"message":"bad thread"}}`)),
+				Body:       io.NopCloser(strings.NewReader(`{"type":"error","error":{"type":"invalid_request_error","message":"thread is no longer usable","details":{"error_code":"thread_expired"}}}`)),
 				Request:    req,
 			}, nil
 		}
@@ -238,11 +238,51 @@ func TestMT_RejectionResend(t *testing.T) {
 	}
 }
 
-func TestMT_RejectionStatuses(t *testing.T) {
-	for status, want := range map[int]bool{400: true, 404: true, 401: false, 403: false, 429: false, 500: false} {
-		if got := claudeMessageThreadRejected(status); got != want {
-			t.Errorf("claudeMessageThreadRejected(%d) = %v, want %v", status, got, want)
-		}
+func TestMT_RejectionClassification(t *testing.T) {
+	continued := claudeMessageThreadTurnState{applied: true, continued: true, identity: "a"}
+	created := claudeMessageThreadTurnState{applied: true, identity: "a"}
+	for name, tc := range map[string]struct {
+		state  claudeMessageThreadTurnState
+		status int
+		body   string
+		want   bool
+	}{
+		"expired thread":         {continued, 404, `{"error":{"type":"not_found_error","details":{"error_code":"thread_not_found"}}}`, true},
+		"missing model":          {continued, 404, `{"error":{"type":"not_found_error","message":"model: nope"}}`, false},
+		"needs tools":            {continued, 400, `{"error":{"type":"invalid_request_error","message":"tool_choice requires tools"}}`, true},
+		"unrelated bad request":  {continued, 400, `{"error":{"type":"invalid_request_error","message":"max_tokens: too large"}}`, false},
+		"rate limit":             {continued, 429, `{"error":{"type":"rate_limit_error","details":{"error_code":"thread_x"}}}`, false},
+		"thread field refused":   {created, 400, `{"error":{"type":"invalid_request_error","message":"thread: Extra inputs are not permitted"}}`, true},
+		"create, other bad body": {created, 400, `{"error":{"type":"invalid_request_error","message":"tools.0: invalid"}}`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := NewClaudeExecutor(&config.Config{})
+			resp := &http.Response{StatusCode: tc.status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(tc.body))}
+			if got := e.claudeMessageThreadRejected(resp, tc.state); got != tc.want {
+				t.Fatalf("rejected = %v, want %v", got, tc.want)
+			}
+			if left, errRead := io.ReadAll(resp.Body); errRead != nil || string(left) != tc.body {
+				t.Fatalf("body after classification = %q, %v", left, errRead)
+			}
+			if got, want := e.messageThreadStore().isDisabled("a"), tc.want && !tc.state.continued; got != want {
+				t.Fatalf("threads disabled = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+func TestMT_FingerprintsIgnorePerRequestMarkers(t *testing.T) {
+	first := ojson.NewDoc([]byte(`{"system":[{"type":"text","text":"x-anthropic-billing-header: cch=11111;"},{"type":"text","text":"sys"}],"messages":[{"role":"user","content":[{"type":"text","text":"hi","cache_control":{"type":"ephemeral"}}]}]}`))
+	second := ojson.NewDoc([]byte(`{"system":[{"type":"text","text":"x-anthropic-billing-header: cch=22222; cc_prev_req=req_1;"},{"type":"text","text":"sys"}],"messages":[{"role":"user","content":"hi"}]}`))
+	if claudeFixedFingerprint(first) != claudeFixedFingerprint(second) {
+		t.Fatal("billing block changed the fixed fingerprint")
+	}
+	if claudeMessageHashes(first)[0] != claudeMessageHashes(second)[0] {
+		t.Fatal("cache marker changed the message fingerprint")
+	}
+	edited := ojson.NewDoc([]byte(`{"system":[{"type":"text","text":"other"}],"messages":[{"role":"user","content":"bye"}]}`))
+	if claudeFixedFingerprint(first) == claudeFixedFingerprint(edited) || claudeMessageHashes(first)[0] == claudeMessageHashes(edited)[0] {
+		t.Fatal("an edited conversation kept its fingerprint")
 	}
 }
 

@@ -43,7 +43,7 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 	cchSigning := claudeCCHSigningEnabled(apiKey, claudeCCHUpstreamAnthropic, fp.ProfileClaudeCodeCLI, url)
 
 	reporter := helps.NewExecutorUsageReporter(ctx, e, baseModel, auth)
-	refusalRetrySucceeded := false
+	refusalRetried := false
 	retriedAdaptiveThinking := false
 	defer func() {
 		if !retriedAdaptiveThinking {
@@ -388,7 +388,7 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 	}
 	helps.RecordAPIResponseMetadata(ctx, e.cfg, httpResp.StatusCode, httpResp.Header.Clone())
 	if httpResp.StatusCode < 200 || httpResp.StatusCode >= 300 {
-		if mtState.continued && !claudeMessageThreadResend(ctx) && claudeMessageThreadRejected(httpResp.StatusCode) {
+		if mtState.applied && !claudeMessageThreadResend(ctx) && e.claudeMessageThreadRejected(httpResp, mtState) {
 			_ = httpResp.Body.Close()
 			return e.Execute(context.WithValue(ctx, claudeMessageThreadResendKey{}, true), auth, retryReq, retryOpts)
 		}
@@ -450,16 +450,28 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 		return resp, wrapClaudeFastRequestError(fastRequest, httpResp.StatusCode, err)
 	}
 	var streamUsage helps.StreamUsageBuffer
-	threadMessageID := ""
+	threadMessageID, threadReplyFP := "", ""
+	// A thread continuation omits earlier context, so another model cannot serve it.
+	clientRefusalFallback := !mtState.continued && claudeCredentialUsesOAuth(auth, apiKey) &&
+		resolveClaudeRefusalFallbackMode(e.cfg) == claudeRefusalFallbackModeClient
 	if upstreamStream {
 		if errValidate := validateClaudeStreamingResponse(data); errValidate != nil {
 			helps.RecordAPIResponseError(ctx, e.cfg, errValidate)
 			return resp, wrapClaudeFastRequestError(fastRequest, httpResp.StatusCode, errValidate)
 		}
 		threadMessageID = claudeMessageIDFromSSE(data)
+		if mtState.applied {
+			threadReplyFP = claudeReplyFingerprintFromSSE(data)
+		}
 		if msgID := threadMessageID; msgID != "" {
 			commitClaudeContinuity(diagnosticsState, msgID, helps.HeaderValueCaseInsensitive(httpResp.Header, "request-id"))
 			e.rememberClaudeOAuthToolAliases(body, oauthToolNamesReverseMap, msgID)
+		}
+		if clientRefusalFallback && isClaudeRefusalResponse(data) {
+			if reply, ok := e.retryClaudeRefusal(ctx, auth, httpClient, httpReq, bodyForUpstream, data, baseModel, true); ok {
+				data, refusalRetried = reply, true
+				e.rememberClaudeOAuthToolAliases(body, oauthToolNamesReverseMap, claudeMessageIDFromSSE(data))
+			}
 		}
 		lines := bytes.Split(data, []byte("\n"))
 		var eventBuf bytes.Buffer
@@ -490,104 +502,6 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 			streamUsage.ObserveClaudeSSEEvent(eventBuf.Bytes())
 			eventBuf.Reset()
 		}
-		joinedStreamData := bytes.Join(lines, []byte("\n"))
-		data = joinedStreamData
-		if upstreamStreamErr != nil && clienterror.IsClaudePolicyRefusalError(upstreamStreamErr) {
-			mode := resolveClaudeRefusalFallbackMode(e.cfg)
-			oauth := claudeCredentialUsesOAuth(auth, apiKey)
-			if mode == claudeRefusalFallbackModeClient && oauth {
-				streamUsage.PublishFailure(ctx, reporter, upstreamStreamErr)
-				srcModel := ojson.GetBytesNoCopy(bodyForUpstream, "model").String()
-				if srcModel == "" {
-					srcModel = baseModel
-				}
-				category := refusalCategoryFromData(data)
-				route := claudeRefusalFallbackRoute(srcModel, category)
-				credit := refusalCreditFromData(data)
-				prefill := refusalHasPrefillClaim(data)
-				hadContent := refusalHadForwardedContent(data)
-				hadToolUse := refusalHadForwardedToolUse(data)
-				inputTokens := measuredRefusalInputTokensFromBytes(data)
-				canRetry := true
-				if hadToolUse {
-					canRetry = false
-				}
-				if hadContent && !(credit != "" && prefill) {
-					canRetry = false
-				}
-				tried := map[string]bool{}
-				phase := "unchanged"
-				retried := false
-				if canRetry && route != nil && inputTokens >= 0 {
-					for {
-						selModel := ""
-						selMax := -1
-						found := false
-						for _, m := range route {
-							if tried[m] {
-								continue
-							}
-							mt := fitRefusalFallbackMaxTokens(m, bodyForUpstream, inputTokens)
-							if mt >= 0 {
-								selModel = m
-								selMax = mt
-								found = true
-								break
-							}
-						}
-						if !found {
-							if phase == "unchanged" && hasRefusalEffortMarkers(bodyForUpstream) {
-								phase = "folded"
-								continue
-							}
-							break
-						}
-						fold := phase == "folded"
-						retryCredit := credit
-						if fold {
-							retryCredit = ""
-						}
-						retryBody := buildClaudeRefusalRetryBody(bodyForUpstream, selModel, selMax, retryCredit, fold, srcModel)
-						retryReq := httpReq.Clone(httpReq.Context())
-						retryReq.Body = io.NopCloser(bytes.NewReader(retryBody))
-						retryReq.ContentLength = int64(len(retryBody))
-						retryReq.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(retryBody)), nil }
-						retryResp, retryErr := doClaudeUpstreamRequestWithBody(ctx, e.cfg, auth, oauth, httpClient, retryReq, retryBody)
-						if retryErr != nil {
-							tried[selModel] = true
-							continue
-						}
-						dec, decErr := decodeResponseBody(retryResp.Body, claudeResponseContentEncoding(retryResp.Header))
-						if decErr != nil {
-							_ = retryResp.Body.Close()
-							tried[selModel] = true
-							continue
-						}
-						rb, readErr := io.ReadAll(dec)
-						_ = dec.Close()
-						if readErr != nil || retryResp.StatusCode < 200 || retryResp.StatusCode >= 300 {
-							tried[selModel] = true
-							continue
-						}
-						if isClaudeRefusalResponse(rb) {
-							tried[selModel] = true
-							continue
-						}
-						data = rb
-						upstreamStreamErr = nil
-						retried = true
-						refusalRetrySucceeded = true
-						reporter.Publish(ctx, helps.ParseClaudeUsage(rb))
-						break
-					}
-				}
-				if !retried {
-					data = []byte(redactClaudeRefusalCreditSSEBlob(data))
-				}
-			} else if upstreamStreamErr != nil && clienterror.IsClaudePolicyRefusalError(upstreamStreamErr) && resolveClaudeRefusalFallbackMode(e.cfg) == claudeRefusalFallbackModeOff {
-				data = []byte(redactClaudeRefusalCreditSSEBlob(data))
-			}
-		}
 		if upstreamStreamErr != nil {
 			upstreamStreamErr = wrapClaudeFastRequestError(fastRequest, httpResp.StatusCode, upstreamStreamErr)
 			helps.RecordAPIResponseError(ctx, e.cfg, upstreamStreamErr)
@@ -598,8 +512,17 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 	} else {
 		messageID := claudeMessageIDFromResponse(data)
 		threadMessageID = messageID
+		if mtState.applied {
+			threadReplyFP = claudeReplyFingerprintFromResponse(data)
+		}
 		commitClaudeContinuity(diagnosticsState, messageID, helps.HeaderValueCaseInsensitive(httpResp.Header, "request-id"))
 		e.rememberClaudeOAuthToolAliases(body, oauthToolNamesReverseMap, messageID)
+		if clientRefusalFallback && isClaudeRefusalResponse(data) {
+			if reply, ok := e.retryClaudeRefusal(ctx, auth, httpClient, httpReq, bodyForUpstream, data, baseModel, false); ok {
+				data, refusalRetried = reply, true
+				e.rememberClaudeOAuthToolAliases(body, oauthToolNamesReverseMap, claudeMessageIDFromResponse(data))
+			}
+		}
 		reporter.ObserveResponseModel(data)
 		var errRestore error
 		data, errRestore = restoreClaudeOAuthToolNamesFromResponse(data, claudeToolPrefix, auth.ToolPrefixDisabled(), oauthToolNamesReverseMap)
@@ -608,118 +531,15 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 			helps.RecordAPIResponseError(ctx, e.cfg, errRestore)
 			return resp, wrapClaudeFastRequestError(fastRequest, httpResp.StatusCode, errRestore)
 		}
-		mode := resolveClaudeRefusalFallbackMode(e.cfg)
-		oauth := claudeCredentialUsesOAuth(auth, apiKey)
 		if refusalMsg, blocked := clienterror.ClaudePolicyRefusalMessage(data); blocked {
-			if mode == claudeRefusalFallbackModeClient && oauth {
-				reporter.PublishFailureWithDetail(ctx, helps.ParseClaudeUsage(data), wrapClaudeFastRequestError(fastRequest, httpResp.StatusCode, statusErr{code: http.StatusBadRequest, msg: refusalMsg}))
-				srcModel := ojson.GetBytesNoCopy(bodyForUpstream, "model").String()
-				if srcModel == "" {
-					srcModel = baseModel
-				}
-				category := refusalCategoryFromData(data)
-				route := claudeRefusalFallbackRoute(srcModel, category)
-				credit := refusalCreditFromData(data)
-				prefill := refusalHasPrefillClaim(data)
-				hadContent := refusalHadForwardedContent(data)
-				hadToolUse := refusalHadForwardedToolUse(data)
-				inputTokens := measuredRefusalInputTokensFromBytes(data)
-				canRetry := true
-				if hadToolUse {
-					canRetry = false
-				}
-				if hadContent && !(credit != "" && prefill) {
-					canRetry = false
-				}
-				tried := map[string]bool{}
-				phase := "unchanged"
-				retried := false
-				if canRetry && route != nil && inputTokens >= 0 {
-					for {
-						selModel := ""
-						selMax := -1
-						found := false
-						for _, m := range route {
-							if tried[m] {
-								continue
-							}
-							mt := fitRefusalFallbackMaxTokens(m, bodyForUpstream, inputTokens)
-							if mt >= 0 {
-								selModel = m
-								selMax = mt
-								found = true
-								break
-							}
-						}
-						if !found {
-							if phase == "unchanged" && hasRefusalEffortMarkers(bodyForUpstream) {
-								phase = "folded"
-								continue
-							}
-							break
-						}
-						fold := phase == "folded"
-						retryCredit := credit
-						if fold {
-							retryCredit = ""
-						}
-						retryBody := buildClaudeRefusalRetryBody(bodyForUpstream, selModel, selMax, retryCredit, fold, srcModel)
-						retryReq := httpReq.Clone(httpReq.Context())
-						retryReq.Body = io.NopCloser(bytes.NewReader(retryBody))
-						retryReq.ContentLength = int64(len(retryBody))
-						retryReq.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(retryBody)), nil }
-						retryResp, retryErr := doClaudeUpstreamRequestWithBody(ctx, e.cfg, auth, oauth, httpClient, retryReq, retryBody)
-						if retryErr != nil {
-							tried[selModel] = true
-							continue
-						}
-						dec, decErr := decodeResponseBody(retryResp.Body, claudeResponseContentEncoding(retryResp.Header))
-						if decErr != nil {
-							_ = retryResp.Body.Close()
-							tried[selModel] = true
-							continue
-						}
-						rb, readErr := io.ReadAll(dec)
-						_ = dec.Close()
-						if readErr != nil || retryResp.StatusCode < 200 || retryResp.StatusCode >= 300 {
-							tried[selModel] = true
-							continue
-						}
-						if isClaudeRefusalResponse(rb) {
-							tried[selModel] = true
-							continue
-						}
-						// success: replace data and metadata
-						data = rb
-						retried = true
-						break
-					}
-				}
-				if !retried {
-					data = []byte(redactClaudeRefusalCredit(data))
-					errRefusal := wrapClaudeFastRequestError(fastRequest, httpResp.StatusCode, statusErr{code: http.StatusBadRequest, msg: refusalMsg})
-					helps.RecordAPIResponseError(ctx, e.cfg, errRefusal)
-					return resp, errRefusal
-				}
-			} else {
-				if mode == claudeRefusalFallbackModeOff {
-					data = []byte(redactClaudeRefusalCredit(data))
-				}
-				errRefusal := wrapClaudeFastRequestError(fastRequest, httpResp.StatusCode, statusErr{code: http.StatusBadRequest, msg: refusalMsg})
-				helps.RecordAPIResponseError(ctx, e.cfg, errRefusal)
-				reporter.PublishFailureWithDetail(ctx, helps.ParseClaudeUsage(data), errRefusal)
-				return resp, errRefusal
-			}
+			errRefusal := wrapClaudeFastRequestError(fastRequest, httpResp.StatusCode, statusErr{code: http.StatusBadRequest, msg: refusalMsg})
+			helps.RecordAPIResponseError(ctx, e.cfg, errRefusal)
+			reporter.PublishFailureWithDetail(ctx, helps.ParseClaudeUsage(data), errRefusal)
+			return resp, errRefusal
 		}
 	}
-	if mtState.applied && mtState.enabled && threadMessageID != "" {
-		var replyFP string
-		if upstreamStream {
-			replyFP = claudeReplyFingerprintFromSSE(data)
-		} else {
-			replyFP = claudeReplyFingerprintFromResponse(data)
-		}
-		e.storeClaudeMessageThreadAnchor(mtState, threadMessageID, replyFP, time.Now())
+	if mtState.applied && mtState.enabled && threadMessageID != "" && !refusalRetried {
+		e.storeClaudeMessageThreadAnchor(mtState, threadMessageID, threadReplyFP, time.Now())
 	}
 	advisorState.RecordAccepted()
 	if upstreamStream {
@@ -729,7 +549,9 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 	}
 	data = e.restoreResponseModel(data, req.Model)
 	helps.RecordClaudeWebSearchResultsContext(ctx, webSearchSessionKey, data, webSearchTTL, webSearchLimit)
-	cacheClaudeThinkingReplayResponse(ctx, replayScope, data)
+	if !refusalRetried {
+		cacheClaudeThinkingReplayResponse(ctx, replayScope, data)
+	}
 	var param any
 	out := sdktranslator.TranslateNonStream(
 		ctx,
@@ -745,9 +567,7 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 		return cliproxyexecutor.Response{}, statusErr{code: http.StatusBadGateway, msg: helps.ApplyPatchUpstreamErrorMessage}
 	}
 	if upstreamStream {
-		if !refusalRetrySucceeded {
-			streamUsage.Publish(ctx, reporter)
-		}
+		streamUsage.Publish(ctx, reporter)
 	} else {
 		reporter.Publish(ctx, helps.ParseClaudeUsage(data))
 	}

@@ -11,11 +11,11 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
-	"github.com/tidwall/gjson"
 )
 
 type refusalTestServer struct {
@@ -65,7 +65,7 @@ func makeRefusalServer(t *testing.T, s *refusalTestServer) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		model := gjson.GetBytes(body, "model").String()
+		model := ojson.GetBytes(body, "model").String()
 		s.record(model)
 		if cat, ok := s.refuseModels[model]; ok {
 			if s.streamSuccess {
@@ -111,7 +111,7 @@ func TestClaudeRefusalFallbackNonStreamRetriesToTarget(t *testing.T) {
 	if errExecute != nil {
 		t.Fatalf("execute error: %v", errExecute)
 	}
-	if got := gjson.GetBytes(resp.Payload, "content.0.text").String(); got != "ok" {
+	if got := ojson.GetBytes(resp.Payload, "content.0.text").String(); got != "ok" {
 		t.Fatalf("response text = %q, payload=%s", got, resp.Payload)
 	}
 	want := []string{"claude-opus-5-5", "claude-opus-4-8"}
@@ -222,7 +222,7 @@ func TestClaudeRefusalFallbackStreamRetriesToTarget(t *testing.T) {
 	if errExecute != nil {
 		t.Fatalf("execute error: %v", errExecute)
 	}
-	if !bytes.Contains(resp.Payload, []byte(`ok`)) {
+	if ojson.GetBytes(resp.Payload, "choices.0.message.content").String() != "ok" {
 		t.Fatalf("retry stream should contain ok text, payload=%s", resp.Payload)
 	}
 	want := []string{"claude-opus-5-5", "claude-opus-4-8"}
@@ -252,7 +252,7 @@ func TestClaudeRefusalFallbackRedactsCreditToken(t *testing.T) {
 	s := &refusalTestServer{refuseModels: map[string]string{"claude-opus-5-5": "cryptanalysis", "claude-opus-5": "cryptanalysis"}}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		model := gjson.GetBytes(body, "model").String()
+		model := ojson.GetBytes(body, "model").String()
 		s.record(model)
 		w.Header().Set("Content-Type", "application/json")
 		if model == "claude-opus-5-5" {
