@@ -1832,3 +1832,11 @@ plugins:
 #   max-tokens: 25
 #   jitter: "60s"              # max random delay between accounts
 
+# Spend Claude / Codex usage-limit reset credits shortly before they expire.
+# Spending a credit cannot be undone. Both default to off. Hot-reloadable.
+# A Claude grant that may only be used at the usage limit is left alone until then.
+# reset-credit-auto-use:
+#   claude: false
+#   codex: false
+#   before-expiry: "30m"       # default 30m, minimum 5m
+

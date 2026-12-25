@@ -18,6 +18,7 @@ import (
 	sdkAuth "github.com/router-for-me/CLIProxyAPI/v8/sdk/auth"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/claudewarmup"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/resetcredit"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
@@ -255,6 +256,12 @@ func (s *Service) Run(ctx context.Context) error {
 					return current.ClaudeWarmup
 				}
 				return internalconfig.ClaudeWarmupConfig{}
+			}).Start(ctx)
+			resetcredit.NewScheduler(s.coreManager, func() internalconfig.ResetCreditAutoUseConfig {
+				if current := s.currentConfig(); current != nil {
+					return current.ResetCreditAutoUse
+				}
+				return internalconfig.ResetCreditAutoUseConfig{}
 			}).Start(ctx)
 		}
 	}
