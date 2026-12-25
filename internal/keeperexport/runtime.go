@@ -107,14 +107,9 @@ func (r *Runtime) HandleUsage(ctx context.Context, record coreusage.Record) {
 	}
 	r.mu.RLock()
 	if !r.enabled || r.outbox == nil {
-		applyFailed := r.lastApplyErr != nil
+		// Nothing to deliver: the exporter is switched off, or a failed apply
+		// is already reported through lastApplyErr.
 		r.mu.RUnlock()
-		if applyFailed {
-			return
-		}
-		// A usage event arriving while the runtime is disabled is a real drop
-		// and must be observable through the sanitized status seam.
-		r.recordUsageError(protocolError("invalid_field"))
 		return
 	}
 	outbox := r.outbox
@@ -341,16 +336,20 @@ func (r *Runtime) recordApplyError(cfg config.UsageExportConfig, err error) {
 
 // recordUsageError classifies a HandleUsage failure and atomically stores a
 // sanitized StatusError so the runtime status seam can surface silent drops
-// without leaking raw request material or outbox internals.
+// without leaking raw request material or outbox internals. An event that fails
+// after the exporter was switched off is ignored.
 func (r *Runtime) recordUsageError(stable *Error) {
 	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.enabled {
+		return
+	}
 	r.lastUsageErr = &StatusError{
 		Code:      stable.Code,
 		Message:   stable.Message,
 		Retryable: stable.Retryable,
 		At:        formatTimestamp(time.Now()),
 	}
-	r.mu.Unlock()
 }
 
 // clearUsageError nilies any previously observed usage-side failure. Called
