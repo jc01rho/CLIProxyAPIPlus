@@ -2,6 +2,7 @@ package claude
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"strings"
@@ -35,6 +36,16 @@ func GenerateDeviceIDPool() ([]string, error) {
 		deviceIDs = append(deviceIDs, deviceID)
 	}
 	return deviceIDs, nil
+}
+
+// GenerateAccountDeviceID derives the one device ID shared by every credential of an account.
+func GenerateAccountDeviceID(accountUUID string) (string, bool) {
+	accountUUID = strings.ToLower(strings.TrimSpace(accountUUID))
+	if accountUUID == "" {
+		return "", false
+	}
+	sum := sha256.Sum256([]byte("cpa-claude-device|" + accountUUID))
+	return hex.EncodeToString(sum[:]), true
 }
 
 func generateDeviceID() (string, error) {
@@ -659,6 +670,14 @@ func ensureDeviceIDPoolLocked(metadata map[string]any) ([]string, bool, error) {
 	seen := make(map[string]struct{}, ClaudeDevicePoolSize)
 	for _, deviceID := range deviceIDs {
 		seen[deviceID] = struct{}{}
+	}
+	if len(deviceIDs) == 0 {
+		if accountUUID, ok := metadata["account_uuid"].(string); ok {
+			if derived, hasDerived := GenerateAccountDeviceID(accountUUID); hasDerived {
+				deviceIDs = append(deviceIDs, derived)
+				changed = true
+			}
+		}
 	}
 	for len(deviceIDs) < ClaudeDevicePoolSize {
 		deviceID, errDeviceID := generateDeviceID()
