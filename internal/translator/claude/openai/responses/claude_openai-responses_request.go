@@ -1751,12 +1751,10 @@ func applyResponsesToolResultContentDoc(toolResultDoc *ojson.Doc, output ojson.R
 // claudeMessageInvariantProblems reports shapes Anthropic rejects. It only
 // describes; repairClaudeToolPairing already fixes the cases it knows about,
 // so anything reported here is a new history shape worth investigating from
-// the proxy log instead of from an upstream 400.
+// the proxy log instead of from an upstream 400. A conversation that opens with
+// an assistant turn is accepted upstream and is deliberately not reported.
 func claudeMessageInvariantProblems(messages [][]byte) []string {
 	var problems []string
-	if len(messages) > 0 && ojson.GetBytesNoCopy(messages[0], "role").String() != "user" {
-		problems = append(problems, "first message is not user")
-	}
 	for i, msg := range messages {
 		role := ojson.GetBytesNoCopy(msg, "role").String()
 		content := ojson.GetBytesNoCopy(msg, "content")
