@@ -1113,12 +1113,13 @@ func TestClaudeMessageInvariantProblems(t *testing.T) {
 			t.Fatalf("expected a problem containing %q, got %v", fragment, got)
 		}
 	}
-	firstNotUser := [][]byte{
+	// Anthropic accepts a conversation that opens with an assistant turn.
+	assistantFirst := [][]byte{
 		msg(`{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"exec","input":{}}]}`),
+		msg(`{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}`),
 	}
-	got = claudeMessageInvariantProblems(firstNotUser)
-	if len(got) == 0 || !strings.Contains(got[0], "first message is not user") {
-		t.Fatalf("expected first-message problem, got %v", got)
+	if got := claudeMessageInvariantProblems(assistantFirst); len(got) != 0 {
+		t.Fatalf("assistant-first history reported problems: %v", got)
 	}
 }
 
@@ -4254,5 +4255,33 @@ func TestConvertOpenAIResponsesRequestToClaude_CustomGrammarToolPreservesFormatI
 	plain := ojson.GetBytesNoCopy(out, "tools.1")
 	if got := plain.Get("description").String(); got != "Plain custom tool." {
 		t.Errorf("claude plain custom description = %q, want %q", got, "Plain custom tool.")
+	}
+}
+
+// A client can replay a history whose opening user turn is gone, so the input
+// starts with tool calls. Anthropic accepts an assistant-first conversation, so
+// it must pass through unchanged and must not be reported as a violation.
+func TestConvertOpenAIResponsesRequestToClaude_AssistantFirstHistoryIsNotAViolation(t *testing.T) {
+	raw := []byte(`{
+		"model":"claude-test",
+		"input":[
+			{"role":"developer","content":"Be terse."},
+			{"type":"function_call","call_id":"call_1","name":"lookup","arguments":"{}"},
+			{"type":"function_call_output","call_id":"call_1","output":"ok"},
+			{"role":"user","content":[{"type":"input_text","text":"continue"}]}
+		]
+	}`)
+
+	out, _ := ConvertOpenAIResponsesRequestToClaude("claude-test", raw, false)
+	var messages [][]byte
+	for _, message := range ojson.GetBytesNoCopy(out, "messages").Array() {
+		messages = append(messages, []byte(message.Raw))
+	}
+
+	if len(messages) == 0 || ojson.GetBytesNoCopy(messages[0], "role").String() != "assistant" {
+		t.Fatalf("expected the history to stay assistant-first. Output: %s", out)
+	}
+	if problems := claudeMessageInvariantProblems(messages); len(problems) > 0 {
+		t.Fatalf("problems = %v, want none. Output: %s", problems, out)
 	}
 }
