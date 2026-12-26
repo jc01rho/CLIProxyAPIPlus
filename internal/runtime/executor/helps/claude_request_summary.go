@@ -292,6 +292,11 @@ func (s *ClaudeRequestBodySummary) HasOutputConfigTiming() bool {
 	return s.outputConfig.Get("timing").Exists()
 }
 
+// OutputFormatType returns output_config.format.type.
+func (s *ClaudeRequestBodySummary) OutputFormatType() string {
+	return s.outputConfig.Get("format.type").String()
+}
+
 func (s *ClaudeRequestBodySummary) HasEvictOnComplete() bool {
 	if !s.hasEvictChecked {
 		s.hasEvictChecked = true

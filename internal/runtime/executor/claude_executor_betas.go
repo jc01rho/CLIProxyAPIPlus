@@ -4,7 +4,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 )
 
@@ -88,6 +87,10 @@ var claudePersonaBodyBetas = []string{
 // callerOrder lists the caller's betas in the order they were sent.
 func claudePersonaBetas(body []byte, callerOrder []string, oauthToken bool) string {
 	summary := helps.ParseClaudeRequestBodySummary(body)
+	return claudePersonaBetasFromSummary(&summary, callerOrder, oauthToken)
+}
+
+func claudePersonaBetasFromSummary(summary *helps.ClaudeRequestBodySummary, callerOrder []string, oauthToken bool) string {
 	model := summary.Model()
 	auxiliary := summary.IsProbeOrHelper()
 	baseline := claudePersonaMainBetas
@@ -132,14 +135,14 @@ func claudePersonaBetas(body []byte, callerOrder []string, oauthToken bool) stri
 	if summary.HasThinkingBlockBinding() {
 		add(claudeThinkingBindingBeta)
 	}
-	if ojson.GetBytesNoCopy(body, "output_config.format.type").String() == "json_schema" {
+	if summary.OutputFormatType() == "json_schema" {
 		index := slices.Index(betas, claudeCacheDiagnosisBeta)
 		if index < 0 {
 			index = len(betas)
 		}
 		betas = slices.Insert(betas, index, claudeStructuredOutputsBeta)
 	}
-	if fallback := claudePersonaFallbackBeta(model, &summary); fallback != "" {
+	if fallback := claudePersonaFallbackBeta(model, summary); fallback != "" {
 		if index := slices.Index(betas, claudeEffortBeta); index >= 0 {
 			betas = slices.Insert(betas, index+1, fallback)
 		} else {
@@ -147,7 +150,7 @@ func claudePersonaBetas(body []byte, callerOrder []string, oauthToken bool) stri
 		}
 	}
 	for _, beta := range claudePersonaBodyBetas {
-		if claudePersonaBodyNeedsBeta(beta, &summary, oauthToken) {
+		if claudePersonaBodyNeedsBeta(beta, summary, oauthToken) {
 			add(beta)
 		}
 	}

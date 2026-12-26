@@ -337,7 +337,7 @@ func plausibleClaudeRuntimeVersion(candidate, baseline string) bool {
 	return candVer.Compare(baseVer) >= 0
 }
 
-func meetsClaudeDeviceProfileBaseline(candidate, baseline ClaudeDeviceProfile, cfg *config.Config) bool {
+func meetsClaudeDeviceProfileBaseline(candidate, baseline ClaudeDeviceProfile) bool {
 	if candidate.UserAgent == "" || !candidate.hasVersion {
 		return false
 	}
@@ -348,7 +348,11 @@ func meetsClaudeDeviceProfileBaseline(candidate, baseline ClaudeDeviceProfile, c
 	// CLI patch and stainless runtime independently of our cloak fingerprint
 	// (2.1.280 / v24.3.0). Matching major.minor + package keeps those clients
 	// on pass-through; a different line or package is rewritten to baseline.
-	return plausibleClaudeCLIVersion(candidate.version, baseline.version, cfg) &&
+	// The compared version is the baseline's own: compatibility and configured
+	// minimums only admit a client, they never let it keep an older profile.
+	return candidate.version.major == baseline.version.major &&
+		candidate.version.minor == baseline.version.minor &&
+		candidate.version.patch >= baseline.version.patch &&
 		candidate.PackageVersion == baseline.PackageVersion
 }
 
@@ -376,7 +380,7 @@ func plausibleClaudeDeviceProfileBaseline(candidate, baseline ClaudeDeviceProfil
 		return false
 	}
 	entrypoint, _ := parseClaudeCodeUserAgentDetails(candidate.UserAgent)
-	if entrypoint != "cli" && !meetsClaudeDeviceProfileBaseline(candidate, baseline, cfg) {
+	if entrypoint != "cli" && !meetsClaudeDeviceProfileBaseline(candidate, baseline) {
 		return false
 	}
 	return plausibleClaudeCLIVersion(candidate.version, baseline.version, cfg) &&
@@ -394,7 +398,7 @@ func pinClaudeDeviceProfilePlatform(profile, baseline ClaudeDeviceProfile) Claud
 // and replaces any software tuple that is not on the measured 2.1 line + package.
 func normalizeClaudeDeviceProfile(profile, baseline, floor ClaudeDeviceProfile) ClaudeDeviceProfile {
 	profile = pinClaudeDeviceProfilePlatform(profile, baseline)
-	if !meetsClaudeDeviceProfileBaseline(profile, floor, nil) && !meetsClaudeDeviceProfileBaseline(profile, baseline, nil) {
+	if !meetsClaudeDeviceProfileBaseline(profile, floor) && !meetsClaudeDeviceProfileBaseline(profile, baseline) {
 		baselineUA, validBaselineUA := parseClaudeCodeUserAgent(baseline.UserAgent)
 		profileUA, validProfileUA := parseClaudeCodeUserAgent(profile.UserAgent)
 		if validBaselineUA && validProfileUA {
@@ -403,7 +407,7 @@ func normalizeClaudeDeviceProfile(profile, baseline, floor ClaudeDeviceProfile) 
 				userAgent = ClaudeUserAgentWithEntrypoint(userAgent, profileUA.entrypoint)
 			}
 			if profileUA.agentSDKVersion != "" && baselineUA.agentSDKVersion == "" {
-				userAgent = strings.TrimSuffix(userAgent, ")") + ",agent-sdk/" + profileUA.agentSDKVersion + ")"
+				userAgent = strings.TrimSuffix(userAgent, ")") + ", agent-sdk/" + profileUA.agentSDKVersion + ")"
 			}
 			profile.UserAgent = userAgent
 		} else {
@@ -415,6 +419,21 @@ func normalizeClaudeDeviceProfile(profile, baseline, floor ClaudeDeviceProfile) 
 		profile.hasVersion = baseline.hasVersion
 	}
 	return profile
+}
+
+// admitClaudeDeviceProfile decides whether a client profile may be stabilized and
+// returns it normalized. A client that only passes through a compatibility or
+// configured minimum is pinned to the baseline; one at or above the baseline or
+// the native floor keeps its own version, unless min-native-version excludes it.
+func admitClaudeDeviceProfile(candidate, baseline, floor ClaudeDeviceProfile, cfg *config.Config) (ClaudeDeviceProfile, bool) {
+	admitted := plausibleClaudeDeviceProfileBaseline(candidate, baseline, cfg) ||
+		plausibleClaudeDeviceProfileBaseline(candidate, floor, cfg) ||
+		((meetsClaudeDeviceProfileBaseline(candidate, floor) || meetsClaudeDeviceProfileBaseline(candidate, baseline)) &&
+			plausibleClaudeCLIVersion(candidate.version, floor.version, cfg))
+	if !admitted {
+		return ClaudeDeviceProfile{}, false
+	}
+	return normalizeClaudeDeviceProfile(candidate, baseline, floor), true
 }
 
 func extractClaudeDeviceProfile(headers http.Header, baseline ClaudeDeviceProfile) (ClaudeDeviceProfile, bool) {
@@ -554,17 +573,10 @@ func resolveClaudeDeviceProfileLocal(auth *cliproxyauth.Auth, apiKey string, hea
 	now := time.Now()
 	baseline := defaultClaudeDeviceProfile(cfg)
 	floor := nativeClaudeDetectionProfile(cfg)
-	candidate, hasCandidate := extractClaudeDeviceProfile(headers, baseline)
-	scopeProfile := ClaudeDeviceProfile{}
+	scopeProfile, hasCandidate := extractClaudeDeviceProfile(headers, baseline)
+	candidate := ClaudeDeviceProfile{}
 	if hasCandidate {
-		scopeProfile = candidate
-		candidate = pinClaudeDeviceProfilePlatform(candidate, baseline)
-		if plausibleClaudeDeviceProfileBaseline(candidate, baseline, cfg) || meetsClaudeDeviceProfileBaseline(candidate, floor, cfg) {
-			candidate = normalizeClaudeDeviceProfile(candidate, baseline, floor)
-		}
-	}
-	if hasCandidate && !meetsClaudeDeviceProfileBaseline(candidate, floor, cfg) && !meetsClaudeDeviceProfileBaseline(candidate, baseline, cfg) {
-		hasCandidate = false
+		candidate, hasCandidate = admitClaudeDeviceProfile(scopeProfile, baseline, floor, cfg)
 	}
 	cacheKey := claudeDeviceProfileCacheKey(auth, apiKey, scopeProfile, cfg)
 
@@ -618,17 +630,10 @@ func resolveClaudeDeviceProfileLocal(auth *cliproxyauth.Auth, apiKey string, hea
 func resolveClaudeDeviceProfileHome(ctx context.Context, client claudeDeviceProfileKVClient, auth *cliproxyauth.Auth, apiKey string, headers http.Header, cfg *config.Config) (ClaudeDeviceProfile, error) {
 	baseline := defaultClaudeDeviceProfile(cfg)
 	floor := nativeClaudeDetectionProfile(cfg)
-	candidate, hasCandidate := extractClaudeDeviceProfile(headers, baseline)
-	scopeProfile := ClaudeDeviceProfile{}
+	scopeProfile, hasCandidate := extractClaudeDeviceProfile(headers, baseline)
+	candidate := ClaudeDeviceProfile{}
 	if hasCandidate {
-		scopeProfile = candidate
-		candidate = pinClaudeDeviceProfilePlatform(candidate, baseline)
-		if plausibleClaudeDeviceProfileBaseline(candidate, baseline, cfg) || meetsClaudeDeviceProfileBaseline(candidate, floor, cfg) {
-			candidate = normalizeClaudeDeviceProfile(candidate, baseline, floor)
-		}
-	}
-	if hasCandidate && !meetsClaudeDeviceProfileBaseline(candidate, floor, cfg) && !meetsClaudeDeviceProfileBaseline(candidate, baseline, cfg) {
-		hasCandidate = false
+		candidate, hasCandidate = admitClaudeDeviceProfile(scopeProfile, baseline, floor, cfg)
 	}
 
 	valueKey := claudeDeviceProfileKVKey(auth, apiKey, scopeProfile, cfg)

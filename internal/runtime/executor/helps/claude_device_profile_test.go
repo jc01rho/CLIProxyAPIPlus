@@ -611,20 +611,24 @@ func TestClaudeMinNativeVersion(t *testing.T) {
 
 func TestClaudeMinNativeVersionStabilizedProfile(t *testing.T) {
 	for _, tc := range []struct {
-		minimum, client, wantVersion, wantSDK string
+		baseline, minimum, client, want string
 	}{
 		// A client admitted only by min-native-version below the configured
 		// baseline is pinned to the baseline; a client at or above the baseline
 		// keeps its own measured profile in the fork (native floor passthrough).
-		{"2.1.345", "2.1.345", "2.1.352", "0.3.220"},
-		{"2.1.345", "2.1.344", "2.1.352", ""},
-		{"2.1.353", "2.1.353", "2.1.353", "0.3.220"},
-		{"2.1.353", "2.1.352", "2.1.352", ""},
+		{"2.1.352", "2.1.345", "2.1.345", "claude-cli/2.1.352 (external, cli, agent-sdk/0.3.220)"},
+		{"2.1.352", "2.1.345", "2.1.344", "claude-cli/2.1.352 (external, cli)"},
+		{"2.1.352", "2.1.353", "2.1.353", "claude-cli/2.1.353 (external, cli, agent-sdk/0.3.220)"},
+		{"2.1.352", "2.1.353", "2.1.352", "claude-cli/2.1.352 (external, cli)"},
+		// The built-in 2.1.321 compatibility minimum admits, it does not unpin.
+		{"2.1.351", "", "2.1.331", "claude-cli/2.1.351 (external, cli, agent-sdk/0.3.220)"},
+		{"2.1.354", "", "2.1.331", "claude-cli/2.1.354 (external, cli, agent-sdk/0.3.220)"},
+		{"2.1.354", "2.1.345", "2.1.350", "claude-cli/2.1.354 (external, cli, agent-sdk/0.3.220)"},
 	} {
 		cfg, err := config.ParseConfigBytes([]byte(`upstream:
   claude:
     header-defaults:
-      user-agent: "claude-cli/2.1.352 (external, cli)"
+      user-agent: "claude-cli/` + tc.baseline + ` (external, cli)"
       min-native-version: "` + tc.minimum + `"
       stabilize-device-profile: true
 `))
@@ -632,7 +636,7 @@ func TestClaudeMinNativeVersionStabilizedProfile(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, mode := range []string{"local", "home"} {
-			t.Run(mode+"/"+tc.client, func(t *testing.T) {
+			t.Run(mode+"/"+tc.baseline+"/"+tc.minimum+"/"+tc.client, func(t *testing.T) {
 				ResetClaudeDeviceProfileCache()
 				t.Cleanup(ResetClaudeDeviceProfileCache)
 				useFakeClaudeDeviceProfileKVClient(t, newFakeClaudeDeviceProfileKVClient(), mode == "home", nil)
@@ -641,9 +645,8 @@ func TestClaudeMinNativeVersionStabilizedProfile(t *testing.T) {
 				if errResolve != nil {
 					t.Fatal(errResolve)
 				}
-				_, sdk := parseClaudeCodeUserAgentDetails(profile.UserAgent)
-				if profile.Version() != tc.wantVersion || sdk != tc.wantSDK {
-					t.Fatalf("profile = %q, want version %s with agent-sdk %q", profile.UserAgent, tc.wantVersion, tc.wantSDK)
+				if profile.UserAgent != tc.want {
+					t.Fatalf("profile = %q, want %q", profile.UserAgent, tc.want)
 				}
 			})
 		}

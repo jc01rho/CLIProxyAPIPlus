@@ -731,8 +731,9 @@ upstream:
     # Shared Claude CLI fingerprint defaults. Update only after measuring a new Claude Code release.
     # Unconfirmed clients use this CLI baseline. Verified native Claude Code CLI, sdk-cli,
     # sdk-ts, and VSCode requests preserve their measured entrypoint for patches in the baseline's
-    # major/minor line at or above min-native-version. The default minimum is the baseline itself,
-    # except that 2.1.351 and 2.1.354 retain the 2.1.321 minimum for compatibility. Older clients
+    # major/minor line at or above min-native-version. Without a user-agent below, the
+    # default minimum is 2.1.280. With one, it is that version, except that 2.1.351 and 2.1.354
+    # retain the 2.1.321 minimum for compatibility. Older clients
     # and other release lines fall back to the baseline. In legacy mode, timeout is a fallback
     # and verified native OS/arch values remain client-supplied. When stabilize-device-profile is
     # enabled, OS/arch are pinned to the values below and cached profiles remain constrained to

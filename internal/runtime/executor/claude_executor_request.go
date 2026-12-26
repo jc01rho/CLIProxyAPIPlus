@@ -1677,7 +1677,7 @@ func applyClaudeHeadersWithDeviceProfile(
 				cloakEntrypoint = cloakSettings.entrypoint
 			}
 			if personaBetas {
-				baseBetas = claudePersonaBetas(body, claudeCallerBetaOrder(incomingBetas, extraBetas), useOAuthBetas)
+				baseBetas = claudePersonaBetasFromSummary(&summary, claudeCallerBetaOrder(incomingBetas, extraBetas), useOAuthBetas)
 			} else {
 				baseBetas = claudeCodeCLIBetasForEntrypointFromSummary(&summary, requestedMap, useOAuthBetas, cloakEntrypoint)
 			}
