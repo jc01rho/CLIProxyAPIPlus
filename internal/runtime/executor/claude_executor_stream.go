@@ -15,6 +15,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/clienterror"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
+	claudegemini "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/claude/gemini"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
@@ -85,8 +86,10 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 	ctx = e.pinResponsesInlineAdditionalTools(ctx, auth, from, baseURL, upstreamModel, wirePolicy)
 	claudeSessionID := ""
 	datePinSessionID := ""
+	if fp.ProfileClaudeCodeCLI || wirePolicy.Cloak {
+		datePinSessionID = helps.ClaudeDatePinSessionIDForRequestWithContext(ctx, incomingHeaders, originalPayload, req.Payload, confirmedClaudeCode, opts.Metadata, req.Metadata)
+	}
 	if fp.ProfileClaudeCodeCLI {
-		datePinSessionID = helps.ClaudeDatePinSessionIDForRequest(incomingHeaders, originalPayload, req.Payload, confirmedClaudeCode, opts.Metadata, req.Metadata)
 		claudeSessionID = helps.ClaudeAgentSessionUUIDForRequestWithCredential(incomingHeaders, originalPayload, req.Payload, confirmedClaudeCode, auth, apiKey, opts.Metadata, req.Metadata)
 	}
 
@@ -105,6 +108,9 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 	ctx = helps.WithClaudeWebSearchResultRestore(ctx, webSearchSessionKey, webSearchTTL)
 
 	isCompat := helps.APIKeyModelIsCompat(req)
+	if isCompat && responseFormat == sdktranslator.FormatGemini {
+		ctx = claudegemini.WithCompatThoughtSignature(ctx, true)
+	}
 	originalTranslated, body, err := helps.TranslateRequestPairReturningError(ctx, opts.Headers, e.cfg, from, to, baseModel, originalPayload, req.Payload, true, isCompat)
 	if err != nil {
 		return nil, err

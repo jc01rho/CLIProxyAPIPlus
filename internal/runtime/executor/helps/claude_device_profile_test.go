@@ -565,6 +565,94 @@ func TestResolveClaudeDeviceProfileNewerSubclientDoesNotReadCLIBucket(t *testing
 	}
 }
 
+func TestClaudeMinNativeVersion(t *testing.T) {
+	payload := claudeCodeDetectionPayload(validClaudeCodeMetadataUserID)
+	for _, tc := range []struct {
+		name, baseline, minimum, client string
+		want                            bool
+	}{
+		{"custom baseline unchanged by default", "2.1.352", "", "2.1.351", false},
+		{"older stable client", "2.1.352", " 2.1.321 ", "2.1.351", true},
+		{"inclusive minimum", "2.1.352", "2.1.345", "2.1.345", true},
+		{"below minimum", "2.1.352", "2.1.345", "2.1.344", false},
+		{"newer patch", "2.1.352", "2.1.345", "2.1.355", true},
+		{"override built-in exception", "2.1.354", "2.1.345", "2.1.332", false},
+		{"minimum above baseline", "2.1.352", "2.1.353", "2.1.352", false},
+		{"different client minor", "2.1.352", "2.1.321", "2.2.351", false},
+		{"different client major", "2.1.352", "2.1.321", "3.1.351", false},
+		{"different minimum line", "2.1.352", "2.0.321", "2.1.351", false},
+		{"minimum cannot switch release lines", "2.1.352", "2.0.321", "2.0.351", false},
+		{"malformed minimum", "2.1.352", "2.1.-1", "2.1.351", false},
+		{"invalid minimum keeps compatibility", "2.1.351", "bad", "2.1.321", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := config.ParseConfigBytes([]byte(`upstream:
+  claude:
+    header-defaults:
+      user-agent: "claude-cli/` + tc.baseline + ` (external, cli)"
+      min-native-version: "` + tc.minimum + `"
+`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			headers := confirmedClaudeCodeHeaders()
+			headers.Set("User-Agent", "claude-cli/"+tc.client+" (external, cli)")
+			detection := DetectClaudeCodeRequest(headers, payload, false, cfg)
+			if detection.UserAgent != tc.want || detection.Confirmed != tc.want {
+				t.Fatalf("client %s with baseline %s and minimum %q: UserAgent=%v Confirmed=%v, want %v", tc.client, tc.baseline, tc.minimum, detection.UserAgent, detection.Confirmed, tc.want)
+			}
+			headers.Del("X-App")
+			if DetectClaudeCodeRequest(headers, payload, false, cfg).Confirmed {
+				t.Fatal("a version match must not bypass the other native signals")
+			}
+		})
+	}
+}
+
+func TestClaudeMinNativeVersionStabilizedProfile(t *testing.T) {
+	for _, tc := range []struct {
+		baseline, minimum, client, want string
+	}{
+		// A client admitted only by min-native-version below the configured
+		// baseline is pinned to the baseline; a client at or above the baseline
+		// keeps its own measured profile in the fork (native floor passthrough).
+		{"2.1.352", "2.1.345", "2.1.345", "claude-cli/2.1.352 (external, cli, agent-sdk/0.3.220)"},
+		{"2.1.352", "2.1.345", "2.1.344", "claude-cli/2.1.352 (external, cli)"},
+		{"2.1.352", "2.1.353", "2.1.353", "claude-cli/2.1.353 (external, cli, agent-sdk/0.3.220)"},
+		{"2.1.352", "2.1.353", "2.1.352", "claude-cli/2.1.352 (external, cli)"},
+		// The built-in 2.1.321 compatibility minimum admits, it does not unpin.
+		{"2.1.351", "", "2.1.331", "claude-cli/2.1.351 (external, cli, agent-sdk/0.3.220)"},
+		{"2.1.354", "", "2.1.331", "claude-cli/2.1.354 (external, cli, agent-sdk/0.3.220)"},
+		{"2.1.354", "2.1.345", "2.1.350", "claude-cli/2.1.354 (external, cli, agent-sdk/0.3.220)"},
+	} {
+		cfg, err := config.ParseConfigBytes([]byte(`upstream:
+  claude:
+    header-defaults:
+      user-agent: "claude-cli/` + tc.baseline + ` (external, cli)"
+      min-native-version: "` + tc.minimum + `"
+      stabilize-device-profile: true
+`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, mode := range []string{"local", "home"} {
+			t.Run(mode+"/"+tc.baseline+"/"+tc.minimum+"/"+tc.client, func(t *testing.T) {
+				ResetClaudeDeviceProfileCache()
+				t.Cleanup(ResetClaudeDeviceProfileCache)
+				useFakeClaudeDeviceProfileKVClient(t, newFakeClaudeDeviceProfileKVClient(), mode == "home", nil)
+				headers := claudeDeviceHeaders("claude-cli/" + tc.client + " (external, cli, agent-sdk/0.3.220)")
+				profile, errResolve := ResolveClaudeDeviceProfileRequired(t.Context(), nil, "issue-9273", headers, cfg)
+				if errResolve != nil {
+					t.Fatal(errResolve)
+				}
+				if profile.UserAgent != tc.want {
+					t.Fatalf("profile = %q, want %q", profile.UserAgent, tc.want)
+				}
+			})
+		}
+	}
+}
+
 func TestExplicit351BaselinePreserves321CompatibilityFloor(t *testing.T) {
 	cfg := &config.Config{
 		ClaudeHeaderDefaults: config.ClaudeHeaderDefaults{
@@ -588,7 +676,7 @@ func TestExplicit351BaselinePreserves321CompatibilityFloor(t *testing.T) {
 			UserAgent: "claude-cli/2.1.331 (external, cli)",
 		},
 	})
-	if !plausibleClaudeDeviceProfileBaseline(candidate, baseline) {
+	if !plausibleClaudeDeviceProfileBaseline(candidate, baseline, cfg) {
 		t.Fatalf("plausibleClaudeDeviceProfileBaseline(2.1.331, 2.1.351) = false, want true")
 	}
 }
