@@ -302,7 +302,7 @@ func (f *responsesSSEFramer) repairFrame(frame []byte) []byte {
 		f.dataFrames++
 		return frame
 	}
-	payloadType := ojson.GetBytesNoCopy(payload, "type").String()
+	payloadType := strings.TrimSpace(ojson.GetBytesNoCopy(payload, "type").String())
 	if f.shouldFilterPrivateEvent(streamEvent, payloadType) {
 		return nil
 	}
@@ -316,12 +316,18 @@ func (f *responsesSSEFramer) repairFrame(frame []byte) []byte {
 		if payloadType != "" {
 			f.lastEvent = sanitizeResponsesStreamEventName(payloadType)
 		}
+		if payloadType == "response.incomplete" && (streamEvent == "" || streamEvent == payloadType) {
+			if refusal := sanitizeResponsesContentFilterRefusal(payload); refusal != nil {
+				f.terminalEvent = payloadType
+				return responsesSSEFrameWithData(frame, refusal)
+			}
+		}
 		return f.repairErrorPayload(payload)
 	}
 	eventType := payloadType
-	if responsesSSETerminalEvent(streamEvent) {
+	if eventType == "" {
 		eventType = streamEvent
-	} else if eventType == "" {
+	} else if responsesSSEErrorEvent(streamEvent) && (responsesSSETypeDenotesError(payloadType) || responsesSSETerminalEvent(payloadType)) {
 		eventType = streamEvent
 	}
 	if eventType != "" {
@@ -343,7 +349,30 @@ func (f *responsesSSEFramer) repairFrame(frame []byte) []byte {
 			return responsesSSEFrameWithData(frame, repaired)
 		}
 	}
+	if responsesSSETerminalEvent(streamEvent) && !responsesSSETerminalEvent(eventType) {
+		return responsesSSEFrameWithEvent(frame, eventType)
+	}
 	return frame
+}
+
+// sanitizeResponsesContentFilterRefusal keeps the incomplete turn intact on SSE
+// and WebSocket. Only accept the code/message pair, never an explicit failure.
+func sanitizeResponsesContentFilterRefusal(payload []byte) []byte {
+	doc := ojson.NewDoc(payload)
+	response := doc.Get("response")
+	if response.Get("status").Str != "incomplete" || response.Get("incomplete_details.reason").Str != "content_filter" {
+		return nil
+	}
+	if doc.Get("error").Type != ojson.Null || doc.Get("body.error").Type != ojson.Null || (doc.Get("code").Exists() && doc.Get("message").Exists()) {
+		return nil
+	}
+	details := response.Get("error").Map()
+	if len(details) != 2 || details["code"].Str == "" || details["message"].Str == "" {
+		return nil
+	}
+	_ = doc.Set("response.error.code", sanitizeResponsesStreamErrorNode(details["code"].Str))
+	_ = doc.Set("response.error.message", sanitizeResponsesStreamErrorNode(details["message"].Str))
+	return doc.Bytes()
 }
 
 func responsesSSEPayloadErrorMessage(payload []byte) *interfaces.ErrorMessage {
@@ -633,6 +662,26 @@ func responsesSSEFrameWithData(frame, payload []byte) []byte {
 	}
 	for _, line := range bytes.Split(payload, []byte("\n")) {
 		out.WriteString("data: ")
+		out.Write(line)
+		out.WriteByte('\n')
+	}
+	out.WriteByte('\n')
+	return out.Bytes()
+}
+
+func responsesSSEFrameWithEvent(frame []byte, eventName string) []byte {
+	var out bytes.Buffer
+	if eventName != "" && !strings.ContainsAny(eventName, "\r\n") {
+		out.WriteString("event: ")
+		out.WriteString(eventName)
+		out.WriteByte('\n')
+	}
+	for _, line := range bytes.Split(frame, []byte("\n")) {
+		line = bytes.TrimRight(line, "\r")
+		trimmed := bytes.TrimSpace(line)
+		if len(trimmed) == 0 || bytes.HasPrefix(trimmed, []byte("event:")) {
+			continue
+		}
 		out.Write(line)
 		out.WriteByte('\n')
 	}
@@ -1527,7 +1576,7 @@ const (
 )
 
 var (
-	responsesStreamSensitiveValuePattern = regexp.MustCompile(`(?i)((?:"?(?:api[_-]?key|access[_-]?token|token|authorization|secret)"?)\s*[=:]\s*"?)([^\s"&,;}]+)`)
+	responsesStreamSensitiveValuePattern = regexp.MustCompile(`(?i)((?:"?(?:api[_-]?key|access[_-]?token|token|authorization|secret)"?)\s*[=:]\s*"?(?:Bearer\s+)?)([^\s"&,;}]+)`)
 	responsesStreamBearerPattern         = regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+`)
 )
 

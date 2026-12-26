@@ -87,12 +87,13 @@ var claudePersonaBodyBetas = []string{
 //
 // callerOrder lists the caller's betas in the order they were sent.
 func claudePersonaBetas(body []byte, callerOrder []string, oauthToken bool) string {
-	model := ojson.GetBytesNoCopy(body, "model").String()
-	auxiliary := len(body) > 0 && helps.IsClaudeProbeOrHelperRequest(body)
+	summary := helps.ParseClaudeRequestBodySummary(body)
+	model := summary.Model()
+	auxiliary := summary.IsProbeOrHelper()
 	baseline := claudePersonaMainBetas
 	if auxiliary {
 		baseline = claudePersonaTitleBetas
-		if helps.IsClaudeQuotaProbeRequest(body) {
+		if summary.IsQuotaProbe() {
 			baseline = claudePersonaQuotaBetas
 		}
 	}
@@ -111,7 +112,7 @@ func claudePersonaBetas(body []byte, callerOrder []string, oauthToken bool) stri
 		if beta == claudeOAuthBeta && !oauthToken {
 			continue
 		}
-		if beta == claudeExtendedCacheTTLBeta && !oauthToken && !helps.ClaudePayloadHas1hTTL(body) && !slices.Contains(callerOrder, beta) {
+		if beta == claudeExtendedCacheTTLBeta && !oauthToken && !summary.Has1hTTL() && !slices.Contains(callerOrder, beta) {
 			continue
 		}
 		add(beta)
@@ -125,10 +126,10 @@ func claudePersonaBetas(body []byte, callerOrder []string, oauthToken bool) stri
 		}
 	}
 
-	if claudeBodyHasClearAt(body) {
+	if summary.HasMessageClearAt() {
 		add(claudeMidConvSystemClearAtBeta)
 	}
-	if ojson.GetBytesNoCopy(body, "thinking.block_binding").Exists() {
+	if summary.HasThinkingBlockBinding() {
 		add(claudeThinkingBindingBeta)
 	}
 	if ojson.GetBytesNoCopy(body, "output_config.format.type").String() == "json_schema" {
@@ -138,7 +139,7 @@ func claudePersonaBetas(body []byte, callerOrder []string, oauthToken bool) stri
 		}
 		betas = slices.Insert(betas, index, claudeStructuredOutputsBeta)
 	}
-	if fallback := claudePersonaFallbackBeta(model, body); fallback != "" {
+	if fallback := claudePersonaFallbackBeta(model, &summary); fallback != "" {
 		if index := slices.Index(betas, claudeEffortBeta); index >= 0 {
 			betas = slices.Insert(betas, index+1, fallback)
 		} else {
@@ -146,7 +147,7 @@ func claudePersonaBetas(body []byte, callerOrder []string, oauthToken bool) stri
 		}
 	}
 	for _, beta := range claudePersonaBodyBetas {
-		if claudePersonaBodyNeedsBeta(beta, body, oauthToken) {
+		if claudePersonaBodyNeedsBeta(beta, &summary, oauthToken) {
 			add(beta)
 		}
 	}
@@ -155,7 +156,7 @@ func claudePersonaBetas(body []byte, callerOrder []string, oauthToken bool) stri
 			add(beta)
 		}
 	}
-	if ojson.GetBytesNoCopy(body, "thread").IsObject() {
+	if summary.HasThreadObject() {
 		add(claudeMessageThreadsBeta)
 	}
 	return strings.Join(betas, ",")
@@ -171,8 +172,8 @@ func claudePersonaPerTurnControl(model string) bool {
 // claudePersonaFallbackBeta returns the server-side fallback beta for body.
 // Claude Code sends it on every request to a model with safety fallbacks, even
 // when the body does not ask for one.
-func claudePersonaFallbackBeta(model string, body []byte) string {
-	if ojson.GetBytesNoCopy(body, "fallbacks").IsArray() {
+func claudePersonaFallbackBeta(model string, summary *helps.ClaudeRequestBodySummary) string {
+	if summary.HasFallbacksArray() {
 		return claudeServerSideFallbackBeta
 	}
 	if claudeModelIsAny(model, "claude-fable-5", "claude-fable-5-1", "claude-fable-5-2",
@@ -182,21 +183,21 @@ func claudePersonaFallbackBeta(model string, body []byte) string {
 	return ""
 }
 
-func claudePersonaBodyNeedsBeta(beta string, body []byte, oauthToken bool) bool {
+func claudePersonaBodyNeedsBeta(beta string, summary *helps.ClaudeRequestBodySummary, oauthToken bool) bool {
 	switch beta {
 	case claudeAdvisorToolBeta:
-		return claudeBodyHasAdvisorTool(body)
+		return summary.HasAdvisorTool()
 	case claudeInlineToolsBeta:
-		return claudeIncludeInlineTools(body, nil)
+		return summary.HasInlineToolAddition()
 	case claudePerTurnTimingBeta:
-		return claudeIncludePerTurnTiming(body, nil)
+		return claudeIncludePerTurnTimingFromSummary(summary, nil)
 	case claudeDangerousToolUseBeta:
-		return ojson.GetBytesNoCopy(body, "safeguards").Exists()
+		return summary.HasSafeguards()
 	case claudeFallbackCreditBeta:
-		return ojson.GetBytesNoCopy(body, "fallback_credit_token").Exists() ||
-			(oauthToken && ojson.GetBytesNoCopy(body, "fallbacks").IsArray())
+		return summary.HasFallbackCreditToken() ||
+			(oauthToken && summary.HasFallbacksArray())
 	case claudePromptCachingEvictBeta:
-		return strings.Contains(string(body), `"evict_on_complete"`)
+		return summary.HasEvictOnComplete()
 	}
 	return false
 }
@@ -237,15 +238,6 @@ func claudeModelIsAny(model string, ids ...string) bool {
 		}
 	}
 	return false
-}
-
-func claudeBodyHasClearAt(body []byte) bool {
-	found := false
-	ojson.GetBytesNoCopy(body, "messages").ForEach(func(_, msg ojson.Result) bool {
-		found = msg.Get("clear_at").Exists()
-		return !found
-	})
-	return found
 }
 
 // claudeCallerBetaOrder lists the caller's betas once each, header first, then
