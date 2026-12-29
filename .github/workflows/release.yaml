@@ -194,6 +194,7 @@ jobs:
           name: ${{ matrix.target }}
           path: dist/CLIProxyAPI_*
           if-no-files-found: error
+          retention-days: 7
       - name: Upload release assets
         shell: bash
         env:
@@ -332,6 +333,7 @@ jobs:
           name: ${{ matrix.target }}
           path: dist/CLIProxyAPI_*
           if-no-files-found: error
+          retention-days: 7
       - name: Upload release assets
         shell: bash
         env:
@@ -453,6 +455,7 @@ jobs:
           name: ${{ matrix.target }}
           path: dist/CLIProxyAPI_*
           if-no-files-found: error
+          retention-days: 7
       - name: Upload release assets
         shell: bash
         env:
@@ -659,6 +662,7 @@ jobs:
           name: ${{ matrix.target }}
           path: dist/CLIProxyAPI_*
           if-no-files-found: error
+          retention-days: 7
       - name: Upload release assets
         shell: bash
         env:
