@@ -352,10 +352,10 @@ func LookupModelInfo(modelID string, provider ...string) *ModelInfo {
 	}
 
 	if info := GetGlobalRegistry().GetModelInfo(modelID, p); info != nil {
-		return cloneModelInfo(info)
+		return CloneModelInfo(info)
 	}
 	if p != "" {
-		return cloneModelInfo(LookupStaticModelInfoForProvider(modelID, p))
+		return CloneModelInfo(LookupStaticModelInfoForProvider(modelID, p))
 	}
 	info := lookupStaticModelInfo(modelID, nil)
 	if p != "" && info != nil {
@@ -628,7 +628,7 @@ func (r *ModelRegistry) setClientModelCandidatesLocked(clientID, clientProvider 
 			continue
 		}
 		seen[key] = struct{}{}
-		cloned := cloneModelInfo(model)
+		cloned := CloneModelInfo(model)
 		cloned.ID = id
 		copied = append(copied, cloned)
 	}
@@ -670,7 +670,7 @@ func (r *ModelRegistry) GetModelCandidatesByProvider(provider string) []*ModelIn
 			}
 			existing := merged[key]
 			if existing == nil {
-				merged[key] = cloneModelInfo(model)
+				merged[key] = CloneModelInfo(model)
 				continue
 			}
 			if model.SupportsWebSearch {
@@ -762,7 +762,7 @@ func (r *ModelRegistry) registerClientLocked(clientID, clientProvider string, mo
 		// Store client's own model infos
 		clientInfos := make(map[string]*ModelInfo, len(newModels))
 		for id, m := range newModels {
-			clientInfos[id] = cloneModelInfo(m)
+			clientInfos[id] = CloneModelInfo(m)
 		}
 		r.clientModelInfos[clientID] = clientInfos
 		if provider != "" {
@@ -855,14 +855,14 @@ func (r *ModelRegistry) registerClientLocked(clientID, clientProvider string, mo
 		model := newModels[id]
 		if reg, ok := r.models[id]; ok {
 			hasWebSearch := model.SupportsWebSearch || r.hasClientSupportingWebSearchLocked(id, "", clientID)
-			reg.Info = r.withKnownThinkingLocked(cloneModelInfo(model), id, "", clientID)
+			reg.Info = r.withKnownThinkingLocked(CloneModelInfo(model), id, "", clientID)
 			reg.Info.SupportsWebSearch = hasWebSearch
 			if provider != "" {
 				if reg.InfoByProvider == nil {
 					reg.InfoByProvider = make(map[string]*ModelInfo)
 				}
 				hasProvWebSearch := model.SupportsWebSearch || r.hasClientSupportingWebSearchLocked(id, provider, clientID)
-				reg.InfoByProvider[provider] = r.withKnownThinkingLocked(cloneModelInfo(model), id, provider, clientID)
+				reg.InfoByProvider[provider] = r.withKnownThinkingLocked(CloneModelInfo(model), id, provider, clientID)
 				reg.InfoByProvider[provider].SupportsWebSearch = hasProvWebSearch
 			}
 			if providerChanged && oldProvider != "" && reg.InfoByProvider != nil && reg.InfoByProvider[oldProvider] != nil {
@@ -901,7 +901,7 @@ func (r *ModelRegistry) registerClientLocked(clientID, clientProvider string, mo
 	// Update client's own model infos
 	clientInfos := make(map[string]*ModelInfo, len(newModels))
 	for id, m := range newModels {
-		clientInfos[id] = cloneModelInfo(m)
+		clientInfos[id] = CloneModelInfo(m)
 	}
 	r.clientModelInfos[clientID] = clientInfos
 	if provider != "" {
@@ -931,7 +931,7 @@ func (r *ModelRegistry) addModelRegistration(modelID, provider string, model *Mo
 		existing.Count++
 		existing.LastUpdated = now
 		hasWebSearch := model.SupportsWebSearch || r.hasClientSupportingWebSearchLocked(modelID, "", excludeClientID)
-		existing.Info = r.withKnownThinkingLocked(cloneModelInfo(model), modelID, "", excludeClientID)
+		existing.Info = r.withKnownThinkingLocked(CloneModelInfo(model), modelID, "", excludeClientID)
 		existing.Info.SupportsWebSearch = hasWebSearch
 		if existing.SuspendedClients == nil {
 			existing.SuspendedClients = make(map[string]string)
@@ -948,7 +948,7 @@ func (r *ModelRegistry) addModelRegistration(modelID, provider string, model *Mo
 			}
 			existing.Providers[provider]++
 			hasProvWebSearch := model.SupportsWebSearch || r.hasClientSupportingWebSearchLocked(modelID, provider, excludeClientID)
-			existing.InfoByProvider[provider] = r.withKnownThinkingLocked(cloneModelInfo(model), modelID, provider, excludeClientID)
+			existing.InfoByProvider[provider] = r.withKnownThinkingLocked(CloneModelInfo(model), modelID, provider, excludeClientID)
 			existing.InfoByProvider[provider].SupportsWebSearch = hasProvWebSearch
 		}
 		log.Debugf("Incremented count for model %s, now %d clients", modelID, existing.Count)
@@ -956,7 +956,7 @@ func (r *ModelRegistry) addModelRegistration(modelID, provider string, model *Mo
 	}
 
 	registration := &ModelRegistration{
-		Info:                     cloneModelInfo(model),
+		Info:                     CloneModelInfo(model),
 		InfoByProvider:           make(map[string]*ModelInfo),
 		Count:                    1,
 		LastUpdated:              now,
@@ -966,7 +966,7 @@ func (r *ModelRegistry) addModelRegistration(modelID, provider string, model *Mo
 	}
 	if provider != "" {
 		registration.Providers = map[string]int{provider: 1}
-		registration.InfoByProvider[provider] = cloneModelInfo(model)
+		registration.InfoByProvider[provider] = CloneModelInfo(model)
 	}
 	r.models[modelID] = registration
 	log.Debugf("Registered new model %s from provider %s", modelID, provider)
@@ -1017,7 +1017,8 @@ func (r *ModelRegistry) removeModelRegistration(clientID, modelID, provider stri
 	}
 }
 
-func cloneModelInfo(model *ModelInfo) *ModelInfo {
+// CloneModelInfo returns an independent snapshot of a model and its mutable fields.
+func CloneModelInfo(model *ModelInfo) *ModelInfo {
 	if model == nil {
 		return nil
 	}
@@ -1027,6 +1028,10 @@ func cloneModelInfo(model *ModelInfo) *ModelInfo {
 		if model.NativeCapabilities.WebSearch != nil {
 			webSearch := *model.NativeCapabilities.WebSearch
 			copyCapabilities.WebSearch = &webSearch
+		}
+		if model.NativeCapabilities.ToolSearch != nil {
+			toolSearch := *model.NativeCapabilities.ToolSearch
+			copyCapabilities.ToolSearch = &toolSearch
 		}
 		copyModel.NativeCapabilities = &copyCapabilities
 	}
@@ -1087,11 +1092,11 @@ func cloneModelInfosUnique(models []*ModelInfo) []*ModelInfo {
 			continue
 		}
 		if idx, exists := seen[model.ID]; exists {
-			cloned[idx] = cloneModelInfo(preferClientModelInfo(cloned[idx], model))
+			cloned[idx] = CloneModelInfo(preferClientModelInfo(cloned[idx], model))
 			continue
 		}
 		seen[model.ID] = len(cloned)
-		cloned = append(cloned, cloneModelInfo(model))
+		cloned = append(cloned, CloneModelInfo(model))
 	}
 	return cloned
 }
@@ -1574,7 +1579,7 @@ func (r *ModelRegistry) withKnownThinkingLocked(info *ModelInfo, modelID, provid
 			continue
 		}
 		if known, ok := infos[modelID]; ok && known != nil && known.Thinking != nil {
-			info.Thinking = cloneModelInfo(known).Thinking
+			info.Thinking = CloneModelInfo(known).Thinking
 			return info
 		}
 	}
@@ -1914,7 +1919,7 @@ func (r *ModelRegistry) GetAvailableModelInfos() []*ModelInfo {
 		if !available || registration == nil || registration.Info == nil {
 			continue
 		}
-		info := cloneModelInfo(registration.Info)
+		info := CloneModelInfo(registration.Info)
 		ApplyModelsDevLimit(info)
 		result = append(result, info)
 	}
@@ -1941,7 +1946,7 @@ func (r *ModelRegistry) GetAvailableModelCatalog() []AvailableModelCatalogEntry 
 			continue
 		}
 		result = append(result, AvailableModelCatalogEntry{
-			Info:      cloneModelInfo(registration.Info),
+			Info:      CloneModelInfo(registration.Info),
 			Providers: r.availableProvidersForRegistrationLocked(registration, now),
 		})
 	}
@@ -1987,7 +1992,7 @@ func (r *ModelRegistry) GetAvailableModelCatalogByProvider(provider string) []Av
 			info = registration.InfoByProvider[provider]
 		}
 		result = append(result, AvailableModelCatalogEntry{
-			Info:      cloneModelInfo(info),
+			Info:      CloneModelInfo(info),
 			Providers: []string{provider},
 		})
 	}
@@ -2144,7 +2149,7 @@ func (r *ModelRegistry) buildAvailableModelsLocked(handlerType string, now time.
 
 	models := make([]map[string]any, 0, len(entries))
 	for _, entry := range entries {
-		info := cloneModelInfo(entry.info)
+		info := CloneModelInfo(entry.info)
 		ApplyModelsDevLimit(info)
 		model := r.convertModelToMap(info, handlerType)
 		if model != nil {
@@ -2312,12 +2317,12 @@ func (r *ModelRegistry) GetAvailableModelsByProvider(provider string) []*ModelIn
 		if effectiveClients > 0 || (availableClients > 0 && (expiredClients > 0 || cooldownSuspended > 0) && otherSuspended == 0) {
 			var cloned *ModelInfo
 			if entry.info != nil {
-				cloned = cloneModelInfo(entry.info)
+				cloned = CloneModelInfo(entry.info)
 			} else if ok && registration != nil {
 				if registration.InfoByProvider != nil && registration.InfoByProvider[provider] != nil {
-					cloned = cloneModelInfo(registration.InfoByProvider[provider])
+					cloned = CloneModelInfo(registration.InfoByProvider[provider])
 				} else if registration.Info != nil {
-					cloned = cloneModelInfo(registration.Info)
+					cloned = CloneModelInfo(registration.Info)
 				}
 			}
 			if cloned != nil {
@@ -2440,14 +2445,14 @@ func (r *ModelRegistry) GetModelInfo(modelID, provider string) *ModelInfo {
 			if reg.Providers != nil {
 				if count, okProv := reg.Providers[provider]; okProv && count > 0 && reg.InfoByProvider != nil {
 					if info, okInfo := reg.InfoByProvider[provider]; okInfo && info != nil {
-						return cloneModelInfo(info)
+						return CloneModelInfo(info)
 					}
 				}
 			}
 			return nil
 		}
 		// Fallback to global info (last registered) when provider is unspecified.
-		return cloneModelInfo(reg.Info)
+		return CloneModelInfo(reg.Info)
 	}
 	return nil
 }
@@ -2716,13 +2721,13 @@ func (r *ModelRegistry) GetModelsAndEpochForClient(clientID string) ([]*ModelInf
 		// Prefer client's own model info to preserve original type/owned_by
 		if clientInfos != nil {
 			if info, okInfo := clientInfos[modelID]; okInfo && info != nil {
-				result = append(result, cloneModelInfo(info))
+				result = append(result, CloneModelInfo(info))
 				continue
 			}
 		}
 		// Fallback to global registry (for backwards compatibility)
 		if reg, okReg := r.models[modelID]; okReg && reg.Info != nil {
-			result = append(result, cloneModelInfo(reg.Info))
+			result = append(result, CloneModelInfo(reg.Info))
 		}
 	}
 	return result, epoch

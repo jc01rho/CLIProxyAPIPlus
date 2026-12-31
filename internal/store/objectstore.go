@@ -690,6 +690,7 @@ func (s *ObjectTokenStore) readAuthFile(path, baseDir string) (*cliproxyauth.Aut
 	if email := strings.TrimSpace(valueAsString(metadata["email"])); email != "" {
 		attr["email"] = email
 	}
+	lastRefreshedAt, _ := cliproxyauth.LastRefreshTimestampFromMetadata(metadata)
 	auth := &cliproxyauth.Auth{
 		ID:               rel,
 		Provider:         provider,
@@ -700,14 +701,18 @@ func (s *ObjectTokenStore) readAuthFile(path, baseDir string) (*cliproxyauth.Aut
 		Metadata:         metadata,
 		CreatedAt:        info.ModTime(),
 		UpdatedAt:        info.ModTime(),
-		LastRefreshedAt:  time.Time{},
+		LastRefreshedAt:  lastRefreshedAt,
 		NextRefreshAfter: time.Time{},
+	}
+	if kind := cliproxyauth.ResolveFileAuthKind(auth); kind != "" {
+		auth.Attributes[cliproxyauth.AttributeAuthKind] = kind
 	}
 	cliproxyauth.ApplyCustomHeadersFromMetadata(auth)
 	if disabled, ok := metadata["disabled"].(bool); ok && disabled {
 		auth.Disabled = true
 		auth.Status = cliproxyauth.StatusDisabled
 	}
+	auth.RecordCodexOuterBaseline()
 	return auth, nil
 }
 

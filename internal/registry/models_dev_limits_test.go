@@ -168,7 +168,7 @@ func TestApplyModelsDevLimitDoesNotChangeRegisteredModel(t *testing.T) {
 	modelsDevLimits.Store(catalog)
 
 	registered := &ModelInfo{ID: "gpt-6-sol", ContextLength: 272000, MaxCompletionTokens: 64000}
-	listed := cloneModelInfo(registered)
+	listed := CloneModelInfo(registered)
 	ApplyModelsDevLimit(listed)
 	if listed.ContextLength != 1050000 || listed.MaxContextLength != 1050000 || listed.MaxCompletionTokens != 128000 {
 		t.Fatalf("listed limits = %d/%d/%d", listed.ContextLength, listed.MaxContextLength, listed.MaxCompletionTokens)

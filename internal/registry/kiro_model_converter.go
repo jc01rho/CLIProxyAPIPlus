@@ -248,7 +248,7 @@ func overlayStaticMetadata(dynamicModels, staticModels []*ModelInfo, requiredIDs
 		}
 		seenIDs[dm.ID] = struct{}{}
 		if sm, exists := staticMap[dm.ID]; exists {
-			overlaid := cloneModelInfo(sm)
+			overlaid := CloneModelInfo(sm)
 			if overlaid == nil {
 				result = append(result, dm)
 				continue
@@ -273,7 +273,7 @@ func overlayStaticMetadata(dynamicModels, staticModels []*ModelInfo, requiredIDs
 			continue
 		}
 		if sm, exists := staticMap[requiredID]; exists {
-			if overlaid := cloneModelInfo(sm); overlaid != nil {
+			if overlaid := CloneModelInfo(sm); overlaid != nil {
 				seenIDs[requiredID] = struct{}{}
 				result = append(result, overlaid)
 			}
