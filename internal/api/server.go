@@ -268,6 +268,8 @@ func NewServer(cfg *config.Config, authManager *auth.Manager, accessManager *sdk
 	if optionState.usageExportRuntime != nil {
 		s.mgmt.SetUsageExportRuntime(optionState.usageExportRuntime)
 	}
+	s.mgmt.SetPluginModelRefreshHook(optionState.pluginModelRefreshHook)
+	s.mgmt.SetEnabledPluginsModelRefreshHook(optionState.enabledPluginsModelRefreshHook)
 	if optionState.localPassword != "" {
 		s.mgmt.SetLocalPassword(optionState.localPassword)
 	}

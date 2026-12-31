@@ -518,7 +518,7 @@ func (e *GeminiVertexExecutor) executeWithServiceAccount(ctx context.Context, au
 
 		fixGeminiImageAspectRatioDoc(baseModel, doc)
 		helps.SetStringIfDifferentDoc(doc, "model", baseModel)
-		internalsignature.SanitizeGeminiRequestThoughtSignaturesDocContext(ctx, doc, "contents")
+		internalsignature.SanitizeVertexGeminiRequestThoughtSignaturesDocContext(ctx, doc, "contents")
 	}
 
 	if action != "countTokens" || !isImagenModel(baseModel) {
@@ -531,10 +531,14 @@ func (e *GeminiVertexExecutor) executeWithServiceAccount(ctx context.Context, au
 	replayScope := antigravityReasoningReplayScope{}
 	var replayRequestPayload []byte
 	if !isImagenModel(baseModel) && antigravityUsesReasoningReplayCache(baseModel) {
+		var changedReplay bool
 		var errReplay error
-		replayScope, replayRequestPayload, _, errReplay = prepareGeminiTopLevelReasoningReplayPayloadDoc(ctx, baseModel, req, opts, doc)
+		replayScope, replayRequestPayload, changedReplay, errReplay = prepareGeminiTopLevelReasoningReplayPayloadDoc(ctx, baseModel, req, opts, doc)
 		if errReplay != nil {
 			return resp, errReplay
+		}
+		if changedReplay {
+			internalsignature.SanitizeVertexGeminiRequestThoughtSignaturesDocContext(ctx, doc, "contents")
 		}
 	}
 	if !isImagenModel(baseModel) {
@@ -715,7 +719,7 @@ func (e *GeminiVertexExecutor) executeWithAPIKey(ctx context.Context, auth *clip
 
 		fixGeminiImageAspectRatioDoc(baseModel, doc)
 		helps.SetStringIfDifferentDoc(doc, "model", baseModel)
-		internalsignature.SanitizeGeminiRequestThoughtSignaturesDocContext(ctx, doc, "contents")
+		sanitizeVertexThoughtSignaturesDocContext(ctx, baseURL, doc, "contents")
 	}
 	requestedModel := helps.PayloadRequestedModel(opts, req.Model)
 	requestPath := helps.PayloadRequestPath(opts)
@@ -730,10 +734,14 @@ func (e *GeminiVertexExecutor) executeWithAPIKey(ctx context.Context, auth *clip
 	replayScope := antigravityReasoningReplayScope{}
 	var replayRequestPayload []byte
 	if !isImagenModel(baseModel) && antigravityUsesReasoningReplayCache(baseModel) {
+		var changedReplay bool
 		var errReplay error
-		replayScope, replayRequestPayload, _, errReplay = prepareGeminiTopLevelReasoningReplayPayloadDoc(ctx, baseModel, req, opts, doc)
+		replayScope, replayRequestPayload, changedReplay, errReplay = prepareGeminiTopLevelReasoningReplayPayloadDoc(ctx, baseModel, req, opts, doc)
 		if errReplay != nil {
 			return resp, errReplay
+		}
+		if changedReplay && helps.IsGoogleVertexHost(baseURL) {
+			internalsignature.SanitizeVertexGeminiRequestThoughtSignaturesDocContext(ctx, doc, "contents")
 		}
 	}
 	if !isImagenModel(baseModel) {
@@ -900,7 +908,7 @@ func (e *GeminiVertexExecutor) executeStreamWithServiceAccount(ctx context.Conte
 
 		fixGeminiImageAspectRatioDoc(baseModel, doc)
 		helps.SetStringIfDifferentDoc(doc, "model", baseModel)
-		internalsignature.SanitizeGeminiRequestThoughtSignaturesDocContext(ctx, doc, "contents")
+		internalsignature.SanitizeVertexGeminiRequestThoughtSignaturesDocContext(ctx, doc, "contents")
 	}
 	requestedModel := helps.PayloadRequestedModel(opts, req.Model)
 	requestPath := helps.PayloadRequestPath(opts)
@@ -913,10 +921,14 @@ func (e *GeminiVertexExecutor) executeStreamWithServiceAccount(ctx context.Conte
 	replayScope := antigravityReasoningReplayScope{}
 	var replayRequestPayload []byte
 	if !isImagenModel(baseModel) && antigravityUsesReasoningReplayCache(baseModel) {
+		var changedReplay bool
 		var errReplay error
-		replayScope, replayRequestPayload, _, errReplay = prepareGeminiTopLevelReasoningReplayPayloadDoc(ctx, baseModel, req, opts, doc)
+		replayScope, replayRequestPayload, changedReplay, errReplay = prepareGeminiTopLevelReasoningReplayPayloadDoc(ctx, baseModel, req, opts, doc)
 		if errReplay != nil {
 			return nil, errReplay
+		}
+		if changedReplay {
+			internalsignature.SanitizeVertexGeminiRequestThoughtSignaturesDocContext(ctx, doc, "contents")
 		}
 	}
 	if !isImagenModel(baseModel) {
@@ -1001,7 +1013,7 @@ func (e *GeminiVertexExecutor) executeStreamWithServiceAccount(ctx context.Conte
 	}
 
 	replayAccumulator := newAntigravityReasoningReplayAccumulator(replayScope, replayRequestPayload)
-	out := make(chan cliproxyexecutor.StreamChunk, 1)
+	out := make(chan cliproxyexecutor.StreamChunk, 2)
 	go func() {
 		defer close(out)
 		defer reporter.EnsurePublished(ctx)
@@ -1070,8 +1082,12 @@ func (e *GeminiVertexExecutor) executeStreamWithServiceAccount(ctx context.Conte
 				commitReplay()
 			}
 			for i := range lines {
+				chunk := cliproxyexecutor.StreamChunk{
+					Payload:             lines[i],
+					PairedTerminalError: streamErr != nil && helps.IsTranslatedClaudeStreamErrorChunk(responseFormat, lines[i]),
+				}
 				select {
-				case out <- cliproxyexecutor.StreamChunk{Payload: lines[i]}:
+				case out <- chunk:
 					if len(lines[i]) > 0 {
 						zeroOutputGuard.MarkEmitted()
 					}
@@ -1299,8 +1315,12 @@ func (e *GeminiVertexExecutor) executeStreamWithServiceAccount(ctx context.Conte
 		})
 		commitReplay()
 		for i := range lines {
+			chunk := cliproxyexecutor.StreamChunk{
+				Payload:             lines[i],
+				PairedTerminalError: streamErr != nil && helps.IsTranslatedClaudeStreamErrorChunk(responseFormat, lines[i]),
+			}
 			select {
-			case out <- cliproxyexecutor.StreamChunk{Payload: lines[i]}:
+			case out <- chunk:
 			case <-ctx.Done():
 				return
 			}
@@ -1355,7 +1375,7 @@ func (e *GeminiVertexExecutor) executeStreamWithAPIKey(ctx context.Context, auth
 
 		fixGeminiImageAspectRatioDoc(baseModel, doc)
 		helps.SetStringIfDifferentDoc(doc, "model", baseModel)
-		internalsignature.SanitizeGeminiRequestThoughtSignaturesDocContext(ctx, doc, "contents")
+		sanitizeVertexThoughtSignaturesDocContext(ctx, baseURL, doc, "contents")
 	}
 	requestedModel := helps.PayloadRequestedModel(opts, req.Model)
 	requestPath := helps.PayloadRequestPath(opts)
@@ -1368,10 +1388,14 @@ func (e *GeminiVertexExecutor) executeStreamWithAPIKey(ctx context.Context, auth
 	replayScope := antigravityReasoningReplayScope{}
 	var replayRequestPayload []byte
 	if !isImagenModel(baseModel) && antigravityUsesReasoningReplayCache(baseModel) {
+		var changedReplay bool
 		var errReplay error
-		replayScope, replayRequestPayload, _, errReplay = prepareGeminiTopLevelReasoningReplayPayloadDoc(ctx, baseModel, req, opts, doc)
+		replayScope, replayRequestPayload, changedReplay, errReplay = prepareGeminiTopLevelReasoningReplayPayloadDoc(ctx, baseModel, req, opts, doc)
 		if errReplay != nil {
 			return nil, errReplay
+		}
+		if changedReplay && helps.IsGoogleVertexHost(baseURL) {
+			internalsignature.SanitizeVertexGeminiRequestThoughtSignaturesDocContext(ctx, doc, "contents")
 		}
 	}
 	if !isImagenModel(baseModel) {
@@ -1452,7 +1476,7 @@ func (e *GeminiVertexExecutor) executeStreamWithAPIKey(ctx context.Context, auth
 	}
 
 	replayAccumulator := newAntigravityReasoningReplayAccumulator(replayScope, replayRequestPayload)
-	out := make(chan cliproxyexecutor.StreamChunk, 1)
+	out := make(chan cliproxyexecutor.StreamChunk, 2)
 	go func() {
 		defer close(out)
 		defer reporter.EnsurePublished(ctx)
@@ -1521,8 +1545,12 @@ func (e *GeminiVertexExecutor) executeStreamWithAPIKey(ctx context.Context, auth
 				commitReplay()
 			}
 			for i := range lines {
+				chunk := cliproxyexecutor.StreamChunk{
+					Payload:             lines[i],
+					PairedTerminalError: streamErr != nil && helps.IsTranslatedClaudeStreamErrorChunk(responseFormat, lines[i]),
+				}
 				select {
-				case out <- cliproxyexecutor.StreamChunk{Payload: lines[i]}:
+				case out <- chunk:
 					if len(lines[i]) > 0 {
 						zeroOutputGuard.MarkEmitted()
 					}
@@ -1750,8 +1778,12 @@ func (e *GeminiVertexExecutor) executeStreamWithAPIKey(ctx context.Context, auth
 		})
 		commitReplay()
 		for i := range lines {
+			chunk := cliproxyexecutor.StreamChunk{
+				Payload:             lines[i],
+				PairedTerminalError: streamErr != nil && helps.IsTranslatedClaudeStreamErrorChunk(responseFormat, lines[i]),
+			}
 			select {
-			case out <- cliproxyexecutor.StreamChunk{Payload: lines[i]}:
+			case out <- chunk:
 			case <-ctx.Done():
 				return
 			}
@@ -1794,11 +1826,15 @@ func (e *GeminiVertexExecutor) countTokensWithServiceAccount(ctx context.Context
 	_ = doc.Delete("tools")
 	_ = doc.Delete("generationConfig")
 	_ = doc.Delete("safetySettings")
-	internalsignature.SanitizeGeminiRequestThoughtSignaturesDocContext(ctx, doc, "contents")
+	internalsignature.SanitizeVertexGeminiRequestThoughtSignaturesDocContext(ctx, doc, "contents")
 	helps.EnsureGeminiLeadingUserContentDoc(doc, "contents")
 	if !isImagenModel(baseModel) && antigravityUsesReasoningReplayCache(baseModel) {
-		if _, errReplay := prepareGeminiTopLevelCountTokensReasoningReplayPayloadDoc(ctx, baseModel, req, opts, doc); errReplay != nil {
+		changedReplay, errReplay := prepareGeminiTopLevelCountTokensReasoningReplayPayloadDoc(ctx, baseModel, req, opts, doc)
+		if errReplay != nil {
 			return cliproxyexecutor.Response{}, errReplay
+		}
+		if changedReplay {
+			internalsignature.SanitizeVertexGeminiRequestThoughtSignaturesDocContext(ctx, doc, "contents")
 		}
 	}
 	helps.StripVertexOpenAIResponsesToolCallIDsDoc(doc, from.String())
@@ -1907,11 +1943,15 @@ func (e *GeminiVertexExecutor) countTokensWithAPIKey(ctx context.Context, auth *
 	_ = doc.Delete("tools")
 	_ = doc.Delete("generationConfig")
 	_ = doc.Delete("safetySettings")
-	internalsignature.SanitizeGeminiRequestThoughtSignaturesDocContext(ctx, doc, "contents")
+	sanitizeVertexThoughtSignaturesDocContext(ctx, baseURL, doc, "contents")
 	helps.EnsureGeminiLeadingUserContentDoc(doc, "contents")
 	if !isImagenModel(baseModel) && antigravityUsesReasoningReplayCache(baseModel) {
-		if _, errReplay := prepareGeminiTopLevelCountTokensReasoningReplayPayloadDoc(ctx, baseModel, req, opts, doc); errReplay != nil {
+		changedReplay, errReplay := prepareGeminiTopLevelCountTokensReasoningReplayPayloadDoc(ctx, baseModel, req, opts, doc)
+		if errReplay != nil {
 			return cliproxyexecutor.Response{}, errReplay
+		}
+		if changedReplay && helps.IsGoogleVertexHost(baseURL) {
+			internalsignature.SanitizeVertexGeminiRequestThoughtSignaturesDocContext(ctx, doc, "contents")
 		}
 	}
 	helps.StripVertexOpenAIResponsesToolCallIDsDoc(doc, from.String())
@@ -2129,6 +2169,21 @@ func (e *GeminiVertexExecutor) resolveVertexConfig(auth *cliproxyauth.Auth) *con
 // SupportsApplyPatch reports the actual executor contract, independent of its provider name.
 func (e *GeminiVertexExecutor) SupportsApplyPatch() bool { return e != nil }
 
+func sanitizeVertexThoughtSignaturesDocContext(ctx context.Context, baseURL string, doc *ojson.Doc, contentsPath string) {
+	if helps.IsGoogleVertexHost(baseURL) {
+		internalsignature.SanitizeVertexGeminiRequestThoughtSignaturesDocContext(ctx, doc, contentsPath)
+		return
+	}
+	internalsignature.SanitizeGeminiRequestThoughtSignaturesDocContext(ctx, doc, contentsPath)
+}
+
+func sanitizeVertexInteractionsUnsupportedInputIDsDoc(baseURL string, doc *ojson.Doc) bool {
+	if helps.IsGoogleVertexHost(baseURL) {
+		return helps.SanitizeVertexGeminiInteractionsUnsupportedInputIDsDoc(doc)
+	}
+	return helps.SanitizeGeminiInteractionsUnsupportedInputIDsDoc(doc, true)
+}
+
 func shouldExecuteVertexInteractions(auth *cliproxyauth.Auth, opts cliproxyexecutor.Options) bool {
 	return opts.SourceFormat == sdktranslator.FormatInteractions && isNativeVertexInteractionsAuth(auth)
 }
@@ -2191,8 +2246,6 @@ func (e *GeminiVertexExecutor) executeInteractions(ctx context.Context, auth *cl
 	requestedModel := helps.PayloadRequestedModel(opts, req.Model)
 	requestPath := helps.PayloadRequestPath(opts)
 	fromProtocol := opts.SourceFormat.String()
-	helps.SanitizeGeminiInteractionsUnsupportedInputIDsDoc(doc, true)
-	helps.SanitizeGeminiInteractionsToolSchemasDoc(doc)
 
 	apiKey, baseURL := vertexAPICreds(auth)
 	var projectID string
@@ -2211,6 +2264,9 @@ func (e *GeminiVertexExecutor) executeInteractions(ctx context.Context, auth *cl
 			projectID = pid
 		}
 	}
+
+	sanitizeVertexInteractionsUnsupportedInputIDsDoc(baseURL, doc)
+	helps.SanitizeGeminiInteractionsToolSchemasDoc(doc)
 
 	url := vertexInteractionsURL(baseURL, projectID, false)
 
@@ -2321,9 +2377,6 @@ func (e *GeminiVertexExecutor) executeInteractionsStream(ctx context.Context, au
 	requestedModel := helps.PayloadRequestedModel(opts, req.Model)
 	requestPath := helps.PayloadRequestPath(opts)
 	fromProtocol := opts.SourceFormat.String()
-	helps.SanitizeGeminiInteractionsUnsupportedInputIDsDoc(doc, true)
-	helps.SanitizeGeminiInteractionsToolSchemasDoc(doc)
-	helps.SetBoolIfDifferentDoc(doc, "stream", true)
 
 	apiKey, baseURL := vertexAPICreds(auth)
 	var projectID string
@@ -2342,6 +2395,10 @@ func (e *GeminiVertexExecutor) executeInteractionsStream(ctx context.Context, au
 			projectID = pid
 		}
 	}
+
+	sanitizeVertexInteractionsUnsupportedInputIDsDoc(baseURL, doc)
+	helps.SanitizeGeminiInteractionsToolSchemasDoc(doc)
+	helps.SetBoolIfDifferentDoc(doc, "stream", true)
 
 	url := vertexInteractionsURL(baseURL, projectID, true)
 

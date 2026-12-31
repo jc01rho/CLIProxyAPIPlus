@@ -161,7 +161,7 @@ func antigravityReasoningReplayScopeFromRequest(ctx context.Context, modelName s
 	// from request text. This keeps identical prompts in separate client sessions
 	// from sharing an opaque Gemini reasoning chain.
 	scope := antigravityReasoningReplayScope{modelName: modelName}
-	if sessionKey := antigravityPublicCompactionReplaySessionKeyFromContext(ctx); sessionKey != "" {
+	if sessionKey := compactionReplaySessionKeyFromContext(ctx); sessionKey != "" {
 		scope.sessionKey = sessionKey
 	} else if sessionKey := antigravityReasoningReplayClientSessionKey(ctx, req, opts); sessionKey != "" {
 		scope.sessionKey = sessionKey
@@ -183,7 +183,7 @@ func antigravityReasoningReplayScopeFromRequestDoc(ctx context.Context, modelNam
 		return antigravityReasoningReplayScope{}
 	}
 	scope := antigravityReasoningReplayScope{modelName: modelName}
-	if sessionKey := antigravityPublicCompactionReplaySessionKeyFromContext(ctx); sessionKey != "" {
+	if sessionKey := compactionReplaySessionKeyFromContext(ctx); sessionKey != "" {
 		scope.sessionKey = sessionKey
 	} else if sessionKey := antigravityReasoningReplayClientSessionKey(ctx, req, opts); sessionKey != "" {
 		scope.sessionKey = sessionKey
@@ -815,22 +815,41 @@ func isGeminiCountTokensAction(req cliproxyexecutor.Request, opts cliproxyexecut
 	return false
 }
 
+func compactionReplaySessionKeyFromContext(ctx context.Context) string {
+	if sessionKey := antigravityPublicCompactionReplaySessionKeyFromContext(ctx); sessionKey != "" {
+		return sessionKey
+	}
+	return geminiCompactionReplaySessionKeyFromContext(ctx)
+}
+
 func prepareGeminiTopLevelReasoningReplayPayloadDoc(ctx context.Context, modelName string, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, doc *ojson.Doc) (antigravityReasoningReplayScope, []byte, bool, error) {
-	return prepareGeminiTopLevelReasoningReplayPayloadDocWithMode(ctx, modelName, req, opts, doc, isGeminiCountTokensAction(req, opts))
+	countTokens := isGeminiCountTokensAction(req, opts)
+	return prepareGeminiTopLevelReasoningReplayPayloadDocWithOptions(ctx, modelName, req, opts, doc, countTokens, countTokens, false)
 }
 
 func prepareGeminiTopLevelCountTokensReasoningReplayPayloadDoc(ctx context.Context, modelName string, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, doc *ojson.Doc) (bool, error) {
-	_, _, changed, err := prepareGeminiTopLevelReasoningReplayPayloadDocWithMode(ctx, modelName, req, opts, doc, true)
+	_, _, changed, err := prepareGeminiTopLevelReasoningReplayPayloadDocWithOptions(ctx, modelName, req, opts, doc, true, true, false)
 	return changed, err
 }
 
-func prepareGeminiTopLevelReasoningReplayPayloadDocWithMode(ctx context.Context, modelName string, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, doc *ojson.Doc, countTokens bool) (antigravityReasoningReplayScope, []byte, bool, error) {
+// prepareGeminiTopLevelCompactionReasoningReplayPayloadDoc performs a read-only
+// replay lookup for Gemini compaction summary requests so historical tool
+// signatures stay intact without reserving or mutating the session ledger.
+func prepareGeminiTopLevelCompactionReasoningReplayPayloadDoc(ctx context.Context, modelName string, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, doc *ojson.Doc) (bool, error) {
+	_, _, changed, err := prepareGeminiTopLevelReasoningReplayPayloadDocWithOptions(ctx, modelName, req, opts, doc, false, true, true)
+	return changed, err
+}
+
+func prepareGeminiTopLevelReasoningReplayPayloadDocWithOptions(ctx context.Context, modelName string, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, doc *ojson.Doc, countTokens, readOnly, compactionLookup bool) (antigravityReasoningReplayScope, []byte, bool, error) {
 	if doc == nil || !antigravityUsesReasoningReplayCache(modelName) {
 		return antigravityReasoningReplayScope{}, nil, false, nil
 	}
-	reserveOnMiss := !countTokens
+	reserveOnMiss := !countTokens && !readOnly
 	if doc.Get("request.contents").Exists() {
-		scope, changed, err := prepareAntigravityGeminiReasoningReplayPayloadDocWithOptions(ctx, modelName, req, opts, doc, true, countTokens)
+		scope, changed, err := prepareAntigravityGeminiReasoningReplayPayloadDocWithMode(ctx, modelName, req, opts, doc, true, countTokens, readOnly, compactionLookup)
+		if reserveOnMiss && opts.SourceFormat == sdktranslator.FormatOpenAIResponse {
+			scope.recordCompactionContextHash = true
+		}
 		var replayRequestPayload []byte
 		if reserveOnMiss && scope.valid() {
 			replayRequestPayload, _ = antigravityReplayRequestEnvelopeFromDoc(doc)
@@ -850,9 +869,12 @@ func prepareGeminiTopLevelReasoningReplayPayloadDocWithMode(ctx context.Context,
 			_ = wrappedDoc.SetRawBytes(key, []byte(val.Raw))
 		}
 	}
-	scope, changed, err := prepareAntigravityGeminiReasoningReplayPayloadDocWithOptions(ctx, modelName, req, opts, wrappedDoc, false, countTokens)
+	scope, changed, err := prepareAntigravityGeminiReasoningReplayPayloadDocWithMode(ctx, modelName, req, opts, wrappedDoc, false, countTokens, readOnly, compactionLookup)
 	if err != nil {
 		return scope, nil, false, err
+	}
+	if reserveOnMiss && opts.SourceFormat == sdktranslator.FormatOpenAIResponse {
+		scope.recordCompactionContextHash = true
 	}
 	if changed {
 		if updatedContents := wrappedDoc.Get("request.contents"); updatedContents.Exists() {
@@ -985,7 +1007,10 @@ func clearAntigravityReasoningReplayOnInvalidSignature(ctx context.Context, scop
 		return nil
 	}
 	bodyText := strings.ToLower(string(body))
-	if !strings.Contains(bodyText, "thoughtsignature") && !strings.Contains(bodyText, "thought_signature") && !strings.Contains(bodyText, "signature") {
+	if !strings.Contains(bodyText, "thoughtsignature") &&
+		!strings.Contains(bodyText, "thought_signature") &&
+		!strings.Contains(bodyText, "signature") &&
+		!strings.Contains(bodyText, "does not match with tool call context") {
 		return nil
 	}
 	_, errDelete := internalcache.DeleteAntigravityReasoningReplayItemsIfUnchanged(ctx, scope.modelName, scope.sessionKey, scope.cacheSnapshot)
@@ -2098,8 +2123,18 @@ func antigravityPartHasFunctionResponse(part ojson.Result) bool {
 	return ok
 }
 
+func antigravityPartHasServerSideTool(part ojson.Result) bool {
+	if !part.IsObject() {
+		return false
+	}
+	return part.Get("toolCall").IsObject() ||
+		part.Get("tool_call").IsObject() ||
+		part.Get("toolResponse").IsObject() ||
+		part.Get("tool_response").IsObject()
+}
+
 func antigravityReplayPartFingerprint(part ojson.Result) (kind, fingerprint string) {
-	if _, hasFC := antigravityPartFunctionCall(part); hasFC || antigravityPartHasFunctionResponse(part) {
+	if _, hasFC := antigravityPartFunctionCall(part); hasFC || antigravityPartHasFunctionResponse(part) || antigravityPartHasServerSideTool(part) {
 		return "", ""
 	}
 	text := part.Get("text")
@@ -2385,8 +2420,9 @@ func (i *antigravityReplayRequestIndex) openAIChatContextFingerprint(contentInde
 func (i *antigravityReplayRequestIndex) compactionContextFingerprint(contentIndex int) string {
 	if i.compactionContextFingerprints == nil {
 		i.compactionContextFingerprints = newAntigravityReplayContextFingerprintsWithOptions(i.payload, i.contents, i.validContents, antigravityReplayContextFingerprintOptions{
-			includeTools:       true,
-			ignoreThoughtParts: true,
+			includeTools:             true,
+			functionDeclarationsOnly: true,
+			ignoreThoughtParts:       true,
 		})
 	}
 	return antigravityCompactionReplayContextPrefix + i.compactionContextFingerprints.at(contentIndex)
@@ -2431,9 +2467,10 @@ func (i *antigravityReplayRequestIndex) pendingModelContentIndex() (contentIndex
 // prefix lookup is O(1). Prefix sums are appended in content order on first
 // use, so at() mutates the running hasher and is not safe for concurrent use.
 type antigravityReplayContextFingerprintOptions struct {
-	includeTools       bool
-	includeToolConfig  bool
-	ignoreThoughtParts bool
+	includeTools             bool
+	functionDeclarationsOnly bool
+	includeToolConfig        bool
+	ignoreThoughtParts       bool
 }
 
 type antigravityReplayContextFingerprints struct {
@@ -2482,14 +2519,51 @@ func newAntigravityReplayContextFingerprintsWithOptions(
 	}
 	for _, path := range paths {
 		if value := util.GetGJSONBytesNoCopy(payload, path); value.Exists() {
+			rawValue := []byte(value.Raw)
+			if path == "request.tools" && opts.functionDeclarationsOnly {
+				rawValue = antigravityCompactionToolDeclarationsJSON(value)
+				if len(rawValue) == 0 {
+					continue
+				}
+			}
 			fingerprints.writeString(path)
 			fingerprints.writeByte(0)
-			fingerprints.write(antigravityCanonicalReplayJSON([]byte(value.Raw)))
+			fingerprints.write(antigravityCanonicalReplayJSON(rawValue))
 			fingerprints.writeByte(0)
 		}
 	}
 	fingerprints.sums = []string{fingerprints.sum()}
 	return fingerprints
+}
+
+// antigravityCompactionToolDeclarationsJSON normalizes request.tools to its
+// function declaration entries so compaction lookups stay bound to function
+// declarations while ignoring built-in tools (such as googleSearch) that are
+// stripped on compaction turns.
+func antigravityCompactionToolDeclarationsJSON(tools ojson.Result) []byte {
+	if !tools.IsArray() {
+		return nil
+	}
+	kept := make([]string, 0, len(tools.Array()))
+	for _, entry := range tools.Array() {
+		if !entry.IsObject() {
+			continue
+		}
+		for _, field := range []string{"functionDeclarations", "function_declarations"} {
+			decls := entry.Get(field)
+			if decls.IsArray() && len(decls.Array()) > 0 {
+				toolDoc := ojson.NewDocString("{}")
+				if toolDoc.SetRawBytes("functionDeclarations", []byte(decls.Raw)) == nil {
+					kept = append(kept, toolDoc.String())
+				}
+				break
+			}
+		}
+	}
+	if len(kept) == 0 {
+		return nil
+	}
+	return []byte("[" + strings.Join(kept, ",") + "]")
 }
 
 func (f *antigravityReplayContextFingerprints) write(data []byte) {
@@ -3293,10 +3367,11 @@ type antigravityPendingThoughtSignature struct {
 }
 
 type antigravityStreamingReplayToolCall struct {
-	call      *translatorcommon.VertexStreamingToolCall
-	partIndex int
-	signature string
-	rawChunks []string
+	call              *translatorcommon.VertexStreamingToolCall
+	partIndex         int
+	signature         string
+	signatureInferred bool
+	rawChunks         []string
 }
 
 type antigravityReasoningReplayAccumulator struct {
@@ -3314,6 +3389,7 @@ type antigravityReasoningReplayAccumulator struct {
 	thoughtText                   strings.Builder
 	visiblePartIndex              int
 	thoughtPartIndex              int
+	serverSideToolBoundary        int
 	lastResponseKind              string
 	pendingSignatures             []antigravityPendingThoughtSignature
 	pendingContinuationToks       []string
@@ -3330,9 +3406,10 @@ func (c *antigravityStreamingReplayToolCall) Clone() *antigravityStreamingReplay
 		return nil
 	}
 	cloned := &antigravityStreamingReplayToolCall{
-		partIndex: c.partIndex,
-		signature: c.signature,
-		rawChunks: append([]string(nil), c.rawChunks...),
+		partIndex:         c.partIndex,
+		signature:         c.signature,
+		signatureInferred: c.signatureInferred,
+		rawChunks:         append([]string(nil), c.rawChunks...),
 	}
 	if c.call != nil {
 		call := translatorcommon.NewVertexStreamingToolCall(c.call.RawName, c.call.Name, c.call.UpstreamID, c.call.ID, c.call.Index)
@@ -3360,6 +3437,7 @@ func (a *antigravityReasoningReplayAccumulator) Clone() *antigravityReasoningRep
 		nextPartIndex:                 a.nextPartIndex,
 		visiblePartIndex:              a.visiblePartIndex,
 		thoughtPartIndex:              a.thoughtPartIndex,
+		serverSideToolBoundary:        a.serverSideToolBoundary,
 		lastResponseKind:              a.lastResponseKind,
 		pendingSignatures:             append([]antigravityPendingThoughtSignature(nil), a.pendingSignatures...),
 		pendingContinuationToks:       append([]string(nil), a.pendingContinuationToks...),
@@ -3500,7 +3578,7 @@ func (i *antigravityReplayRequestIndex) reasoningReplayItemsFromRequest() [][]by
 				}
 				continue
 			}
-			if antigravityPartHasFunctionResponse(part) || signature == "" {
+			if antigravityPartHasFunctionResponse(part) || antigravityPartHasServerSideTool(part) || signature == "" {
 				continue
 			}
 			targetPart := part
@@ -3520,6 +3598,21 @@ func (i *antigravityReplayRequestIndex) reasoningReplayItemsFromRequest() [][]by
 		}
 	}
 	return items
+}
+
+func (a *antigravityReasoningReplayAccumulator) hasUsedSignature(signature string) bool {
+	if a == nil || signature == "" {
+		return false
+	}
+	if a.activeStreamingFC != nil && a.activeStreamingFC.signature == signature {
+		return true
+	}
+	for _, raw := range a.items {
+		if strings.TrimSpace(ojson.GetBytesNoCopy(raw, "thoughtSignature").String()) == signature {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *antigravityReasoningReplayAccumulator) appendItem(item []byte) {
@@ -3547,6 +3640,7 @@ func (a *antigravityReasoningReplayAccumulator) attachDetachedSignatureToLastFun
 			return false
 		}
 		a.activeStreamingFC.signature = signature
+		a.activeStreamingFC.signatureInferred = true
 		return true
 	}
 	for itemIndex := len(a.items) - 1; itemIndex >= 0; itemIndex-- {
@@ -3600,7 +3694,8 @@ func (a *antigravityReasoningReplayAccumulator) claimPrecedingTurnThoughtSignatu
 		item := util.ParseGJSONBytesNoCopy(a.items[itemIndex])
 		if item.Get("type").String() != "thought_signature" ||
 			int(item.Get("contentIndex").Int()) != a.contentIndex ||
-			item.Get("targetKind").String() != "thought" {
+			item.Get("targetKind").String() != "thought" ||
+			int(item.Get("partIndex").Int()) < a.serverSideToolBoundary {
 			continue
 		}
 		if sig := strings.TrimSpace(item.Get("thoughtSignature").String()); sig != "" {
@@ -3633,6 +3728,39 @@ func (a *antigravityReasoningReplayAccumulator) observeResponsePayload(payload [
 			return true
 		}
 		if antigravityPartHasFunctionResponse(part) {
+			return true
+		}
+		if antigravityPartHasServerSideTool(part) {
+			// Server-side toolCall/toolResponse signatures belong exclusively to
+			// those parts; binding them to a neighboring functionCall causes
+			// upstream 400 "Tool type of function_call part does not match with
+			// tool call context" errors on replay.
+			// Do not abort activeStreamingFC here: Vertex streaming can interleave
+			// toolResponse between partialArgs chunks of a functionCall.
+			if a.thoughtText.Len() > 0 {
+				a.flushPendingThoughtSignaturesForKind("thought")
+			}
+			if a.visibleText.Len() > 0 {
+				a.flushPendingThoughtSignaturesForKind("text")
+			}
+			a.thoughtText.Reset()
+			a.visibleText.Reset()
+			if signature != "" && a.activeStreamingFC != nil && a.activeStreamingFC.signatureInferred && a.activeStreamingFC.signature == signature {
+				a.activeStreamingFC.signature = ""
+				a.activeStreamingFC.signatureInferred = false
+			}
+			for _, pending := range a.pendingSignatures {
+				if pending.signature != "" && pending.signature != signature && !a.hasUsedSignature(pending.signature) {
+					delete(a.seenSignatures, pending.signature)
+				}
+			}
+			a.pendingSignatures = nil
+			if signature != "" {
+				a.seenSignatures[signature] = true
+			}
+			a.observedOutput = true
+			a.serverSideToolBoundary = pi + 1
+			a.lastResponseKind = "server_side_tool"
 			return true
 		}
 		if a.activeStreamingFC != nil {
@@ -3708,7 +3836,7 @@ func (a *antigravityReasoningReplayAccumulator) observeResponsePayload(payload [
 			if targetKind == "" {
 				targetKind = a.lastResponseKind
 			}
-			unmatchedDetachedCarrier := signatureOnly && a.lastResponseKind == targetKind && ((targetKind == "text" && a.visibleText.Len() == 0) || (targetKind == "thought" && a.thoughtText.Len() == 0))
+			unmatchedDetachedCarrier := signatureOnly && a.lastResponseKind == targetKind && (targetKind == "server_side_tool" || (targetKind == "text" && a.visibleText.Len() == 0) || (targetKind == "thought" && a.thoughtText.Len() == 0))
 			if unmatchedDetachedCarrier {
 				a.seenSignatures[signature] = true
 			} else if len(a.pendingSignatures)+len(a.items)+1 > internalcache.AntigravityReasoningReplayCacheMaxItemsPerEntry || a.itemBytes+len(signature) > internalcache.AntigravityReasoningReplayCacheMaxBytesPerEntry {
@@ -3933,8 +4061,10 @@ func (a *antigravityReasoningReplayAccumulator) observeFunctionCallPart(pi int, 
 		return
 	}
 	if active := a.activeStreamingFC; active != nil && active.call != nil && active.call.CanContinueWith(fc) {
-		if signature != "" && active.signature == "" {
+		if signature != "" && (active.signature == "" || active.signatureInferred) {
 			active.signature = signature
+			active.signatureInferred = false
+			a.seenSignatures[signature] = true
 		}
 		if upstreamID := strings.TrimSpace(fc.Get("id").String()); upstreamID != "" && active.call.UpstreamID == "" {
 			active.call.UpstreamID = strings.Clone(upstreamID)
@@ -3972,10 +4102,11 @@ func (a *antigravityReasoningReplayAccumulator) observeFunctionCallPart(pi int, 
 			return
 		}
 		active := &antigravityStreamingReplayToolCall{
-			call:      call,
-			partIndex: pi,
-			signature: resolvedSig,
-			rawChunks: []string{strings.Clone(fc.Raw)},
+			call:              call,
+			partIndex:         pi,
+			signature:         resolvedSig,
+			signatureInferred: signature == "" && resolvedSig != "",
+			rawChunks:         []string{strings.Clone(fc.Raw)},
 		}
 		if done {
 			a.flushCompletedStreamingFunctionCall(active)
