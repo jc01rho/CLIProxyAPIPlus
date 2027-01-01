@@ -81,7 +81,7 @@ func TestAuthFileModels_ClaudeAliasForkPreservesSourceAndAlias(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/v0/management/auth-files/models?name="+auth.FileName, nil)
+	req := httptest.NewRequest(http.MethodGet, "/v8/management/credentials/models?name="+auth.FileName, nil)
 	req.Header.Set("Authorization", "Bearer "+secret)
 	server.Handler().ServeHTTP(rec, req)
 

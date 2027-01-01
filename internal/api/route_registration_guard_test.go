@@ -49,6 +49,112 @@ func submatchSet(pattern *regexp.Regexp, src string) map[string]struct{} {
 	return out
 }
 
+// retiredUpstreamV0ManagementHandlers lists upstream handlers whose /v0 route
+// registrations upstream retired in v8.2.0 (ac8a167c0, "retire built-in v0
+// management endpoints"). They no longer appear as s.mgmt.<Handler> route
+// registrations; some are still reached indirectly from v8 routes (for example
+// the OAuth auth-url handlers), so they must not be treated as unused code.
+var retiredUpstreamV0ManagementHandlers = map[string]struct{}{
+	"DeleteAPIKeys":                  {},
+	"DeleteAuthFile":                 {},
+	"DeleteClaudeKey":                {},
+	"DeleteCodexKey":                 {},
+	"DeleteGeminiKey":                {},
+	"DeleteInteractionsKey":          {},
+	"DeleteMetaKey":                  {},
+	"DeleteOAuthExcludedModels":      {},
+	"DeleteOAuthModelAlias":          {},
+	"DeleteOAuthRequestScopedErrors": {},
+	"DeleteOpenAICompat":             {},
+	"DeleteProxyURL":                 {},
+	"DeleteVertexCompatKey":          {},
+	"DeleteXAIKey":                   {},
+	"FetchCredentialQuota":           {},
+	"GetAPIKeys":                     {},
+	"GetClaudeKeys":                  {},
+	"GetCodexKeys":                   {},
+	"GetConfig":                      {},
+	"GetConfigYAML":                  {},
+	"GetDebug":                       {},
+	"GetErrorLogsMaxFiles":           {},
+	"GetForceModelPrefix":            {},
+	"GetGeminiKeys":                  {},
+	"GetInteractionsKeys":            {},
+	"GetLoggingToFile":               {},
+	"GetLogsMaxTotalSizeMB":          {},
+	"GetMaxRetryCredentials":         {},
+	"GetMaxRetryInterval":            {},
+	"GetMetaKeys":                    {},
+	"GetOAuthCallback":               {},
+	"GetOAuthExcludedModels":         {},
+	"GetOAuthModelAlias":             {},
+	"GetOAuthRequestScopedErrors":    {},
+	"GetOpenAICompat":                {},
+	"GetProxyURL":                    {},
+	"GetQuotaProviders":              {},
+	"GetRequestLog":                  {},
+	"GetRequestRetry":                {},
+	"GetRoutingStrategy":             {},
+	"GetSwitchPreviewModel":          {},
+	"GetSwitchProject":               {},
+	"GetUsageStatisticsEnabled":      {},
+	"GetVertexCompatKeys":            {},
+	"GetWebsocketAuth":               {},
+	"GetXAIKeys":                     {},
+	"ImportVertexCredential":         {},
+	"PatchAPIKeys":                   {},
+	"PatchClaudeKey":                 {},
+	"PatchCodexKey":                  {},
+	"PatchGeminiKey":                 {},
+	"PatchInteractionsKey":           {},
+	"PatchMetaKey":                   {},
+	"PatchOAuthExcludedModels":       {},
+	"PatchOAuthModelAlias":           {},
+	"PatchOAuthRequestScopedErrors":  {},
+	"PatchOpenAICompat":              {},
+	"PatchVertexCompatKey":           {},
+	"PatchXAIKey":                    {},
+	"PostOAuthCallback":              {},
+	"PutAPIKeys":                     {},
+	"PutClaudeKeys":                  {},
+	"PutCodexKeys":                   {},
+	"PutConfigYAML":                  {},
+	"PutDebug":                       {},
+	"PutErrorLogsMaxFiles":           {},
+	"PutForceModelPrefix":            {},
+	"PutGeminiKeys":                  {},
+	"PutInteractionsKeys":            {},
+	"PutLoggingToFile":               {},
+	"PutLogsMaxTotalSizeMB":          {},
+	"PutMaxRetryCredentials":         {},
+	"PutMaxRetryInterval":            {},
+	"PutMetaKeys":                    {},
+	"PutOAuthExcludedModels":         {},
+	"PutOAuthModelAlias":             {},
+	"PutOAuthRequestScopedErrors":    {},
+	"PutOpenAICompat":                {},
+	"PutProxyURL":                    {},
+	"PutRequestLog":                  {},
+	"PutRequestRetry":                {},
+	"PutRoutingStrategy":             {},
+	"PutSwitchPreviewModel":          {},
+	"PutSwitchProject":               {},
+	"PutUsageStatisticsEnabled":      {},
+	"PutVertexCompatKeys":            {},
+	"PutWebsocketAuth":               {},
+	"PutXAIKeys":                     {},
+	"RequestAnthropicToken":          {},
+	"RequestAntigravityToken":        {},
+	"RequestCodexToken":              {},
+	"RequestDevinToken":              {},
+	"RequestKimiAIToken":             {},
+	"RequestKimiToken":               {},
+	"RequestMetaToken":               {},
+	"RequestXAIToken":                {},
+	"ResetCredentialQuota":           {},
+	"UploadAuthFile":                 {},
+}
+
 // An upstream merge can move route registration between files and silently
 // drop a fork handler; every management handler must stay registered.
 func TestEveryManagementHandlerIsRegistered(t *testing.T) {
@@ -59,6 +165,9 @@ func TestEveryManagementHandlerIsRegistered(t *testing.T) {
 	}
 	var missing []string
 	for name := range handlers {
+		if _, retired := retiredUpstreamV0ManagementHandlers[name]; retired {
+			continue
+		}
 		if _, ok := registered[name]; !ok {
 			missing = append(missing, name)
 		}
