@@ -336,6 +336,7 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 	}
 	// Upstream hard limits win over user payload rules: a rejected request cannot be retried usefully.
 	helps.TransformDocBytes(doc, func(b []byte) []byte { return e.capMaxTokens(ctx, b, baseModel) })
+	syncClaudeSentPredecessorFromFinalDoc(&diagnosticsState, doc)
 	extraBetas, _ = extractAndRemoveBetasDoc(doc)
 	bodyForUpstream := doc.Bytes()
 	if cloaked {
@@ -496,22 +497,22 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 			}
 		}
 
+		const pendingTerminalLimit = 1 << 20 // 1 MiB cap for uncompleted upstream terminal events
 		continuityCommitted := false
-		commitStreamContinuity := func(messageID, responseContentHash string) {
+		commitStreamContinuity := func(messageID, responseContentHash, responseDetailHash string) {
 			if continuityCommitted || messageID == "" {
 				return
 			}
 			continuityCommitted = true
-			commitClaudeContinuityWithResponse(diagnosticsState, messageID, helps.HeaderValueCaseInsensitive(httpResp.Header, "request-id"), responseContentHash)
+			commitClaudeContinuityWithResponse(diagnosticsState, messageID, helps.HeaderValueCaseInsensitive(httpResp.Header, "request-id"), responseContentHash, responseDetailHash)
 			e.rememberClaudeOAuthToolAliases(body, oauthToolNamesReverseMap, messageID)
 		}
-		streamSource := io.Reader(decodedBody)
+		var lineageObserver *helps.ClaudeAssistantStreamObserver
 		if diagnosticsState.matchHistoryLineage && diagnosticsState.key != "" {
-			streamSource = helps.WrapClaudeContinuityStream(streamSource, oauthToolNamesReverseMap, commitStreamContinuity)
+			lineageObserver = helps.NewClaudeAssistantStreamObserver(nil)
 		}
-		streamBody := threadBetas.StreamReader(streamSource, func(messageID string) {
-			commitStreamContinuity(messageID, "")
-		})
+		withholdTerminal := diagnosticsState.key != ""
+		streamBody := threadBetas.StreamReader(decodedBody, nil)
 		// If the response target is Claude, directly forward complete SSE events without translation.
 		// A thread continuation omits earlier context, so another model cannot serve it.
 		clientHold := !mtState.continued && claudeCredentialUsesOAuth(auth, apiKey) &&
@@ -526,20 +527,37 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 			upstreamCompleted := false
 			forwardedEvent := false
 			var bufferedEvents [][]byte
-			flushEvent := func() (bool, error) {
+			sawNonEmpty := false
+			isRawJSON := false
+			var pendingEvents [][]byte
+			pendingBytes := 0
+			var flushErr error
+			flushEvent := func() bool {
 				if event.Len() == 0 {
-					return true, nil
+					return true
 				}
-				observeClaudeSSEEvent(event.Bytes(), &upstreamMessageID, &upstreamCompleted, &upstreamStreamErr)
-				streamUsage.ObserveClaudeSSEEvent(event.Bytes())
 				cloned := bytes.Clone(event.Bytes())
 				event.Reset()
-				errEvent := classifyClaudeStreamErrorEvent(cloned, httpResp.Header, e.modelLevelCooling())
-				if clientHold && errEvent == nil {
-					bufferedEvents = append(bufferedEvents, cloned)
-					return true, nil
+				restoredEvent, errRestoreEvent := restoreClaudeOAuthToolNamesFromSSEEvent(cloned, claudeToolPrefix, auth.ToolPrefixDisabled(), oauthToolNamesReverseMap)
+				if errRestoreEvent != nil {
+					pendingEvents = nil
+					pendingBytes = 0
+					flushErr = fmt.Errorf("restore Claude OAuth tool name from streaming response: %w", errRestoreEvent)
+					return false
 				}
-				if errEvent != nil {
+				cloned = restoredEvent
+				if isRawJSON {
+					cloned = e.restoreResponseModel(cloned, req.Model)
+				}
+				for _, evLine := range bytes.Split(cloned, []byte("\n")) {
+					advisorState.ObserveSSELine(evLine)
+				}
+				observeClaudeSSEEvent(cloned, &upstreamMessageID, &upstreamCompleted, &upstreamStreamErr)
+				streamUsage.ObserveClaudeSSEEvent(cloned)
+				if lineageObserver != nil {
+					lineageObserver.ObserveSSEEvent(cloned)
+				}
+				if errEvent := classifyClaudeStreamErrorEvent(cloned, httpResp.Header, e.modelLevelCooling()); errEvent != nil {
 					// Before any event reached the client the classified error stays
 					// retryable on another credential; once the stream is committed the
 					// client also receives the upstream error event itself.
@@ -547,17 +565,38 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 						select {
 						case out <- cliproxyexecutor.StreamChunk{Payload: cloned}:
 						case <-ctx.Done():
-							return false, nil
+							return false
 						}
 					}
-					return true, errEvent
+					pendingEvents = nil
+					pendingBytes = 0
+					flushErr = errEvent
+					return false
+				}
+				if clientHold {
+					bufferedEvents = append(bufferedEvents, cloned)
+					return true
+				}
+				if upstreamStreamErr != nil {
+					pendingEvents = nil
+					pendingBytes = 0
+				} else if withholdTerminal && (upstreamCompleted || len(pendingEvents) > 0 || isClaudeTerminalSSEEvent(cloned)) {
+					if !upstreamCompleted && pendingBytes+len(cloned) > pendingTerminalLimit {
+						pendingEvents = nil
+						pendingBytes = 0
+						flushErr = errors.New("Claude continuity stream completion exceeds buffer limit")
+						return false
+					}
+					pendingEvents = append(pendingEvents, cloned)
+					pendingBytes += len(cloned)
+					return true
 				}
 				select {
 				case out <- cliproxyexecutor.StreamChunk{Payload: cloned}:
 					forwardedEvent = true
-					return true, nil
+					return true
 				case <-ctx.Done():
-					return false, nil
+					return false
 				}
 			}
 			for scanner.Scan() {
@@ -566,24 +605,26 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 					sseBuf.Write(line)
 					sseBuf.WriteByte('\n')
 				}
+				trimmedLine := bytes.TrimSpace(line)
+				if !sawNonEmpty && len(trimmedLine) > 0 {
+					sawNonEmpty = true
+					isRawJSON = bytes.HasPrefix(trimmedLine, []byte("{"))
+				}
 				helps.AppendAPIResponseChunk(ctx, e.cfg, line)
 				reporter.ObserveResponseModel(line)
 				streamUsage.ObserveClaudeStream(line)
-				restoredLine, errRestore := restoreClaudeOAuthToolNamesFromStreamLine(line, claudeToolPrefix, auth.ToolPrefixDisabled(), oauthToolNamesReverseMap)
-				if errRestore != nil {
-					emitResponseError(fmt.Errorf("restore Claude OAuth tool name from streaming response: %w", errRestore))
-					return
+				if !isRawJSON {
+					line = e.restoreResponseModel(line, req.Model)
 				}
-				line = e.restoreResponseModel(restoredLine, req.Model)
-				advisorState.ObserveSSELine(line)
 				event.Write(line)
 				event.WriteByte('\n')
-				if len(bytes.TrimSpace(line)) == 0 {
-					if flushed, errEvent := flushEvent(); errEvent != nil {
-						emitResponseError(errEvent)
-						return
-					} else if !flushed {
-						emitCancellation(ctx.Err())
+				if !isRawJSON && len(trimmedLine) == 0 {
+					if !flushEvent() {
+						if flushErr != nil {
+							emitResponseError(flushErr)
+						} else {
+							emitCancellation(ctx.Err())
+						}
 						return
 					}
 					if upstreamCompleted || (upstreamStreamErr != nil && !clienterror.IsClaudePolicyRefusalError(upstreamStreamErr)) {
@@ -591,11 +632,12 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 					}
 				}
 			}
-			if flushed, errEvent := flushEvent(); errEvent != nil {
-				emitResponseError(errEvent)
-				return
-			} else if !flushed {
-				emitCancellation(ctx.Err())
+			if scanner.Err() == nil && !flushEvent() {
+				if flushErr != nil {
+					emitResponseError(flushErr)
+				} else {
+					emitCancellation(ctx.Err())
+				}
 				return
 			}
 			if clientHold && upstreamCompleted && clienterror.IsClaudePolicyRefusalError(upstreamStreamErr) {
@@ -648,7 +690,7 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 					}
 				}
 			}
-			if !upstreamCompleted || upstreamStreamErr != nil {
+			if !upstreamCompleted || upstreamStreamErr != nil || scanner.Err() != nil {
 				if emitCancellation(scanner.Err()) {
 					return
 				}
@@ -671,7 +713,20 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 				}
 			}
 			if upstreamCompleted {
-				commitStreamContinuity(upstreamMessageID, "")
+				respContentHash := ""
+				respDetailHash := ""
+				if lineageObserver != nil {
+					respContentHash = lineageObserver.Sum()
+					respDetailHash = lineageObserver.DetailSum()
+				}
+				commitStreamContinuity(upstreamMessageID, respContentHash, respDetailHash)
+				for i := range pendingEvents {
+					select {
+					case out <- cliproxyexecutor.StreamChunk{Payload: pendingEvents[i]}:
+					case <-ctx.Done():
+						return
+					}
+				}
 				if mtState.applied && mtState.enabled {
 					replyFP := claudeReplyFingerprintFromSSE(sseBuf.Bytes())
 					e.storeClaudeMessageThreadAnchor(mtState, upstreamMessageID, replyFP, time.Now())
@@ -689,45 +744,45 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 		var upstreamStreamErr error
 		var eventBuf bytes.Buffer
 		var sseBuf bytes.Buffer
+		var restoredEventBuf bytes.Buffer
+		var pendingMultiLineData [][]byte
 		upstreamCompleted := false
-		streamEventName := ""
-		for scanner.Scan() {
-			line := scanner.Bytes()
-			if mtState.applied {
-				sseBuf.Write(line)
-				sseBuf.WriteByte('\n')
-			}
-			eventBuf.Write(line)
-			eventBuf.WriteByte('\n')
-			if len(bytes.TrimSpace(line)) == 0 {
-				observeClaudeSSEEvent(eventBuf.Bytes(), &upstreamMessageID, &upstreamCompleted, &upstreamStreamErr)
-				streamUsage.ObserveClaudeSSEEvent(eventBuf.Bytes())
-				eventBuf.Reset()
-			}
-			helps.AppendAPIResponseChunk(ctx, e.cfg, line)
-			reporter.ObserveResponseModel(line)
-			streamUsage.ObserveClaudeStream(line)
-			restoredLine, errRestore := restoreClaudeOAuthToolNamesFromStreamLine(line, claudeToolPrefix, auth.ToolPrefixDisabled(), oauthToolNamesReverseMap)
+		sawNonEmpty := false
+		isRawJSON := false
+		hasTranslatedOutput := false
+		holdingTerminal := false
+		var pendingChunks [][]byte
+		pendingUpstreamBytes := 0
+		processTranslatedLine := func(rawLine []byte) bool {
+			restoredLine, errRestore := restoreClaudeOAuthToolNamesFromStreamLine(rawLine, claudeToolPrefix, auth.ToolPrefixDisabled(), oauthToolNamesReverseMap)
 			if errRestore != nil {
 				emitResponseError(fmt.Errorf("restore Claude OAuth tool name from streaming response: %w", errRestore))
-				return
+				return false
 			}
-			line = e.restoreResponseModel(restoredLine, req.Model)
-			advisorState.ObserveSSELine(line)
-			trimmedLine := bytes.TrimSpace(line)
-			if field, value, found := bytes.Cut(trimmedLine, []byte(":")); found {
-				value = bytes.TrimSpace(value)
-				switch string(field) {
-				case "event":
-					streamEventName = string(value)
-				case "data":
-					if errEvent := classifyClaudeStreamError(streamEventName, value, httpResp.Header, e.modelLevelCooling()); errEvent != nil {
-						emitResponseError(errEvent)
-						return
-					}
+			procLine := e.restoreResponseModel(restoredLine, req.Model)
+			restoredEventBuf.Write(procLine)
+			restoredEventBuf.WriteByte('\n')
+			advisorState.ObserveSSELine(procLine)
+			helps.RecordClaudeWebSearchResultsContext(ctx, webSearchSessionKey, procLine, webSearchTTL, webSearchLimit)
+			isTerminalDelta, isStopLine, isRefusalOrError := classifyClaudeSSELineForStream(procLine)
+			if isRefusalOrError || upstreamStreamErr != nil {
+				holdingTerminal = false
+				pendingChunks = nil
+				pendingUpstreamBytes = 0
+			} else if withholdTerminal && (isTerminalDelta || isStopLine) {
+				holdingTerminal = true
+			}
+			if holdingTerminal && !isStopLine && !upstreamCompleted {
+				if pendingUpstreamBytes+len(procLine) > pendingTerminalLimit {
+					emitResponseError(errors.New("Claude continuity stream completion exceeds buffer limit"))
+					return false
 				}
+				pendingUpstreamBytes += len(procLine)
 			}
-			helps.RecordClaudeWebSearchResultsContext(ctx, webSearchSessionKey, line, webSearchTTL, webSearchLimit)
+			if errEvent := classifyClaudeStreamErrorLine(procLine, httpResp.Header, e.modelLevelCooling()); errEvent != nil {
+				emitResponseError(errEvent)
+				return false
+			}
 			chunks := sdktranslator.TranslateStream(
 				ctx,
 				to,
@@ -735,7 +790,7 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 				req.Model,
 				helps.ApplyPatchOriginalRequest(req, opts),
 				bodyForTranslation,
-				bytes.Clone(line),
+				bytes.Clone(procLine),
 				&param,
 			)
 			if responseFormat == sdktranslator.FormatOpenAIResponse && helps.ApplyPatchTranslationError(param) == nil {
@@ -743,41 +798,134 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 					chunks[i] = helps.EnsureResponsesUsageDetails(chunk)
 				}
 			}
-			helps.RecordApplyPatchStreamFailure(ctx, param, reporter, statusErr{code: http.StatusBadGateway, msg: helps.ApplyPatchUpstreamErrorMessage})
-			for i := range chunks {
-				select {
-				case out <- cliproxyexecutor.StreamChunk{Payload: chunks[i]}:
-				case <-ctx.Done():
-					if eventBuf.Len() > 0 {
-						observeClaudeSSEEvent(eventBuf.Bytes(), &upstreamMessageID, &upstreamCompleted, &upstreamStreamErr)
-						streamUsage.ObserveClaudeSSEEvent(eventBuf.Bytes())
-						eventBuf.Reset()
+			if upstreamStreamErr == nil && !isRefusalOrError {
+				helps.RecordApplyPatchStreamFailure(ctx, param, reporter, statusErr{code: http.StatusBadGateway, msg: helps.ApplyPatchUpstreamErrorMessage})
+			}
+			if helps.ApplyPatchTranslationError(param) != nil {
+				holdingTerminal = false
+				pendingChunks = nil
+				pendingUpstreamBytes = 0
+				if upstreamStreamErr != nil || isRefusalOrError {
+					chunks = nil
+				}
+			} else {
+				for _, chunk := range chunks {
+					if len(bytes.TrimSpace(chunk)) > 0 {
+						hasTranslatedOutput = true
+						break
 					}
-					if !upstreamCompleted {
-						emitCancellation(ctx.Err())
+				}
+			}
+			if holdingTerminal {
+				pendingChunks = append(pendingChunks, chunks...)
+			} else {
+				for i := range chunks {
+					select {
+					case out <- cliproxyexecutor.StreamChunk{Payload: chunks[i]}:
+					case <-ctx.Done():
+						if eventBuf.Len() > 0 {
+							observeClaudeSSEEvent(eventBuf.Bytes(), &upstreamMessageID, &upstreamCompleted, &upstreamStreamErr)
+							streamUsage.ObserveClaudeSSEEvent(eventBuf.Bytes())
+							eventBuf.Reset()
+						}
+						if !upstreamCompleted {
+							emitCancellation(ctx.Err())
+						}
+						return false
 					}
+				}
+			}
+			if upstreamStreamErr == nil && !isRefusalOrError && helps.StopApplyPatchStream(ctx, param, reporter, out, statusErr{code: http.StatusBadGateway, msg: helps.ApplyPatchUpstreamErrorMessage}) {
+				return false
+			}
+			return true
+		}
+		flushMultiLineData := func() bool {
+			if len(pendingMultiLineData) == 0 {
+				return true
+			}
+			joined := bytes.TrimSpace(bytes.Join(pendingMultiLineData, []byte(" ")))
+			pendingMultiLineData = nil
+			if len(joined) == 0 {
+				return true
+			}
+			return processTranslatedLine(append([]byte("data: "), joined...))
+		}
+		for scanner.Scan() {
+			line := scanner.Bytes()
+			if mtState.applied {
+				sseBuf.Write(line)
+				sseBuf.WriteByte('\n')
+			}
+			trimmedLine := bytes.TrimSpace(line)
+			if !sawNonEmpty && len(trimmedLine) > 0 {
+				sawNonEmpty = true
+				isRawJSON = bytes.HasPrefix(trimmedLine, []byte("{"))
+			}
+			eventBuf.Write(line)
+			eventBuf.WriteByte('\n')
+			helps.AppendAPIResponseChunk(ctx, e.cfg, line)
+			reporter.ObserveResponseModel(line)
+			streamUsage.ObserveClaudeStream(line)
+			if isRawJSON {
+				continue
+			}
+			if len(trimmedLine) == 0 {
+				if !flushMultiLineData() {
+					return
+				}
+				observeClaudeSSEEvent(eventBuf.Bytes(), &upstreamMessageID, &upstreamCompleted, &upstreamStreamErr)
+				streamUsage.ObserveClaudeSSEEvent(eventBuf.Bytes())
+				eventBuf.Reset()
+				if lineageObserver != nil && restoredEventBuf.Len() > 0 {
+					lineageObserver.ObserveSSEEvent(restoredEventBuf.Bytes())
+				}
+				restoredEventBuf.Reset()
+				if !processTranslatedLine(line) {
+					return
+				}
+				restoredEventBuf.Reset()
+				if upstreamCompleted || (upstreamStreamErr != nil && !clienterror.IsClaudePolicyRefusalError(upstreamStreamErr)) {
+					break
+				}
+				continue
+			}
+			if bytes.HasPrefix(trimmedLine, []byte("data:")) {
+				payload := bytes.TrimSpace(trimmedLine[len("data:"):])
+				if len(pendingMultiLineData) > 0 || (len(payload) > 0 && !bytes.Equal(payload, []byte("[DONE]")) && !ojson.ValidBytes(payload)) {
+					pendingMultiLineData = append(pendingMultiLineData, bytes.Clone(payload))
+					continue
+				}
+			}
+			if !processTranslatedLine(line) {
+				return
+			}
+		}
+		if scanner.Err() == nil && !isRawJSON && len(pendingMultiLineData) > 0 {
+			if !flushMultiLineData() {
+				return
+			}
+		}
+		if scanner.Err() == nil && eventBuf.Len() > 0 {
+			rawEvent := bytes.Clone(eventBuf.Bytes())
+			observeClaudeSSEEvent(rawEvent, &upstreamMessageID, &upstreamCompleted, &upstreamStreamErr)
+			streamUsage.ObserveClaudeSSEEvent(rawEvent)
+			eventBuf.Reset()
+			if isRawJSON && upstreamStreamErr == nil {
+				trimmedRaw := bytes.TrimSpace(rawEvent)
+				if len(trimmedRaw) > 0 && !processTranslatedLine(trimmedRaw) {
 					return
 				}
 			}
-			if helps.StopApplyPatchStream(ctx, param, reporter, out, statusErr{code: http.StatusBadGateway, msg: helps.ApplyPatchUpstreamErrorMessage}) {
-				return
-			}
-			if upstreamCompleted || (upstreamStreamErr != nil && !clienterror.IsClaudePolicyRefusalError(upstreamStreamErr)) {
-				break
-			}
-			if len(trimmedLine) == 0 {
-				streamEventName = ""
+			if lineageObserver != nil && restoredEventBuf.Len() > 0 {
+				lineageObserver.ObserveSSEEvent(restoredEventBuf.Bytes())
+				restoredEventBuf.Reset()
 			}
 		}
-		if eventBuf.Len() > 0 {
-			observeClaudeSSEEvent(eventBuf.Bytes(), &upstreamMessageID, &upstreamCompleted, &upstreamStreamErr)
-			streamUsage.ObserveClaudeSSEEvent(eventBuf.Bytes())
-			eventBuf.Reset()
-		}
-		if helps.EndApplyPatchStream(ctx, param, reporter, out, statusErr{code: http.StatusBadGateway, msg: helps.ApplyPatchUpstreamErrorMessage}) {
+		if upstreamStreamErr == nil && helps.EndApplyPatchStream(ctx, param, reporter, out, statusErr{code: http.StatusBadGateway, msg: helps.ApplyPatchUpstreamErrorMessage}) {
 			return
 		}
-		if !upstreamCompleted || upstreamStreamErr != nil {
+		if !upstreamCompleted || upstreamStreamErr != nil || scanner.Err() != nil {
 			if emitCancellation(scanner.Err()) {
 				return
 			}
@@ -799,8 +947,31 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 				return
 			}
 		}
+		if upstreamCompleted && !hasTranslatedOutput {
+			errEmpty := wrapClaudeFastRequestError(fastRequest, httpResp.StatusCode, statusErr{code: http.StatusBadGateway, msg: helps.ApplyPatchUpstreamErrorMessage})
+			helps.RecordAPIResponseError(ctx, e.cfg, errEmpty)
+			streamUsage.PublishFailure(ctx, reporter, errEmpty)
+			select {
+			case out <- cliproxyexecutor.StreamChunk{Err: errEmpty}:
+			case <-ctx.Done():
+			}
+			return
+		}
 		if upstreamCompleted {
-			commitStreamContinuity(upstreamMessageID, "")
+			respContentHash := ""
+			respDetailHash := ""
+			if lineageObserver != nil {
+				respContentHash = lineageObserver.Sum()
+				respDetailHash = lineageObserver.DetailSum()
+			}
+			commitStreamContinuity(upstreamMessageID, respContentHash, respDetailHash)
+			for i := range pendingChunks {
+				select {
+				case out <- cliproxyexecutor.StreamChunk{Payload: pendingChunks[i]}:
+				case <-ctx.Done():
+					return
+				}
+			}
 			if mtState.applied && mtState.enabled {
 				replyFP := claudeReplyFingerprintFromSSE(sseBuf.Bytes())
 				e.storeClaudeMessageThreadAnchor(mtState, upstreamMessageID, replyFP, time.Now())
@@ -834,6 +1005,27 @@ func classifyClaudeStreamErrorEvent(event []byte, headers http.Header, modelLeve
 		}
 	}
 	return classifyClaudeStreamError(eventName, data, headers, modelLevelCooling)
+}
+
+// classifyClaudeStreamErrorLine classifies one SSE line or raw JSON message.
+func classifyClaudeStreamErrorLine(line []byte, headers http.Header, modelLevelCooling bool) error {
+	trimmed := bytes.TrimSpace(line)
+	if len(trimmed) == 0 || bytes.HasPrefix(trimmed, []byte("event:")) {
+		return nil
+	}
+	payload := trimmed
+	if bytes.HasPrefix(trimmed, []byte("data:")) {
+		payload = bytes.TrimSpace(trimmed[len("data:"):])
+	} else if !bytes.HasPrefix(trimmed, []byte("{")) {
+		return nil
+	}
+	if len(payload) == 0 || bytes.Equal(payload, []byte("[DONE]")) || !ojson.ValidBytes(payload) {
+		return nil
+	}
+	if ojson.GetBytes(payload, "type").String() != "error" {
+		return nil
+	}
+	return classifyClaudeStreamError("error", payload, headers, modelLevelCooling)
 }
 
 func classifyClaudeStreamError(eventName string, data []byte, headers http.Header, modelLevelCooling bool) error {
