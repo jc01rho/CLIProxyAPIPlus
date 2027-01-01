@@ -461,9 +461,14 @@ func (e *OpenAICompatExecutor) executeWithCredentials(ctx context.Context, auth 
 			return cliproxyexecutor.Response{}, err
 		}
 		reporter.Publish(ctx, helps.ParseOpenAIUsage(body))
+		reporter.EnsurePublished(ctx)
+		summaryHeaders := httpResp.Header.Clone()
+		if streamOnly {
+			summaryHeaders = foldedCompatHeaders(summaryHeaders)
+		}
 		resp = cliproxyexecutor.Response{
 			Payload: compactedPayload,
-			Headers: helps.MergeCompactionHeaders(httpResp.Header.Clone(), summaryState.decision.Headers),
+			Headers: helps.MergeCompactionHeaders(summaryHeaders, summaryState.decision.Headers),
 		}
 		return resp, nil
 	}

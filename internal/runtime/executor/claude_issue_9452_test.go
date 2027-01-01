@@ -978,6 +978,7 @@ func TestClaudeIssue9452_StreamingCommitsContinuityBeforeTerminalChunkDelivery(t
 		turn1Payload   []byte
 		turn2Payload   []byte
 		terminalMarker string
+		clientFallback bool
 	}{
 		{
 			name:           "claude_native",
@@ -993,6 +994,17 @@ func TestClaudeIssue9452_StreamingCommitsContinuityBeforeTerminalChunkDelivery(t
 			turn2Payload:   []byte(`{"model":"claude-opus-5-6","input":[{"role":"user","content":"Hi"},{"role":"assistant","content":"Hello!"},{"role":"user","content":"Again"}]}`),
 			terminalMarker: "response.completed",
 		},
+		{
+			// Client refusal-fallback mode buffers every upstream event until the
+			// stream completes, so its terminal frame must still wait for the
+			// continuity commit.
+			name:           "claude_native_client_refusal_fallback",
+			sourceFormat:   sdktranslator.FormatClaude,
+			turn1Payload:   []byte(`{"model":"claude-opus-5-6","max_tokens":64,"messages":[{"role":"user","content":"Hi"}]}`),
+			turn2Payload:   []byte(`{"model":"claude-opus-5-6","max_tokens":64,"messages":[{"role":"user","content":"Hi"},{"role":"assistant","content":"Hello!"},{"role":"user","content":"Again"}]}`),
+			terminalMarker: "stop_reason",
+			clientFallback: true,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			helps.ResetClaudeDiagnosticsForTest()
@@ -1001,7 +1013,11 @@ func TestClaudeIssue9452_StreamingCommitsContinuityBeforeTerminalChunkDelivery(t
 			auth := directClaudeOAuthAuth()
 			auth.ID = "oauth-9452-order-" + tc.name + "-" + uuid.NewString()
 			auth.Attributes["base_url"] = "https://api.anthropic.com"
-			client := NewClaudeExecutor(&config.Config{})
+			cfg := &config.Config{}
+			if tc.clientFallback {
+				cfg = refusalClientConfig()
+			}
+			client := NewClaudeExecutor(cfg)
 
 			ctx1 := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(roundTripperFunc(func(r *http.Request) (*http.Response, error) {
 				return &http.Response{

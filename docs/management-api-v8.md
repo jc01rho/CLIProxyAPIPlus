@@ -4,6 +4,11 @@ The built-in management API uses `/v8/management`. Configuration endpoints follo
 [config.example.yaml](../config.example.yaml). Operational endpoints are grouped
 by function. Only [plugin routes](#plugin-compatibility) remain under `/v0`.
 
+Fork note: this fork also keeps its fork-only endpoints under `/v0/management`
+(routing settings, usage-export, fork provider API keys, fork-only OAuth logins
+and quotas) because the fork's Management Center calls them there; the retired
+upstream built-in v0 routes stay retired.
+
 ## Access
 
 Send `Authorization: Bearer <management-key>` or `X-Management-Key: <management-key>`.

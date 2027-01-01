@@ -26,6 +26,8 @@
 
 > [!WARNING]
 > CLIProxyAPI 已于 **2027 年 1 月 1 日 00:00 UTC（北京时间 08:00）** 移除 `/v0/management` 下的内置管理接口。请改用 [`/v8/management`](docs/management-api-v8.md)。插件管理接口和插件资源路径继续可用。
+>
+> Fork 说明：本 fork 仍在 `/v0/management` 下保留自己的专用接口（路由设置、usage-export、commandcode/deepai/minimax/mistral/opencode/mimocode 等提供商 API 密钥、fork 专用 OAuth 登录与配额），因为 fork 的 Management Center 通过该路径调用它们。已退役的上游内置 v0 路由保持退役。
 
 如果您想在您的桌面使用 CLIProxyAPI，我们推荐您使用我们的 [EasyCLIProxyAPI](https://github.com/router-for-me/EasyCLIProxyAPI) 桌面客户端，该客户端提供了图形化的配置界面、自动更新、系统托盘集成、一键启动/关闭 CLIProxyAPI 服务等功能。
 

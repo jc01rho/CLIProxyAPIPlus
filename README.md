@@ -30,6 +30,8 @@ CLIProxyAPI is a proxy server that provides OpenAI/Gemini/Claude/Codex/Grok comp
 
 > [!WARNING]
 > CLIProxyAPI retired the built-in `/v0/management` endpoints on **January 1, 2027 at 00:00 UTC**. Use [`/v8/management`](docs/management-api-v8.md) for built-in operations. Plugin management and resource paths remain available.
+>
+> Fork note: this fork keeps its fork-only endpoints under `/v0/management` (routing settings, usage-export, fork provider API keys such as commandcode/deepai/minimax/mistral/opencode/mimocode, fork-only OAuth logins and quotas) because the fork's Management Center calls them there. The retired upstream built-in v0 routes stay retired.
 
 If you want to use CLIProxyAPI on your desktop, we recommend our [EasyCLIProxyAPI](https://github.com/router-for-me/EasyCLIProxyAPI) desktop client. It provides a graphical configuration UI, automatic updates, system tray integration, and one-click start/stop for the CLIProxyAPI service.
 

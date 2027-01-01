@@ -49,10 +49,11 @@ func submatchSet(pattern *regexp.Regexp, src string) map[string]struct{} {
 	return out
 }
 
-// retiredUpstreamV0ManagementHandlers lists upstream handlers whose /v0 routes
-// upstream retired in v8.2.0 (ac8a167c0, "retire built-in v0 management
-// endpoints"). The handlers remain in the tree as dead code with no route, and
-// the fork keeps only its own v0 endpoints, so they are excluded from the guard.
+// retiredUpstreamV0ManagementHandlers lists upstream handlers whose /v0 route
+// registrations upstream retired in v8.2.0 (ac8a167c0, "retire built-in v0
+// management endpoints"). They no longer appear as s.mgmt.<Handler> route
+// registrations; some are still reached indirectly from v8 routes (for example
+// the OAuth auth-url handlers), so they must not be treated as unused code.
 var retiredUpstreamV0ManagementHandlers = map[string]struct{}{
 	"DeleteAPIKeys":                  {},
 	"DeleteAuthFile":                 {},

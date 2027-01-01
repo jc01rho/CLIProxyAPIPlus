@@ -658,6 +658,61 @@ func TestAntigravityTransientNotFoundOverlappingNonTransientCooldownSurvivesRest
 		}
 	})
 
+	// The fork rule blocks the whole Antigravity account for an hour on any 429
+	// (TestAntigravityQuota429BlocksWholeAccountForOneHour). On restart the 1h
+	// block must survive while the generic 404 shadow under the credential_quota
+	// wrap is still stripped.
+	t.Run("fork_quota429_account_block_survives_restart_and_strips_generic_404_shadow", func(t *testing.T) {
+		store := &recordingCooldownStateStore{}
+		mgr1 := NewManager(nil, nil, nil)
+		mgr1.SetCooldownStateStore(store)
+		if _, errReg := mgr1.Register(WithSkipPersist(context.Background()), &Auth{ID: "ag-cred-wrap-fork", Provider: "antigravity"}); errReg != nil {
+			t.Fatalf("Register() error = %v", errReg)
+		}
+
+		recordedAt := time.Now()
+		credQuotaDelay := 30 * time.Minute
+		mgr1.MarkResult(context.Background(), Result{
+			AuthID:          "ag-cred-wrap-fork",
+			Provider:        "antigravity",
+			Model:           "gemini-4-neon-xhigh",
+			CredentialScope: true,
+			Success:         false,
+			RetryAfter:      &credQuotaDelay,
+			Error:           &Error{HTTPStatus: http.StatusTooManyRequests, Message: "credential quota exceeded"},
+		})
+		longer404 := time.Hour
+		mgr1.MarkResult(context.Background(), Result{
+			AuthID:     "ag-cred-wrap-fork",
+			Provider:   "antigravity",
+			Model:      "gemini-4-neon-xhigh",
+			Success:    false,
+			RetryAfter: &longer404,
+			Error:      &Error{HTTPStatus: http.StatusNotFound, Message: generic404Msg},
+		})
+		persisted := store.savedRecords()
+
+		restoreAt35m := recordedAt.Add(35 * time.Minute)
+		authAt35m := &Auth{ID: "ag-cred-wrap-fork", Provider: "antigravity"}
+		RestoreCredentialCooldowns(authAt35m, persisted, restoreAt35m, false)
+		if !authAt35m.Unavailable {
+			t.Fatalf("fork block at +35m = available, want unavailable for the 1h account block")
+		}
+		if rem := authAt35m.NextRetryAfter.Sub(restoreAt35m); rem < 24*time.Minute || rem > 26*time.Minute {
+			t.Fatalf("fork block remaining at +35m = %s, want ~25m", rem)
+		}
+		if st35m := authAt35m.ModelStates["gemini-4-neon-xhigh"]; st35m != nil && st35m.credentialQuotaShadow != nil {
+			t.Fatalf("model shadow at +35m = %+v, want stripped", st35m.credentialQuotaShadow)
+		}
+
+		restoreAt65m := recordedAt.Add(65 * time.Minute)
+		authAt65m := &Auth{ID: "ag-cred-wrap-fork", Provider: "antigravity"}
+		RestoreCredentialCooldowns(authAt65m, persisted, restoreAt65m, false)
+		if authAt65m.Unavailable {
+			t.Fatalf("fork block at +65m still unavailable: %+v", authAt65m)
+		}
+	})
+
 	t.Run("clone_credential_cooldowns_deep_copies_non_transient_not_found_errors", func(t *testing.T) {
 		now := time.Now().UTC().Truncate(time.Second)
 		orig := []CooldownStateRecord{{

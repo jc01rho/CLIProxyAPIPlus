@@ -553,6 +553,9 @@ func (s *Service) refreshPluginModelsOnce(ctx context.Context, pluginID string) 
 							refreshedMu.Unlock()
 							return
 						}
+						refreshedMu.Lock()
+						delete(authErrByID, authForRegistration.ID)
+						refreshedMu.Unlock()
 						if !isOwn {
 							return
 						}

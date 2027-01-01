@@ -490,11 +490,8 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 		if clientRefusalFallback && isClaudeRefusalResponse(data) {
 			if reply, requestID, ok := e.retryClaudeRefusal(ctx, auth, httpClient, httpReq, bodyForUpstream, data, baseModel, true); ok {
 				data, refusalRetried = reply, true
-				replyID := claudeMessageIDFromSSE(data)
-				threadMessageID = replyID
+				threadMessageID = claudeMessageIDFromSSE(data)
 				threadRequestID = requestID
-				commitClaudeContinuity(diagnosticsState, replyID, requestID)
-				e.rememberClaudeOAuthToolAliases(body, oauthToolNamesReverseMap, replyID)
 			}
 		}
 		lines := bytes.Split(data, []byte("\n"))
@@ -544,11 +541,8 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 		if clientRefusalFallback && isClaudeRefusalResponse(data) {
 			if reply, requestID, ok := e.retryClaudeRefusal(ctx, auth, httpClient, httpReq, bodyForUpstream, data, baseModel, false); ok {
 				data, refusalRetried = reply, true
-				replyID := claudeMessageIDFromResponse(data)
-				threadMessageID = replyID
+				threadMessageID = claudeMessageIDFromResponse(data)
 				threadRequestID = requestID
-				commitClaudeContinuity(diagnosticsState, replyID, requestID)
-				e.rememberClaudeOAuthToolAliases(body, oauthToolNamesReverseMap, replyID)
 			}
 		}
 		reporter.ObserveResponseModel(data)
@@ -567,9 +561,6 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 				return resp, errRefusal
 			}
 		}
-	}
-	if mtState.applied && mtState.enabled && threadMessageID != "" && !refusalRetried {
-		e.storeClaudeMessageThreadAnchor(mtState, threadMessageID, threadReplyFP, time.Now())
 	}
 	data = e.restoreResponseModel(data, req.Model)
 	var param any
@@ -648,6 +639,9 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 		}
 		commitClaudeContinuityWithResponse(diagnosticsState, threadMessageID, threadReqID, respContentHash, respDetailHash)
 		e.rememberClaudeOAuthToolAliases(body, oauthToolNamesReverseMap, threadMessageID)
+	}
+	if mtState.applied && mtState.enabled && threadMessageID != "" && !refusalRetried {
+		e.storeClaudeMessageThreadAnchor(mtState, threadMessageID, threadReplyFP, time.Now())
 	}
 	threadBetas.Commit(threadMessageID)
 	resp = cliproxyexecutor.Response{Payload: out, Headers: httpResp.Header.Clone()}
