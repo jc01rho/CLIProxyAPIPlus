@@ -266,3 +266,33 @@ func openAICompatKimiAuth() *coreauth.Auth {
 		},
 	}
 }
+
+func TestRegisterExecutorForAuthCursorKeepsLiveExecutorAcrossReconfigure(t *testing.T) {
+	manager := coreauth.NewManager(nil, nil, nil)
+	service := &Service{cfg: &config.Config{}, coreManager: manager, pluginHost: pluginhost.New()}
+	auth := &coreauth.Auth{ID: "cursor-auth", Provider: "cursor", Status: coreauth.StatusActive}
+	if _, err := manager.Register(context.Background(), auth); err != nil {
+		t.Fatalf("Register(auth) error = %v", err)
+	}
+
+	service.registerExecutorForAuth(auth, true)
+	first, ok := manager.Executor("cursor")
+	if !ok || first == nil {
+		t.Fatal("cursor executor was not registered")
+	}
+	if _, isCursor := first.(*runtimeexecutor.CursorExecutor); !isCursor {
+		t.Fatalf("executor type = %T, want *executor.CursorExecutor", first)
+	}
+
+	service.cfg = &config.Config{}
+	updated := auth.Clone()
+	updated.Status = coreauth.StatusActive
+	service.registerExecutorForAuth(updated, true)
+	second, ok := manager.Executor("cursor")
+	if !ok || second == nil {
+		t.Fatal("cursor executor disappeared after reconfigure")
+	}
+	if first != second {
+		t.Fatalf("cursor executor was replaced on reconfigure: %p -> %p", first, second)
+	}
+}
