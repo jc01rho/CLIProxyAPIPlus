@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -91,7 +92,7 @@ var (
 
 // CursorExecutor handles requests to the Cursor API via Connect+Protobuf protocol.
 type CursorExecutor struct {
-	cfg         *config.Config
+	cfg         atomic.Pointer[config.Config]
 	mu          sync.Mutex
 	sessions    map[string]*cursorSession
 	checkpoints map[string]*savedCheckpoint            // keyed by conversationId
@@ -163,12 +164,18 @@ var cursorH2StreamOpener = func(accessToken string) (cursorSessionStream, error)
 // NewCursorExecutor constructs a new executor instance.
 func NewCursorExecutor(cfg *config.Config) *CursorExecutor {
 	e := &CursorExecutor{
-		cfg:         cfg,
 		sessions:    make(map[string]*cursorSession),
 		checkpoints: make(map[string]*savedCheckpoint),
 		rotations:   make(map[string]*cursorConversationRotation),
 	}
+	e.cfg.Store(cfg)
 	go e.cleanupLoop()
+	return e
+}
+
+// WithConfig rebinds configuration without discarding live sessions or checkpoints.
+func (e *CursorExecutor) WithConfig(cfg *config.Config) *CursorExecutor {
+	e.cfg.Store(cfg)
 	return e
 }
 

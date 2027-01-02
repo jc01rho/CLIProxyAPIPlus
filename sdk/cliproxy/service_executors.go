@@ -484,6 +484,14 @@ func (s *Service) registerExecutorForAuth(a *coreauth.Auth, forceReplace bool) {
 	case "kilo-gateway":
 		s.registerExecutor(executor.NewKiloExecutorForProvider(cfg, "kilo-gateway"))
 	case "cursor":
+		// The cursor executor owns live MCP sessions and checkpoints; rebuilding it
+		// on every auth/config update cancels them and leaks its cleanup loop.
+		if existing, found := s.ownedExecutor("cursor"); found {
+			if previous, ok := existing.(*executor.CursorExecutor); ok {
+				s.registerExecutor(previous.WithConfig(cfg))
+				return
+			}
+		}
 		s.registerExecutor(executor.NewCursorExecutor(cfg))
 	case "github-copilot":
 		s.registerExecutor(executor.NewGitHubCopilotExecutor(cfg))
