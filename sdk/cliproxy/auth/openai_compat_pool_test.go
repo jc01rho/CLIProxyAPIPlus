@@ -533,6 +533,9 @@ func TestManagerExecuteStream_OpenAICompatAliasPoolPinsModelThatServedSession(t 
 		if chunk := <-streamResult.Chunks; chunk.Err == nil {
 			t.Fatalf("first chunk = %q, want the upstream error", chunk.Payload)
 		}
+		if got, want := executor.StreamModels(), []string{"deepseek-v3.1", "glm-5", "kimi-k3"}; !slices.Equal(got, want) {
+			t.Fatalf("stream calls = %v, want %v", got, want)
+		}
 		if len(m.sessionModelBindings) != 0 {
 			t.Fatalf("sessionModelBindings = %v, want none", m.sessionModelBindings)
 		}
