@@ -3157,7 +3157,8 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 				}
 			}
 		}
-		streamResult, errStream := m.executeStreamWithModelPoolAndAttemptHook(execCtx, executor, auth, provider, execReq, execOpts, routeModel, streamExecutionModel, models, pooled, aliasResult, routing, !homeMode || selection != nil, selection != nil, onHomeStreamAttempt)
+		servedModel := ""
+		streamResult, errStream := m.executeStreamWithModelPoolAndAttemptHook(execCtx, executor, auth, provider, execReq, execOpts, routeModel, streamExecutionModel, models, pooled, aliasResult, routing, !homeMode || selection != nil, selection != nil, onHomeStreamAttempt, func(model string) { servedModel = model })
 		if errStream != nil {
 			providerSlot.release()
 			errStream = markAttemptProvider(errStream, provider)
@@ -3270,9 +3271,7 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 			}
 			return wrapHomeStream(ctx, streamResult, selection, releaseAttempt), nil
 		}
-		if len(models) > 0 {
-			m.rememberSessionModelAffinityForKeys(affinityKeys, models[0], pooled)
-		}
+		m.rememberSessionModelAffinityForKeys(affinityKeys, servedModel, pooled)
 		return streamResult, nil
 	}
 }

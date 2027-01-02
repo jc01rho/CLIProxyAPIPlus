@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -471,6 +472,71 @@ func TestManagerExecuteStream_OpenAICompatAliasPoolKeepsSameUpstreamForSession(t
 			t.Fatalf("stream call %d model = %q, want %q", i, got[i], want[i])
 		}
 	}
+}
+
+func TestManagerExecuteStream_OpenAICompatAliasPoolPinsModelThatServedSession(t *testing.T) {
+	alias := "claude-opus-4.66"
+	models := []internalconfig.OpenAICompatibilityModel{
+		{Name: "deepseek-v3.1", Alias: alias},
+		{Name: "glm-5", Alias: alias},
+		{Name: "kimi-k3", Alias: alias},
+	}
+	quotaErr := &Error{HTTPStatus: http.StatusTooManyRequests, Message: "quota"}
+	tests := []struct {
+		name     string
+		executor *openAICompatPoolExecutor
+	}{
+		{name: "error before first payload", executor: &openAICompatPoolExecutor{
+			id:                openAICompatPoolProviderKey,
+			streamFirstErrors: map[string]error{"deepseek-v3.1": quotaErr},
+		}},
+		{name: "empty stream", executor: &openAICompatPoolExecutor{
+			id:             openAICompatPoolProviderKey,
+			streamPayloads: map[string][]cliproxyexecutor.StreamChunk{"deepseek-v3.1": {}},
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := newOpenAICompatPoolTestManager(t, alias, models, tt.executor)
+			// The other session advances the pool rotation between the two turns.
+			for i, sessionID := range []string{"failover", "other", "failover"} {
+				headers := http.Header{}
+				headers.Set("X-Session-ID", sessionID)
+				streamResult, err := m.ExecuteStream(context.Background(), []string{openAICompatPoolProviderKey}, cliproxyexecutor.Request{Model: alias}, cliproxyexecutor.Options{Headers: headers})
+				if err != nil {
+					t.Fatalf("execute stream %d: %v", i, err)
+				}
+				if payload := readOpenAICompatStreamPayload(t, streamResult); payload != "glm-5" {
+					t.Fatalf("execute stream %d payload = %q, want %q", i, payload, "glm-5")
+				}
+			}
+			got := tt.executor.StreamModels()
+			want := []string{"deepseek-v3.1", "glm-5", "glm-5", "glm-5"}
+			if !slices.Equal(got, want) {
+				t.Fatalf("stream calls = %v, want %v", got, want)
+			}
+		})
+	}
+
+	t.Run("no model served", func(t *testing.T) {
+		executor := &openAICompatPoolExecutor{
+			id:                openAICompatPoolProviderKey,
+			streamFirstErrors: map[string]error{"deepseek-v3.1": quotaErr, "glm-5": quotaErr, "kimi-k3": quotaErr},
+		}
+		m := newOpenAICompatPoolTestManager(t, alias, models, executor)
+		headers := http.Header{}
+		headers.Set("X-Session-ID", "all-failed")
+		streamResult, err := m.ExecuteStream(context.Background(), []string{openAICompatPoolProviderKey}, cliproxyexecutor.Request{Model: alias}, cliproxyexecutor.Options{Headers: headers})
+		if err != nil {
+			t.Fatalf("execute stream: %v", err)
+		}
+		if chunk := <-streamResult.Chunks; chunk.Err == nil {
+			t.Fatalf("first chunk = %q, want the upstream error", chunk.Payload)
+		}
+		if len(m.sessionModelBindings) != 0 {
+			t.Fatalf("sessionModelBindings = %v, want none", m.sessionModelBindings)
+		}
+	})
 }
 
 func TestManagerExecute_OpenAICompatAliasPoolForceMappingRotatesAndRewritesResponse(t *testing.T) {
