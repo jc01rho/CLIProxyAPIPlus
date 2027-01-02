@@ -1909,19 +1909,14 @@ func (m *MerklePrefixMatcher) LookupSession(sessionID string) (authIDs []string,
 	var expired []*lcpGroup
 	var active []*lcpGroup
 
-	for _, ns := range m.groups {
-		if ns == nil {
+	for group := range m.sessionGroups[sessionID] {
+		if group == nil {
 			continue
 		}
-		for _, group := range ns.groups {
-			if group == nil || group.sessionID != sessionID {
-				continue
-			}
-			if now.Before(group.expiresAt) {
-				active = append(active, group)
-			} else {
-				expired = append(expired, group)
-			}
+		if now.Before(group.expiresAt) {
+			active = append(active, group)
+		} else {
+			expired = append(expired, group)
 		}
 	}
 
