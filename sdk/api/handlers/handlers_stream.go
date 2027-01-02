@@ -35,10 +35,15 @@ var (
 	sseDataDone    = []byte("data: [DONE]\n\n")
 )
 
-// WriteSSEData writes one "data: <payload>\n\n" SSE frame.
+// WriteSSEData writes one "data: <payload>\n\n" SSE frame. A failed write stops
+// the frame so a broken stream is not handed further fragments.
 func WriteSSEData(w io.Writer, payload []byte) {
-	_, _ = w.Write(sseDataPrefix)
-	_, _ = w.Write(payload)
+	if _, err := w.Write(sseDataPrefix); err != nil {
+		return
+	}
+	if _, err := w.Write(payload); err != nil {
+		return
+	}
 	_, _ = w.Write(sseFrameSuffix)
 }
 
