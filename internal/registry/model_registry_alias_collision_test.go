@@ -24,3 +24,28 @@ func TestRegisterClientPrefersRealModelInfoForDuplicateModelID(t *testing.T) {
 		t.Fatalf("expected duplicate model id to retain real model display name, got %q", models[0].DisplayName)
 	}
 }
+
+func TestSharedModelIDPreservesExplicitMaxCompletionTokens(t *testing.T) {
+	r := newTestModelRegistry()
+	r.RegisterClient("explicit-provider", "openai-compatibility", []*ModelInfo{{
+		ID: "shared-deepseek", MaxCompletionTokens: 132000, MaxCompletionTokensExplicit: true,
+	}})
+	r.RegisterClient("other-provider", "openai-compatibility", []*ModelInfo{{
+		ID: "shared-deepseek", MaxCompletionTokens: 384000,
+	}})
+
+	infos := r.GetAvailableModelInfos()
+	var got *ModelInfo
+	for _, info := range infos {
+		if info != nil && info.ID == "shared-deepseek" {
+			got = info
+			break
+		}
+	}
+	if got == nil {
+		t.Fatal("shared-deepseek not found")
+	}
+	if got.MaxCompletionTokens != 132000 || !got.MaxCompletionTokensExplicit {
+		t.Fatalf("explicit output limit lost after shared registration: %+v", got)
+	}
+}

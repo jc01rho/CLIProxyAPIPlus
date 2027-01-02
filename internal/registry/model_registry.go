@@ -933,7 +933,12 @@ func (r *ModelRegistry) addModelRegistration(modelID, provider string, model *Mo
 		existing.Count++
 		existing.LastUpdated = now
 		hasWebSearch := model.SupportsWebSearch || r.hasClientSupportingWebSearchLocked(modelID, "", excludeClientID)
-		existing.Info = r.withKnownThinkingLocked(CloneModelInfo(model), modelID, "", excludeClientID)
+		mergedInfo := CloneModelInfo(model)
+		if existing.Info != nil && existing.Info.MaxCompletionTokensExplicit && !mergedInfo.MaxCompletionTokensExplicit {
+			mergedInfo.MaxCompletionTokens = existing.Info.MaxCompletionTokens
+			mergedInfo.MaxCompletionTokensExplicit = true
+		}
+		existing.Info = r.withKnownThinkingLocked(mergedInfo, modelID, "", excludeClientID)
 		existing.Info.SupportsWebSearch = hasWebSearch
 		if existing.SuspendedClients == nil {
 			existing.SuspendedClients = make(map[string]string)
