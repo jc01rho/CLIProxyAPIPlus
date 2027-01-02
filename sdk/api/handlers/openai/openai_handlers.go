@@ -332,7 +332,7 @@ func writeConvertedResponsesChunk(c *gin.Context, ctx context.Context, modelName
 		if len(out) == 0 {
 			continue
 		}
-		_, _ = fmt.Fprintf(c.Writer, "data: %s\n\n", out)
+		handlers.WriteSSEData(c.Writer, out)
 	}
 }
 
@@ -354,10 +354,10 @@ func (h *OpenAIAPIHandler) forwardResponsesAsChatStream(c *gin.Context, flusher 
 				errText = errMsg.Error.Error()
 			}
 			body := handlers.BuildErrorResponseBody(status, errText)
-			_, _ = fmt.Fprintf(c.Writer, "data: %s\n\n", string(body))
+			handlers.WriteSSEData(c.Writer, body)
 		},
 		WriteDone: func() {
-			_, _ = fmt.Fprintf(c.Writer, "data: [DONE]\n\n")
+			handlers.WriteSSEDone(c.Writer)
 		},
 	})
 }
@@ -702,7 +702,7 @@ func (h *OpenAIAPIHandler) handleStreamingResponse(c *gin.Context, rawJSON []byt
 				}
 				// Stream closed without data? Send DONE or just headers.
 				commitSSE()
-				_, _ = fmt.Fprintf(c.Writer, "data: [DONE]\n\n")
+				handlers.WriteSSEDone(c.Writer)
 				flusher.Flush()
 				cliCancel(nil)
 				return
@@ -718,7 +718,7 @@ func (h *OpenAIAPIHandler) handleStreamingResponse(c *gin.Context, rawJSON []byt
 				h.LoggingAPIResponseError(c, termErr)
 			}
 			initialHasFinishReason := termErr != nil || chunkHasFinishReason(chunk)
-			_, _ = fmt.Fprintf(c.Writer, "data: %s\n\n", string(chunk))
+			handlers.WriteSSEData(c.Writer, chunk)
 			flusher.Flush()
 			if termErr != nil {
 				cliCancel(termErr.Error)
@@ -790,7 +790,7 @@ func (h *OpenAIAPIHandler) handleStreamingResponseViaResponses(c *gin.Context, r
 			if !ok {
 				setSSEHeaders()
 				handlers.WriteUpstreamHeaders(c.Writer.Header(), upstreamHeaders)
-				_, _ = fmt.Fprintf(c.Writer, "data: [DONE]\n\n")
+				handlers.WriteSSEDone(c.Writer)
 				flusher.Flush()
 				cliCancel(nil)
 				return
@@ -945,7 +945,7 @@ func (h *OpenAIAPIHandler) handleCompletionsStreamingResponse(c *gin.Context, ra
 					return
 				}
 				commitSSE()
-				_, _ = fmt.Fprintf(c.Writer, "data: [DONE]\n\n")
+				handlers.WriteSSEDone(c.Writer)
 				flusher.Flush()
 				cliCancel(nil)
 				return
@@ -958,7 +958,7 @@ func (h *OpenAIAPIHandler) handleCompletionsStreamingResponse(c *gin.Context, ra
 
 			if termErr := chunkTerminalError(chunk); termErr != nil {
 				h.LoggingAPIResponseError(c, termErr)
-				_, _ = fmt.Fprintf(c.Writer, "data: %s\n\n", string(chunk))
+				handlers.WriteSSEData(c.Writer, chunk)
 				flusher.Flush()
 				cliCancel(termErr.Error)
 				return
@@ -969,7 +969,7 @@ func (h *OpenAIAPIHandler) handleCompletionsStreamingResponse(c *gin.Context, ra
 			var initialHasFinishReason bool
 			if converted != nil {
 				initialHasFinishReason = chunkHasFinishReason(converted)
-				_, _ = fmt.Fprintf(c.Writer, "data: %s\n\n", string(converted))
+				handlers.WriteSSEData(c.Writer, converted)
 				flusher.Flush()
 			}
 
@@ -1069,7 +1069,7 @@ func (h *OpenAIAPIHandler) handleStreamResult(c *gin.Context, flusher http.Flush
 			} else if !sawFinishReason && chunkHasFinishReason(chunk) {
 				sawFinishReason = true
 			}
-			_, _ = fmt.Fprintf(c.Writer, "data: %s\n\n", string(chunk))
+			handlers.WriteSSEData(c.Writer, chunk)
 		},
 		ChunkError: func() *interfaces.ErrorMessage {
 			if terminalChunkErr != nil && !loggedTerminalErr {
@@ -1099,7 +1099,7 @@ func (h *OpenAIAPIHandler) handleStreamResult(c *gin.Context, flusher http.Flush
 				errText = errMsg.Error.Error()
 			}
 			body := handlers.BuildErrorResponseBody(status, errText)
-			_, _ = fmt.Fprintf(c.Writer, "data: %s\n\n", string(body))
+			handlers.WriteSSEData(c.Writer, body)
 		},
 		CloseError: func() *interfaces.ErrorMessage {
 			if sawFinishReason {
