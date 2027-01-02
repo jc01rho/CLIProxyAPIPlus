@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
@@ -50,8 +51,12 @@ var commandCodeModelEffortProfiles = map[string]commandCodeModelEffortProfile{
 }
 
 // refreshedEfforts holds ladders refreshed from live profile pages; a refreshed
-// entry takes precedence over the static table for that model.
-var refreshedEfforts = map[string][]string{}
+// entry takes precedence over the static table for that model. Requests read it
+// while a rejected effort refreshes it, so access is guarded by refreshedEffortsMu.
+var (
+	refreshedEffortsMu sync.RWMutex
+	refreshedEfforts   = map[string][]string{}
+)
 
 // commandCodeProfileFetchTimeout bounds the profile-page fetch on the request
 // path so a degraded host cannot stall a rejected request indefinitely.
@@ -65,7 +70,10 @@ const commandCodeProfileMaxBytes = 256 * 1024
 // a refreshed ladder (from a live profile page) wins over the static table.
 func commandCodeReasoningEfforts(modelID string) []string {
 	key := strings.ToLower(strings.TrimSpace(modelID))
-	if efforts, ok := refreshedEfforts[key]; ok {
+	refreshedEffortsMu.RLock()
+	efforts, ok := refreshedEfforts[key]
+	refreshedEffortsMu.RUnlock()
+	if ok {
 		return efforts
 	}
 	for id, profile := range commandCodeModelEffortProfiles {
@@ -217,11 +225,15 @@ func commandCodeRefreshReasoningEfforts(ctx context.Context, cfg *config.Config,
 		return nil
 	}
 	key := strings.ToLower(strings.TrimSpace(modelID))
+	refreshedEffortsMu.Lock()
 	refreshedEfforts[key] = efforts
+	refreshedEffortsMu.Unlock()
 	return efforts
 }
 
 // commandCodeResetRefreshedEffortsForTest clears the refreshed-effort cache.
 func commandCodeResetRefreshedEffortsForTest() {
+	refreshedEffortsMu.Lock()
 	refreshedEfforts = map[string][]string{}
+	refreshedEffortsMu.Unlock()
 }

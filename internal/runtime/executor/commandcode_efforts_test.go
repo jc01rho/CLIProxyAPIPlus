@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
@@ -169,5 +170,46 @@ func Test_CommandCodeEffortRejectionRetryPayload_unknown_model(t *testing.T) {
 	// No profile URL for an unknown model → no refresh → no retry.
 	if got := commandCodeEffortRejectionRetryPayload(context.Background(), &config.Config{}, &cliproxyauth.Auth{}, payload, http.StatusUnprocessableEntity, `{"error":"unsupported effort"}`); got != nil {
 		t.Fatalf("unknown model returned a retry payload: %s", got)
+	}
+}
+
+func Test_CommandCodeRefreshedEffortsConcurrentRefreshAndRead(t *testing.T) {
+	commandCodeResetRefreshedEffortsForTest()
+	t.Cleanup(commandCodeResetRefreshedEffortsForTest)
+
+	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", commandCodeRoundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"text/html"}},
+			Body:       io.NopCloser(strings.NewReader("Reasoning efforts low, medium, high are supported;")),
+		}, nil
+	}))
+
+	const iterations = 1000
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		<-start
+		for i := 0; i < iterations; i++ {
+			if commandCodeRefreshReasoningEfforts(ctx, &config.Config{}, &cliproxyauth.Auth{}, "deepseek/deepseek-v4-flash") == nil {
+				t.Errorf("refresh %d returned nil", i)
+				return
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		<-start
+		for i := 0; i < iterations; i++ {
+			_ = commandCodeReasoningEfforts("deepseek/deepseek-v4-flash")
+		}
+	}()
+	close(start)
+	wg.Wait()
+
+	if got := commandCodeReasoningEfforts("deepseek/deepseek-v4-flash"); !commandCodeEffortSupported(got, "low") {
+		t.Fatalf("refreshed efforts = %v, want the ladder parsed from the profile page", got)
 	}
 }
