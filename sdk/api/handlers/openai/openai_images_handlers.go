@@ -1885,7 +1885,7 @@ func (h *OpenAIAPIHandler) streamImagesWithModel(c *gin.Context, imageReq []byte
 				if strings.TrimSpace(eventName) != "" {
 					_, _ = fmt.Fprintf(c.Writer, "event: %s\n", eventName)
 				}
-				_, _ = fmt.Fprintf(c.Writer, "data: %s\n\n", string(dataDoc.Bytes()))
+				handlers.WriteSSEData(c.Writer, dataDoc.Bytes())
 				flusher.Flush()
 				streamStarted = true
 			}
@@ -2154,7 +2154,7 @@ func (h *OpenAIAPIHandler) streamImagesFromResponses(c *gin.Context, responsesRe
 		if strings.TrimSpace(eventName) != "" {
 			_, _ = fmt.Fprintf(c.Writer, "event: %s\n", eventName)
 		}
-		_, _ = fmt.Fprintf(c.Writer, "data: %s\n\n", string(dataJSON))
+		handlers.WriteSSEData(c.Writer, dataJSON)
 		flusher.Flush()
 	}
 

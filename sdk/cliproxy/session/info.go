@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"hash/fnv"
 	"net/http"
+	"net/textproto"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -233,7 +234,7 @@ func ExtractSessionInfo(headers http.Header, payload []byte, metadata map[string
 	}
 	cascadeID := sessionLabel(root, reqRoot, "cascade_id")
 	rootCascadeID := sessionLabel(root, reqRoot, "root_cascade_id")
-	info, ok := extractSessionInfo(headers, payload, metadata, root, reqRoot, hasNestedReq, cascadeID, rootCascadeID)
+	info, ok := extractSessionInfo(newSessionHeaders(headers), payload, metadata, root, reqRoot, hasNestedReq, cascadeID, rootCascadeID)
 	if !ok {
 		return info, false
 	}
@@ -335,7 +336,7 @@ func sessionLabel(root, reqRoot sessionObject, name string) string {
 	return normalizedSessionCandidate(reqRoot.Get(path).String())
 }
 
-func extractSessionInfo(headers http.Header, payload []byte, metadata map[string]any, root, reqRoot sessionObject, hasNestedReq bool, cascadeID, rootCascadeID string) (SessionInfo, bool) {
+func extractSessionInfo(headers sessionHeaders, payload []byte, metadata map[string]any, root, reqRoot sessionObject, hasNestedReq bool, cascadeID, rootCascadeID string) (SessionInfo, bool) {
 	var info SessionInfo
 	if metadata != nil {
 		if scope, ok := metadata[cliproxyexecutor.CallerScopeMetadataKey].(string); ok {
@@ -535,13 +536,7 @@ func extractSessionInfo(headers http.Header, payload []byte, metadata map[string
 		tid = sessionHeaderValue(headers, "Thread_id")
 	}
 
-	var codexTurnMeta string
-	for k, v := range headers {
-		if strings.EqualFold(k, "X-Codex-Turn-Metadata") && len(v) > 0 {
-			codexTurnMeta = strings.TrimSpace(v[0])
-			break
-		}
-	}
+	codexTurnMeta := headers.firstValue("X-Codex-Turn-Metadata")
 	var codexTurnMetaJSON ojson.Result
 	if codexTurnMeta != "" {
 		codexTurnMetaJSON = ojson.Parse(codexTurnMeta)
@@ -1123,7 +1118,7 @@ func decodeSessionSegment(encoded string) string {
 func applyHeaderSessionInfo(
 	info SessionInfo,
 	clientType, prefix, sid, parentSID, parentCandidate, defaultAgentName string,
-	headers http.Header,
+	headers sessionHeaders,
 	root, reqRoot sessionObject,
 	hasNestedReq bool,
 ) (SessionInfo, bool) {
@@ -1166,7 +1161,7 @@ func applyHeaderSessionInfo(
 
 // extractSubagentID resolves the first concrete (non-empty, non-"main") subagent
 // identifier using the same candidate precedence across header and body session branches.
-func extractSubagentID(headers http.Header, root, reqRoot sessionObject, hasNestedReq bool) string {
+func extractSubagentID(headers sessionHeaders, root, reqRoot sessionObject, hasNestedReq bool) string {
 	if root.Exists() {
 		for _, path := range []string{"metadata.agent_id", "metadata.subagent_id"} {
 			if agentID := normalizedSessionCandidate(root.Get(path).String()); agentID != "" && agentID != "main" {
@@ -1189,7 +1184,7 @@ func extractSubagentID(headers http.Header, root, reqRoot sessionObject, hasNest
 	return ""
 }
 
-func extractHeaderParentAgentID(headers http.Header, root, reqRoot sessionObject, hasNestedReq bool) (parentAgentID, bodyParentAgentID string) {
+func extractHeaderParentAgentID(headers sessionHeaders, root, reqRoot sessionObject, hasNestedReq bool) (parentAgentID, bodyParentAgentID string) {
 	if root.Exists() {
 		for _, path := range []string{"metadata.parent_agent_id", "metadata.parentAgentId"} {
 			if val := normalizedSessionCandidate(root.Get(path).String()); val != "" {
@@ -1222,7 +1217,7 @@ func extractHeaderParentAgentID(headers http.Header, root, reqRoot sessionObject
 	return "", bodyParentAgentID
 }
 
-func firstSessionHeaderValue(headers http.Header, names ...string) string {
+func firstSessionHeaderValue(headers sessionHeaders, names ...string) string {
 	for _, name := range names {
 		if value := sessionHeaderValue(headers, name); value != "" {
 			return value
@@ -1231,14 +1226,43 @@ func firstSessionHeaderValue(headers http.Header, names ...string) string {
 	return ""
 }
 
-func sessionHeaderValue(headers http.Header, name string) string {
-	if headers == nil {
+// sessionHeaders is the header view session extraction probes. Extraction tests
+// a fixed set of header names on every request, and net/http stores header maps
+// under canonical names, so one canonicality check per request replaces the
+// per-probe scan over every header with a direct map lookup. Maps that carry
+// non-canonical keys keep the original case-insensitive scan.
+type sessionHeaders struct {
+	raw       http.Header
+	canonical bool
+}
+
+func newSessionHeaders(raw http.Header) sessionHeaders {
+	canonical := len(raw) > 0
+	for key := range raw {
+		if textproto.CanonicalMIMEHeaderKey(key) != key {
+			canonical = false
+			break
+		}
+	}
+	return sessionHeaders{raw: raw, canonical: canonical}
+}
+
+func (h sessionHeaders) get(name string) string {
+	if h.raw == nil {
 		return ""
 	}
-	if value := normalizedSessionCandidate(headers.Get(name)); value != "" {
+	if h.canonical {
+		for _, value := range h.raw[textproto.CanonicalMIMEHeaderKey(name)] {
+			if normalized := normalizedSessionCandidate(value); normalized != "" {
+				return normalized
+			}
+		}
+		return ""
+	}
+	if value := normalizedSessionCandidate(h.raw.Get(name)); value != "" {
 		return value
 	}
-	for key, values := range headers {
+	for key, values := range h.raw {
 		if !strings.EqualFold(key, name) {
 			continue
 		}
@@ -1246,6 +1270,30 @@ func sessionHeaderValue(headers http.Header, name string) string {
 			if normalized := normalizedSessionCandidate(value); normalized != "" {
 				return normalized
 			}
+		}
+	}
+	return ""
+}
+
+func sessionHeaderValue(headers sessionHeaders, name string) string {
+	return headers.get(name)
+}
+
+// firstValue returns the first raw value for name, trimmed but not normalized,
+// following the same lookup rules as get.
+func (h sessionHeaders) firstValue(name string) string {
+	if h.raw == nil {
+		return ""
+	}
+	if h.canonical {
+		if values := h.raw[textproto.CanonicalMIMEHeaderKey(name)]; len(values) > 0 {
+			return strings.TrimSpace(values[0])
+		}
+		return ""
+	}
+	for key, values := range h.raw {
+		if strings.EqualFold(key, name) && len(values) > 0 {
+			return strings.TrimSpace(values[0])
 		}
 	}
 	return ""

@@ -5,6 +5,7 @@ import (
 	stdctx "context"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/url"
@@ -24,6 +25,27 @@ import (
 
 // WebsocketCallerScopeKey holds the frontend-authenticated scope of a WebSocket turn.
 const WebsocketCallerScopeKey = "cliproxy.websocket_caller_scope"
+
+// Shared SSE framing bytes. Streaming handlers write frames per chunk, so
+// formatting them through fmt.Fprintf with a string conversion adds an
+// allocation and reflection cost to every chunk of every stream.
+var (
+	sseDataPrefix  = []byte("data: ")
+	sseFrameSuffix = []byte("\n\n")
+	sseDataDone    = []byte("data: [DONE]\n\n")
+)
+
+// WriteSSEData writes one "data: <payload>\n\n" SSE frame.
+func WriteSSEData(w io.Writer, payload []byte) {
+	_, _ = w.Write(sseDataPrefix)
+	_, _ = w.Write(payload)
+	_, _ = w.Write(sseFrameSuffix)
+}
+
+// WriteSSEDone writes the OpenAI "data: [DONE]\n\n" terminal frame.
+func WriteSSEDone(w io.Writer) {
+	_, _ = w.Write(sseDataDone)
+}
 
 // ExecuteStreamWithAuthManager executes a streaming request via the core auth manager.
 // This path is the only supported execution route.
