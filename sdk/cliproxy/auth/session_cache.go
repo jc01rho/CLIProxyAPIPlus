@@ -129,8 +129,9 @@ type authModelReleaseRecord struct {
 }
 
 type authModelReleaseEntry struct {
-	authID  string
-	records []authModelReleaseRecord
+	authID          string
+	records         []authModelReleaseRecord
+	evictedMaxEpoch uint64
 }
 
 type authModelReleaseTracker struct {
@@ -200,8 +201,8 @@ func (t *authModelReleaseTracker) record(authID string, epoch uint64, excludedMo
 		const maxRecordsPerAuth = 16
 		if len(entry.records) > maxRecordsPerAuth {
 			dropped := entry.records[0]
-			if dropped.epoch > t.evictedMaxEpoch {
-				t.evictedMaxEpoch = dropped.epoch
+			if dropped.epoch > entry.evictedMaxEpoch {
+				entry.evictedMaxEpoch = dropped.epoch
 			}
 			entry.records = append([]authModelReleaseRecord(nil), entry.records[1:]...)
 		}
@@ -222,6 +223,9 @@ func (t *authModelReleaseTracker) record(authID string, epoch uint64, excludedMo
 		t.order.Remove(oldest)
 		if entry, ok := oldest.Value.(authModelReleaseEntry); ok {
 			delete(t.entries, entry.authID)
+			if entry.evictedMaxEpoch > t.evictedMaxEpoch {
+				t.evictedMaxEpoch = entry.evictedMaxEpoch
+			}
 			for _, older := range entry.records {
 				if older.epoch > t.evictedMaxEpoch {
 					t.evictedMaxEpoch = older.epoch
@@ -255,6 +259,9 @@ func (t *authModelReleaseTracker) isReleasedAfter(authID string, minEpoch uint64
 	entry, okEntry := elem.Value.(authModelReleaseEntry)
 	if !okEntry {
 		return false
+	}
+	if entry.evictedMaxEpoch > minEpoch {
+		return true
 	}
 	modelKey := canonicalModelLookupKey(model)
 	for _, rec := range entry.records {
