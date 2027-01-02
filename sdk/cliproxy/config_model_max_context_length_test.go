@@ -37,6 +37,37 @@ func TestVertexAPIKeyMaxContextLength(t *testing.T) {
 	}
 }
 
+func TestOpenAICompatibilityMaxCompletionTokens(t *testing.T) {
+	const yamlConfig = `api-keys:
+  openai-compatibility:
+    - name: compat-provider
+      base-url: https://example.invalid/v1
+      keys:
+        - api-key: test-key
+      models:
+        - name: deepseek-v4.1-flash
+          alias: rain-deepseek
+          max-context-length: 600000
+          routing-max-context-length: 245000
+          max-completion-tokens: 132000
+`
+	cfg, errParse := config.ParseConfigBytes([]byte(yamlConfig))
+	if errParse != nil {
+		t.Fatalf("parse config: %v", errParse)
+	}
+	if len(cfg.OpenAICompatibility) != 1 {
+		t.Fatalf("compat providers = %d, want 1", len(cfg.OpenAICompatibility))
+	}
+	models := buildOpenAICompatibilityConfigModels(&cfg.OpenAICompatibility[0])
+	if len(models) != 1 {
+		t.Fatalf("compat models = %d, want 1", len(models))
+	}
+	got := models[0]
+	if got.ID != "rain-deepseek" || got.ContextLength != 600000 || got.MaxContextLength != 600000 || got.MaxCompletionTokens != 132000 || !got.MaxCompletionTokensExplicit {
+		t.Fatalf("model = %+v, want explicit 132000 output limit", got)
+	}
+}
+
 func TestBuildConfigModelsPropagatesMaxContextLength(t *testing.T) {
 	const want = 1048576
 

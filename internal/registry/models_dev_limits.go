@@ -160,7 +160,7 @@ func ApplyModelsDevLimit(info *ModelInfo) {
 			info.InputTokenLimit = limit.Context
 		}
 	}
-	if limit.Output > 0 {
+	if limit.Output > 0 && !info.MaxCompletionTokensExplicit {
 		info.MaxCompletionTokens = limit.Output
 	}
 }
