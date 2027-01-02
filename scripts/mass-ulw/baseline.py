@@ -413,9 +413,48 @@ def measure_requests(binary: str, workdir: str) -> dict[str, Any]:
     return result
 
 
+def parse_bench_line(line: str) -> dict[str, Any] | None:
+    match = re.match(r"^(Benchmark\S+?)(?:-\d+)?\s+\d+\s+(.*)$", line.strip())
+    if not match:
+        return None
+    rest = match.group(2)
+
+    def metric(pattern: str) -> float | None:
+        found = re.search(pattern, rest)
+        return float(found.group(1)) if found else None
+
+    ns_op = metric(r"([\d.]+) ns/op")
+    b_op = metric(r"([\d.]+) B/op")
+    allocs_op = metric(r"([\d.]+) allocs/op")
+    if ns_op is None or b_op is None or allocs_op is None:
+        return None
+    return {"name": match.group(1), "ns_op": ns_op, "b_op": b_op, "allocs_op": allocs_op}
+
+
+def self_test() -> list[str]:
+    errors: list[str] = []
+    plain = parse_bench_line("BenchmarkManagerPickNext1000-24  3000  457527 ns/op  2416 B/op  5 allocs/op")
+    if plain != {"name": "BenchmarkManagerPickNext1000", "ns_op": 457527.0, "b_op": 2416.0, "allocs_op": 5.0}:
+        errors.append(f"plain line parsed as {plain}")
+    with_throughput = parse_bench_line(
+        "BenchmarkResponseTranslationLargePayload/gemini_to_openai-24  30  9272161 ns/op  904.72 MB/s  50374623 B/op  25 allocs/op"
+    )
+    if with_throughput != {
+        "name": "BenchmarkResponseTranslationLargePayload/gemini_to_openai",
+        "ns_op": 9272161.0,
+        "b_op": 50374623.0,
+        "allocs_op": 25.0,
+    }:
+        errors.append(f"throughput line parsed as {with_throughput}")
+    if parse_bench_line("BenchmarkMissingMem-24  100  5.0 ns/op") is not None:
+        errors.append("line without B/op and allocs/op must not parse")
+    if parse_bench_line("PASS") is not None:
+        errors.append("non-benchmark line must not parse")
+    return errors
+
+
 def measure_benchmarks(root: str, benchtime: str) -> dict[str, Any]:
     out: dict[str, Any] = {}
-    bench_line = re.compile(r"^(Benchmark\S+?)(?:-\d+)?\s+\d+\s+(.*)$")
     for pkg, names in BENCHMARKS.items():
         pattern = "^(" + "|".join(names) + ")$"
         cmd = [
@@ -436,23 +475,15 @@ def measure_benchmarks(root: str, benchtime: str) -> dict[str, Any]:
             continue
         samples: dict[str, list[dict[str, float]]] = {}
         for line in proc.stdout.splitlines():
-            m = bench_line.match(line.strip())
-            if not m:
+            parsed = parse_bench_line(line)
+            if parsed is None:
                 continue
-            name = m.group(1)
-            rest = m.group(2)
-
-            def metric(pattern: str) -> float | None:
-                found = re.search(pattern, rest)
-                return float(found.group(1)) if found else None
-
-            ns_op = metric(r"([\d.]+) ns/op")
-            b_op = metric(r"([\d.]+) B/op")
-            allocs_op = metric(r"([\d.]+) allocs/op")
-            if ns_op is None or b_op is None or allocs_op is None:
-                continue
-            samples.setdefault(name, []).append(
-                {"ns_op": ns_op, "b_op": b_op, "allocs_op": allocs_op}
+            samples.setdefault(parsed["name"], []).append(
+                {
+                    "ns_op": parsed["ns_op"],
+                    "b_op": parsed["b_op"],
+                    "allocs_op": parsed["allocs_op"],
+                }
             )
         missing = [n for n in names if not any(s == n or s.startswith(n + "/") for s in samples)]
         if missing:
@@ -523,7 +554,14 @@ def main() -> int:
         "--benchtime", default=DEFAULT_BENCHTIME, help="go test -benchtime value for the micro-benchmarks"
     )
     parser.add_argument("--skip-bench", action="store_true", help="skip the Go micro-benchmarks")
+    parser.add_argument("--self-test", action="store_true", help="check the benchmark line parser and exit")
     args = parser.parse_args()
+
+    if args.self_test:
+        errors = self_test()
+        for err in errors:
+            print(f"self-test: {err}")
+        return 0 if not errors else 1
 
     root = repo_root()
     workdir = tempfile.mkdtemp(prefix="cpa-baseline-")

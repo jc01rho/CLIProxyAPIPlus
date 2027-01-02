@@ -1,62 +1,64 @@
 {
+  "benchtime": "200ms",
+  "failures": [],
   "git": {
-    "commit": "3db4e91acc1f72f3da635d38cd78ad27c71e8a62",
+    "commit": "ec13b5609cc0f47ced4989ffc3a08ba958c4e059",
     "dirty": false
   },
   "host": {
     "cpu_count": 24,
     "cpu_model": "13th Gen Intel(R) Core(TM) i7-13700",
     "go_version": "go version go1.27.3 linux/amd64",
-    "hostname": "devsecops.sparrow.local",
-    "kernel": "5.14.0-570.49.1.el9_6.x86_64",
-    "platform": "Linux-5.14.0-570.49.1.el9_6.x86_64-x86_64-with-glibc2.34",
+    "hostname": "devsecops",
+    "platform": "linux",
     "python_version": "3.9.21"
   },
+  "ok": true,
   "results": {
     "benchmarks": {
       "./internal/api": {
         "benchmarks": {
           "BenchmarkResponseCompressionSSE/gzip/20events": {
-            "allocs_op_min": null,
-            "b_op_min": null,
-            "ns_op_min": 6282.0,
+            "allocs_op_min": 52.0,
+            "b_op_min": 16845.0,
+            "ns_op_min": 6701.0,
             "ns_op_samples": [
-              6282.0,
-              6323.0,
-              6317.0
+              6721.0,
+              6784.0,
+              6701.0
             ],
             "runs": 3
           },
           "BenchmarkResponseCompressionSSE/gzip/500events": {
-            "allocs_op_min": null,
-            "b_op_min": null,
-            "ns_op_min": 148147.0,
+            "allocs_op_min": 536.0,
+            "b_op_min": 212942.0,
+            "ns_op_min": 158693.0,
             "ns_op_samples": [
-              148147.0,
-              150780.0,
-              155347.0
+              162438.0,
+              158693.0,
+              162070.0
             ],
             "runs": 3
           },
           "BenchmarkResponseCompressionSSE/zstd/20events": {
-            "allocs_op_min": null,
-            "b_op_min": null,
-            "ns_op_min": 4338.0,
+            "allocs_op_min": 54.0,
+            "b_op_min": 17165.0,
+            "ns_op_min": 4464.0,
             "ns_op_samples": [
-              4338.0,
-              4362.0,
-              4386.0
+              4464.0,
+              4587.0,
+              4917.0
             ],
             "runs": 3
           },
           "BenchmarkResponseCompressionSSE/zstd/500events": {
-            "allocs_op_min": null,
-            "b_op_min": null,
-            "ns_op_min": 117412.0,
+            "allocs_op_min": 538.0,
+            "b_op_min": 212365.0,
+            "ns_op_min": 125045.0,
             "ns_op_samples": [
-              120211.0,
-              121274.0,
-              117412.0
+              125045.0,
+              127601.0,
+              127345.0
             ],
             "runs": 3
           }
@@ -66,145 +68,145 @@
       "./internal/runtime/executor/helps": {
         "benchmarks": {
           "BenchmarkDecodeResponseBodyZstd/2048KiB": {
-            "allocs_op_min": null,
-            "b_op_min": null,
-            "ns_op_min": 130735.0,
+            "allocs_op_min": 23.0,
+            "b_op_min": 3313944.0,
+            "ns_op_min": 130273.0,
             "ns_op_samples": [
-              130735.0,
-              141443.0,
-              153299.0
+              130273.0,
+              132890.0,
+              133458.0
             ],
             "runs": 3
           },
           "BenchmarkDecodeResponseBodyZstd/64KiB": {
-            "allocs_op_min": null,
-            "b_op_min": null,
-            "ns_op_min": 9190.0,
+            "allocs_op_min": 22.0,
+            "b_op_min": 225807.0,
+            "ns_op_min": 9407.0,
             "ns_op_samples": [
-              9355.0,
-              9202.0,
-              9190.0
+              9452.0,
+              9407.0,
+              9473.0
             ],
             "runs": 3
           },
           "BenchmarkNewPayloadFinalizerWithoutRules": {
-            "allocs_op_min": null,
-            "b_op_min": null,
-            "ns_op_min": 212.0,
+            "allocs_op_min": 5.0,
+            "b_op_min": 816.0,
+            "ns_op_min": 221.2,
             "ns_op_samples": [
-              213.9,
-              221.8,
-              212.0
+              226.7,
+              221.2,
+              223.8
             ],
             "runs": 3
           },
           "BenchmarkPayloadReplace/ChatAllMatch": {
             "allocs_op_min": 877.0,
             "b_op_min": 399098.0,
-            "ns_op_min": 148382.0,
+            "ns_op_min": 148095.0,
             "ns_op_samples": [
-              152630.0,
-              160395.0,
-              148382.0
+              150057.0,
+              156351.0,
+              148095.0
             ],
             "runs": 3
           },
           "BenchmarkPayloadReplace/ChatAllNoMatch": {
             "allocs_op_min": 4.0,
             "b_op_min": 320.0,
-            "ns_op_min": 215699.0,
+            "ns_op_min": 219677.0,
             "ns_op_samples": [
-              217180.0,
-              215699.0,
-              222175.0
+              219934.0,
+              223615.0,
+              219677.0
             ],
             "runs": 3
           },
           "BenchmarkPayloadReplace/ChatLongFirstTwo": {
             "allocs_op_min": 26.0,
             "b_op_min": 504784.0,
-            "ns_op_min": 71180.0,
+            "ns_op_min": 72560.0,
             "ns_op_samples": [
-              74626.0,
-              71180.0,
-              79858.0
+              78807.0,
+              76047.0,
+              72560.0
             ],
             "runs": 3
           },
           "BenchmarkPayloadReplace/ChatLongFirstTwoNoMatch": {
             "allocs_op_min": 4.0,
             "b_op_min": 320.0,
-            "ns_op_min": 12811.0,
+            "ns_op_min": 12741.0,
             "ns_op_samples": [
-              12811.0,
-              13520.0,
-              13369.0
+              12828.0,
+              12741.0,
+              12857.0
             ],
             "runs": 3
           },
           "BenchmarkPayloadReplace/ChatLongLast": {
             "allocs_op_min": 12.0,
             "b_op_min": 501611.0,
-            "ns_op_min": 144872.0,
+            "ns_op_min": 148416.0,
             "ns_op_samples": [
-              154611.0,
-              147090.0,
-              144872.0
+              154182.0,
+              148416.0,
+              151374.0
             ],
             "runs": 3
           },
           "BenchmarkPayloadReplace/ChatShortFirstTwo": {
             "allocs_op_min": 26.0,
             "b_op_min": 9168.0,
-            "ns_op_min": 3674.0,
+            "ns_op_min": 3855.0,
             "ns_op_samples": [
-              4227.0,
-              3674.0,
-              3720.0
+              3855.0,
+              4119.0,
+              3920.0
             ],
             "runs": 3
           },
           "BenchmarkPayloadReplace/GeminiAllMatch": {
             "allocs_op_min": 2237.0,
             "b_op_min": 825043.0,
-            "ns_op_min": 359083.0,
+            "ns_op_min": 380135.0,
             "ns_op_samples": [
-              359083.0,
-              363645.0,
-              372716.0
+              383542.0,
+              380135.0,
+              384427.0
             ],
             "runs": 3
           },
           "BenchmarkPayloadReplace/GeminiAllNoMatch": {
             "allocs_op_min": 4.0,
             "b_op_min": 320.0,
-            "ns_op_min": 575897.0,
+            "ns_op_min": 576554.0,
             "ns_op_samples": [
-              575897.0,
-              584062.0,
-              584297.0
+              579245.0,
+              577665.0,
+              576554.0
             ],
             "runs": 3
           },
           "BenchmarkPayloadReplace/GeminiLongFirstTwo": {
             "allocs_op_min": 48.0,
             "b_op_min": 1002016.0,
-            "ns_op_min": 180853.0,
+            "ns_op_min": 181031.0,
             "ns_op_samples": [
-              183613.0,
-              183729.0,
-              180853.0
+              202764.0,
+              192000.0,
+              181031.0
             ],
             "runs": 3
           },
           "BenchmarkStreamUsageBufferObserveOpenAIStream100Chunks": {
             "allocs_op_min": 2.0,
             "b_op_min": 32.0,
-            "ns_op_min": 43280.0,
+            "ns_op_min": 44382.0,
             "ns_op_samples": [
-              43841.0,
-              43280.0,
-              43460.0
+              44390.0,
+              44382.0,
+              44385.0
             ],
             "runs": 3
           }
@@ -214,354 +216,354 @@
       "./internal/translator": {
         "benchmarks": {
           "BenchmarkRequestTranslationLargeHistory/claude_to_antigravity": {
-            "allocs_op_min": null,
-            "b_op_min": null,
-            "ns_op_min": 1400695.0,
+            "allocs_op_min": 4769.0,
+            "b_op_min": 3059563.0,
+            "ns_op_min": 1410342.0,
             "ns_op_samples": [
-              1429350.0,
-              1462018.0,
-              1400695.0
+              1497727.0,
+              1530413.0,
+              1410342.0
             ],
             "runs": 3
           },
           "BenchmarkRequestTranslationLargeHistory/claude_to_codex": {
-            "allocs_op_min": null,
-            "b_op_min": null,
-            "ns_op_min": 700940.0,
+            "allocs_op_min": 3207.0,
+            "b_op_min": 2070541.0,
+            "ns_op_min": 662851.0,
             "ns_op_samples": [
-              700940.0,
-              725124.0,
-              719037.0
+              690475.0,
+              662851.0,
+              668783.0
             ],
             "runs": 3
           },
           "BenchmarkRequestTranslationLargeHistory/claude_to_gemini": {
-            "allocs_op_min": null,
-            "b_op_min": null,
-            "ns_op_min": 863818.0,
+            "allocs_op_min": 3847.0,
+            "b_op_min": 2205110.0,
+            "ns_op_min": 776681.0,
             "ns_op_samples": [
-              863818.0,
-              915137.0,
-              891331.0
+              796212.0,
+              776681.0,
+              829268.0
             ],
             "runs": 3
           },
           "BenchmarkRequestTranslationLargeHistory/claude_to_interactions": {
-            "allocs_op_min": null,
-            "b_op_min": null,
-            "ns_op_min": 593391.0,
+            "allocs_op_min": 2674.0,
+            "b_op_min": 1731402.0,
+            "ns_op_min": 576837.0,
             "ns_op_samples": [
-              612952.0,
-              593391.0,
-              602314.0
+              576837.0,
+              596871.0,
+              590846.0
             ],
             "runs": 3
           },
           "BenchmarkRequestTranslationLargeHistory/claude_to_openai": {
-            "allocs_op_min": null,
-            "b_op_min": null,
-            "ns_op_min": 911295.0,
+            "allocs_op_min": 4329.0,
+            "b_op_min": 2449122.0,
+            "ns_op_min": 879965.0,
             "ns_op_samples": [
-              930246.0,
-              926863.0,
-              911295.0
+              899560.0,
+              909249.0,
+              879965.0
             ],
             "runs": 3
           },
           "BenchmarkRequestTranslationLargeHistory/gemini_to_antigravity": {
-            "allocs_op_min": null,
-            "b_op_min": null,
-            "ns_op_min": 1542859.0,
+            "allocs_op_min": 6096.0,
+            "b_op_min": 2824755.0,
+            "ns_op_min": 1588906.0,
             "ns_op_samples": [
-              1542859.0,
-              1644438.0,
-              1587125.0
+              1588906.0,
+              1601205.0,
+              1589761.0
             ],
             "runs": 3
           },
           "BenchmarkRequestTranslationLargeHistory/gemini_to_claude": {
-            "allocs_op_min": null,
-            "b_op_min": null,
-            "ns_op_min": 922718.0,
+            "allocs_op_min": 4655.0,
+            "b_op_min": 2836369.0,
+            "ns_op_min": 994406.0,
             "ns_op_samples": [
-              1011158.0,
-              937050.0,
-              922718.0
+              994406.0,
+              994720.0,
+              1002084.0
             ],
             "runs": 3
           },
           "BenchmarkRequestTranslationLargeHistory/gemini_to_codex": {
-            "allocs_op_min": null,
-            "b_op_min": null,
-            "ns_op_min": 693201.0,
+            "allocs_op_min": 2520.0,
+            "b_op_min": 1916956.0,
+            "ns_op_min": 712039.0,
             "ns_op_samples": [
-              693201.0,
-              750734.0,
-              749692.0
+              723694.0,
+              746304.0,
+              712039.0
             ],
             "runs": 3
           },
           "BenchmarkRequestTranslationLargeHistory/gemini_to_gemini": {
-            "allocs_op_min": null,
-            "b_op_min": null,
-            "ns_op_min": 909867.0,
+            "allocs_op_min": 1935.0,
+            "b_op_min": 797376.0,
+            "ns_op_min": 908978.0,
             "ns_op_samples": [
-              909867.0,
-              1005669.0,
-              969225.0
+              908978.0,
+              997304.0,
+              973979.0
             ],
             "runs": 3
           },
           "BenchmarkRequestTranslationLargeHistory/gemini_to_interactions": {
-            "allocs_op_min": null,
-            "b_op_min": null,
-            "ns_op_min": 591943.0,
+            "allocs_op_min": 1722.0,
+            "b_op_min": 1227448.0,
+            "ns_op_min": 615199.0,
             "ns_op_samples": [
-              591943.0,
-              615757.0,
-              609104.0
+              615199.0,
+              620545.0,
+              632867.0
             ],
             "runs": 3
           },
           "BenchmarkRequestTranslationLargeHistory/gemini_to_openai": {
-            "allocs_op_min": null,
-            "b_op_min": null,
-            "ns_op_min": 835810.0,
+            "allocs_op_min": 2473.0,
+            "b_op_min": 1936128.0,
+            "ns_op_min": 837788.0,
             "ns_op_samples": [
-              835810.0,
-              853317.0,
-              838491.0
+              837788.0,
+              845743.0,
+              877234.0
             ],
             "runs": 3
           },
           "BenchmarkRequestTranslationLargeHistory/interactions_to_antigravity": {
-            "allocs_op_min": null,
-            "b_op_min": null,
-            "ns_op_min": 1170398.0,
+            "allocs_op_min": 5169.0,
+            "b_op_min": 2851945.0,
+            "ns_op_min": 1194597.0,
             "ns_op_samples": [
-              1231441.0,
-              1207436.0,
-              1170398.0
+              1199682.0,
+              1194597.0,
+              1262439.0
             ],
             "runs": 3
           },
           "BenchmarkRequestTranslationLargeHistory/interactions_to_claude": {
-            "allocs_op_min": null,
-            "b_op_min": null,
-            "ns_op_min": 849007.0,
+            "allocs_op_min": 4544.0,
+            "b_op_min": 2680361.0,
+            "ns_op_min": 802513.0,
             "ns_op_samples": [
-              849007.0,
-              919842.0,
-              867662.0
+              858203.0,
+              802513.0,
+              832567.0
             ],
             "runs": 3
           },
           "BenchmarkRequestTranslationLargeHistory/interactions_to_codex": {
-            "allocs_op_min": null,
-            "b_op_min": null,
-            "ns_op_min": 688124.0,
+            "allocs_op_min": 2294.0,
+            "b_op_min": 1760216.0,
+            "ns_op_min": 654532.0,
             "ns_op_samples": [
-              704536.0,
-              688124.0,
-              705990.0
+              654532.0,
+              665441.0,
+              668833.0
             ],
             "runs": 3
           },
           "BenchmarkRequestTranslationLargeHistory/interactions_to_gemini": {
-            "allocs_op_min": null,
-            "b_op_min": null,
-            "ns_op_min": 749017.0,
+            "allocs_op_min": 3059.0,
+            "b_op_min": 1981565.0,
+            "ns_op_min": 699231.0,
             "ns_op_samples": [
-              749017.0,
-              754361.0,
-              765861.0
+              699231.0,
+              742982.0,
+              712834.0
             ],
             "runs": 3
           },
           "BenchmarkRequestTranslationLargeHistory/interactions_to_openai": {
-            "allocs_op_min": null,
-            "b_op_min": null,
-            "ns_op_min": 639146.0,
+            "allocs_op_min": 2213.0,
+            "b_op_min": 1550392.0,
+            "ns_op_min": 670209.0,
             "ns_op_samples": [
-              714885.0,
-              639146.0,
-              710904.0
+              695758.0,
+              691475.0,
+              670209.0
             ],
             "runs": 3
           },
           "BenchmarkRequestTranslationLargeHistory/interactions_to_openai-response": {
-            "allocs_op_min": null,
-            "b_op_min": null,
-            "ns_op_min": 569589.0,
+            "allocs_op_min": 2484.0,
+            "b_op_min": 1645274.0,
+            "ns_op_min": 570999.0,
             "ns_op_samples": [
-              581457.0,
-              569589.0,
-              608087.0
+              590106.0,
+              570999.0,
+              593103.0
             ],
             "runs": 3
           },
           "BenchmarkRequestTranslationLargeHistory/openai-response_to_claude": {
-            "allocs_op_min": null,
-            "b_op_min": null,
-            "ns_op_min": 1067356.0,
+            "allocs_op_min": 3604.0,
+            "b_op_min": 1550477.0,
+            "ns_op_min": 996930.0,
             "ns_op_samples": [
-              1074695.0,
-              1168740.0,
-              1067356.0
+              1064153.0,
+              996930.0,
+              1001573.0
             ],
             "runs": 3
           },
           "BenchmarkRequestTranslationLargeHistory/openai-response_to_codex": {
-            "allocs_op_min": null,
-            "b_op_min": null,
-            "ns_op_min": 334225.0,
+            "allocs_op_min": 157.0,
+            "b_op_min": 209505.0,
+            "ns_op_min": 327906.0,
             "ns_op_samples": [
-              364972.0,
-              348504.0,
-              334225.0
+              327906.0,
+              331361.0,
+              341698.0
             ],
             "runs": 3
           },
           "BenchmarkRequestTranslationLargeHistory/openai-response_to_gemini": {
-            "allocs_op_min": null,
-            "b_op_min": null,
-            "ns_op_min": 1424878.0,
+            "allocs_op_min": 4838.0,
+            "b_op_min": 2094665.0,
+            "ns_op_min": 1430338.0,
             "ns_op_samples": [
-              1424878.0,
-              1436140.0,
-              1467253.0
+              1430338.0,
+              1432382.0,
+              1457330.0
             ],
             "runs": 3
           },
           "BenchmarkRequestTranslationLargeHistory/openai-response_to_interactions": {
-            "allocs_op_min": null,
-            "b_op_min": null,
-            "ns_op_min": 487123.0,
+            "allocs_op_min": 1917.0,
+            "b_op_min": 1044952.0,
+            "ns_op_min": 477331.0,
             "ns_op_samples": [
-              495504.0,
-              489255.0,
-              487123.0
+              477331.0,
+              500015.0,
+              493291.0
             ],
             "runs": 3
           },
           "BenchmarkRequestTranslationLargeHistory/openai-response_to_openai": {
-            "allocs_op_min": null,
-            "b_op_min": null,
-            "ns_op_min": 922872.0,
+            "allocs_op_min": 3556.0,
+            "b_op_min": 1586589.0,
+            "ns_op_min": 930192.0,
             "ns_op_samples": [
-              922872.0,
-              971568.0,
-              1025314.0
+              974207.0,
+              932540.0,
+              930192.0
             ],
             "runs": 3
           },
           "BenchmarkRequestTranslationLargeHistory/openai_to_antigravity": {
-            "allocs_op_min": null,
-            "b_op_min": null,
-            "ns_op_min": 1101700.0,
+            "allocs_op_min": 4470.0,
+            "b_op_min": 2561209.0,
+            "ns_op_min": 1113900.0,
             "ns_op_samples": [
-              1197864.0,
-              1186862.0,
-              1101700.0
+              1115994.0,
+              1131369.0,
+              1113900.0
             ],
             "runs": 3
           },
           "BenchmarkRequestTranslationLargeHistory/openai_to_claude": {
-            "allocs_op_min": null,
-            "b_op_min": null,
-            "ns_op_min": 994878.0,
+            "allocs_op_min": 4375.0,
+            "b_op_min": 1994926.0,
+            "ns_op_min": 1023067.0,
             "ns_op_samples": [
-              1089096.0,
-              1011913.0,
-              994878.0
+              1023067.0,
+              1074598.0,
+              1089840.0
             ],
             "runs": 3
           },
           "BenchmarkRequestTranslationLargeHistory/openai_to_codex": {
-            "allocs_op_min": null,
-            "b_op_min": null,
-            "ns_op_min": 554548.0,
+            "allocs_op_min": 2964.0,
+            "b_op_min": 1606320.0,
+            "ns_op_min": 587322.0,
             "ns_op_samples": [
-              566160.0,
-              594342.0,
-              554548.0
+              587322.0,
+              595034.0,
+              592498.0
             ],
             "runs": 3
           },
           "BenchmarkRequestTranslationLargeHistory/openai_to_gemini": {
-            "allocs_op_min": null,
-            "b_op_min": null,
-            "ns_op_min": 700990.0,
+            "allocs_op_min": 3335.0,
+            "b_op_min": 1626673.0,
+            "ns_op_min": 756747.0,
             "ns_op_samples": [
-              700990.0,
-              731184.0,
-              728207.0
+              760739.0,
+              763769.0,
+              756747.0
             ],
             "runs": 3
           },
           "BenchmarkRequestTranslationLargeHistory/openai_to_interactions": {
-            "allocs_op_min": null,
-            "b_op_min": null,
-            "ns_op_min": 496397.0,
+            "allocs_op_min": 1903.0,
+            "b_op_min": 1070288.0,
+            "ns_op_min": 525142.0,
             "ns_op_samples": [
-              496397.0,
-              497721.0,
-              509801.0
+              525142.0,
+              538491.0,
+              539390.0
             ],
             "runs": 3
           },
           "BenchmarkRequestTranslationLargeHistory/openai_to_openai": {
-            "allocs_op_min": null,
-            "b_op_min": null,
-            "ns_op_min": 91004.0,
+            "allocs_op_min": 0.0,
+            "b_op_min": 0.0,
+            "ns_op_min": 90979.0,
             "ns_op_samples": [
-              91192.0,
-              91004.0,
-              92556.0
+              91088.0,
+              90979.0,
+              94532.0
             ],
             "runs": 3
           },
           "BenchmarkResponseTranslationLargePayload/claude_to_openai": {
-            "allocs_op_min": null,
-            "b_op_min": null,
-            "ns_op_min": 2907466.0,
+            "allocs_op_min": 21.0,
+            "b_op_min": 16795800.0,
+            "ns_op_min": 2744193.0,
             "ns_op_samples": [
-              3167429.0,
-              3323280.0,
-              2907466.0
+              2830223.0,
+              2932303.0,
+              2744193.0
             ],
             "runs": 3
           },
           "BenchmarkResponseTranslationLargePayload/claude_to_openai-response": {
-            "allocs_op_min": null,
-            "b_op_min": null,
-            "ns_op_min": 6536985.0,
+            "allocs_op_min": 50.0,
+            "b_op_min": 50379219.0,
+            "ns_op_min": 6427077.0,
             "ns_op_samples": [
-              6536985.0,
-              8359655.0,
-              8034389.0
+              6486313.0,
+              6427077.0,
+              6932967.0
             ],
             "runs": 3
           },
           "BenchmarkResponseTranslationLargePayload/codex_to_openai": {
-            "allocs_op_min": null,
-            "b_op_min": null,
-            "ns_op_min": 6256059.0,
+            "allocs_op_min": 22.0,
+            "b_op_min": 16861032.0,
+            "ns_op_min": 6448314.0,
             "ns_op_samples": [
-              6918414.0,
-              6810501.0,
-              6256059.0
+              6611320.0,
+              6448314.0,
+              6788019.0
             ],
             "runs": 3
           },
           "BenchmarkResponseTranslationLargePayload/gemini_to_openai": {
-            "allocs_op_min": null,
-            "b_op_min": null,
-            "ns_op_min": 10112578.0,
+            "allocs_op_min": 25.0,
+            "b_op_min": 50374429.0,
+            "ns_op_min": 9728351.0,
             "ns_op_samples": [
-              10112578.0,
-              11082971.0,
-              10475909.0
+              10137674.0,
+              9728351.0,
+              10521680.0
             ],
             "runs": 3
           }
@@ -573,44 +575,44 @@
           "BenchmarkManagerPickNext1000": {
             "allocs_op_min": 5.0,
             "b_op_min": 2416.0,
-            "ns_op_min": 448614.0,
+            "ns_op_min": 448755.0,
             "ns_op_samples": [
-              448614.0,
-              451242.0,
-              451439.0
+              450902.0,
+              448755.0,
+              451546.0
             ],
             "runs": 3
           },
           "BenchmarkManagerPickNextMixed500": {
             "allocs_op_min": 259.0,
             "b_op_min": 6528.0,
-            "ns_op_min": 264698.0,
+            "ns_op_min": 267324.0,
             "ns_op_samples": [
-              264940.0,
-              266259.0,
-              264698.0
+              267927.0,
+              267324.0,
+              268043.0
             ],
             "runs": 3
           },
           "BenchmarkSessionAffinitySelectorPickLCP": {
             "allocs_op_min": 113.0,
             "b_op_min": 4359.0,
-            "ns_op_min": 8083.0,
+            "ns_op_min": 8164.0,
             "ns_op_samples": [
-              8083.0,
-              8849.0,
-              9187.0
+              8381.0,
+              8252.0,
+              8164.0
             ],
             "runs": 3
           },
           "BenchmarkSessionCacheConcurrentHighQPS": {
             "allocs_op_min": 8.0,
             "b_op_min": 513.0,
-            "ns_op_min": 759.1,
+            "ns_op_min": 763.4,
             "ns_op_samples": [
-              836.7,
-              759.1,
-              776.9
+              776.7,
+              763.4,
+              776.8
             ],
             "runs": 3
           }
@@ -619,94 +621,114 @@
       }
     },
     "build": {
-      "binary_bytes": 133712968,
-      "max_rss_kb": 1231680.0,
-      "sys_s": 0.76,
-      "user_s": 4.71,
-      "wall_s": 3.73
+      "binary_bytes": 133715288,
+      "condition": "isolated fresh GOCACHE per run",
+      "max_rss_kb_min": 974040.0,
+      "ok": true,
+      "runs": 2,
+      "samples": [
+        {
+          "max_rss_kb": 1232064.0,
+          "sys_s": 18.05,
+          "user_s": 175.94,
+          "wall_s": 23.98
+        },
+        {
+          "max_rss_kb": 974040.0,
+          "sys_s": 17.97,
+          "user_s": 176.07,
+          "wall_s": 19.88
+        }
+      ],
+      "sys_s_min": 17.97,
+      "user_s_min": 175.94,
+      "wall_s_min": 19.88
     },
     "init_trace": {
-      "init_ms_total": 15.377000000000011,
+      "init_ms_total_min": 12.59899999999999,
       "ok": true,
       "packages_inited": 380,
+      "runs": 5,
       "top": [
         {
-          "ms": 3.8,
+          "ms": 2.6,
           "package": "github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
         },
         {
-          "ms": 2.7,
-          "package": "github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
-        },
-        {
-          "ms": 2.6,
+          "ms": 2.5,
           "package": "github.com/go-playground/validator/v10"
         },
         {
-          "ms": 1.2,
+          "ms": 2.3,
+          "package": "github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
+        },
+        {
+          "ms": 0.92,
           "package": "github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor"
         },
         {
-          "ms": 1.2,
+          "ms": 0.84,
           "package": "github.com/router-for-me/CLIProxyAPI/v8/internal/config"
         },
         {
-          "ms": 0.42,
+          "ms": 0.32,
           "package": "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
-        },
-        {
-          "ms": 0.38,
-          "package": "github.com/router-for-me/CLIProxyAPI/v8/internal/cache"
         },
         {
           "ms": 0.29,
           "package": "encoding/gob"
         },
         {
-          "ms": 0.13,
+          "ms": 0.19,
+          "package": "github.com/router-for-me/CLIProxyAPI/v8/internal/cache"
+        },
+        {
+          "ms": 0.12,
           "package": "google.golang.org/protobuf/reflect/protodesc"
         },
         {
           "ms": 0.1,
-          "package": "github.com/router-for-me/CLIProxyAPI/v8/internal/keeperexport"
+          "package": "github.com/klauspost/compress/internal/snapref"
         }
       ]
     },
     "requests": {
       "healthz": {
-        "median_ms": 0.23806001991033554,
-        "min_ms": 0.12273527681827545,
+        "median_ms": 0.12090150266885757,
+        "min_ms": 0.11302903294563293,
         "n": 100
       },
-      "idle_rss_kb": 88512.0,
       "management_config_read": {
-        "median_ms": 0.32810308039188385,
-        "min_ms": 0.2098921686410904,
+        "median_ms": 0.21731620654463768,
+        "min_ms": 0.19295699894428253,
         "n": 20
       },
       "models": {
-        "median_ms": 0.2475278452038765,
-        "min_ms": 0.14787819236516953,
+        "median_ms": 0.14620181173086166,
+        "min_ms": 0.13275910168886185,
         "n": 30
       },
-      "ok": true
+      "ok": true,
+      "post_load_rss_kb": 88128.0
     },
     "startup": {
-      "idle_rss_kb_min": 85632.0,
+      "completed_runs": 5,
+      "failures": [],
+      "idle_rss_kb_min": 84096.0,
       "ok": true,
       "runs": 5,
-      "startup_cpu_s_min": 0.04,
-      "startup_ms_median": 216.41487535089254,
-      "startup_ms_min": 194.86454408615828,
+      "startup_cpu_s_min": 0.05,
+      "startup_ms_median": 237.35499382019043,
+      "startup_ms_min": 227.4776343256235,
       "startup_ms_samples": [
-        317.99263786524534,
-        355.9886636212468,
-        216.01761225610971,
-        216.41487535089254,
-        194.86454408615828
+        398.77732936292887,
+        227.4776343256235,
+        237.35499382019043,
+        230.3945804014802,
+        313.8869311660528
       ]
     }
   },
-  "schema": 1,
-  "timestamp": "2027-01-02T16:04:07+0900"
+  "schema": 2,
+  "timestamp": "2027-01-02T17:12:33+0900"
 }
