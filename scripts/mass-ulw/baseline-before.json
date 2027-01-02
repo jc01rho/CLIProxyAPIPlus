@@ -1,0 +1,734 @@
+{
+  "benchtime": "200ms",
+  "failures": [],
+  "git": {
+    "commit": "ec13b5609cc0f47ced4989ffc3a08ba958c4e059",
+    "dirty": false
+  },
+  "host": {
+    "cpu_count": 24,
+    "cpu_model": "13th Gen Intel(R) Core(TM) i7-13700",
+    "go_version": "go version go1.27.3 linux/amd64",
+    "hostname": "devsecops",
+    "platform": "linux",
+    "python_version": "3.9.21"
+  },
+  "ok": true,
+  "results": {
+    "benchmarks": {
+      "./internal/api": {
+        "benchmarks": {
+          "BenchmarkResponseCompressionSSE/gzip/20events": {
+            "allocs_op_min": 52.0,
+            "b_op_min": 16845.0,
+            "ns_op_min": 6701.0,
+            "ns_op_samples": [
+              6721.0,
+              6784.0,
+              6701.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkResponseCompressionSSE/gzip/500events": {
+            "allocs_op_min": 536.0,
+            "b_op_min": 212942.0,
+            "ns_op_min": 158693.0,
+            "ns_op_samples": [
+              162438.0,
+              158693.0,
+              162070.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkResponseCompressionSSE/zstd/20events": {
+            "allocs_op_min": 54.0,
+            "b_op_min": 17165.0,
+            "ns_op_min": 4464.0,
+            "ns_op_samples": [
+              4464.0,
+              4587.0,
+              4917.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkResponseCompressionSSE/zstd/500events": {
+            "allocs_op_min": 538.0,
+            "b_op_min": 212365.0,
+            "ns_op_min": 125045.0,
+            "ns_op_samples": [
+              125045.0,
+              127601.0,
+              127345.0
+            ],
+            "runs": 3
+          }
+        },
+        "ok": true
+      },
+      "./internal/runtime/executor/helps": {
+        "benchmarks": {
+          "BenchmarkDecodeResponseBodyZstd/2048KiB": {
+            "allocs_op_min": 23.0,
+            "b_op_min": 3313944.0,
+            "ns_op_min": 130273.0,
+            "ns_op_samples": [
+              130273.0,
+              132890.0,
+              133458.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkDecodeResponseBodyZstd/64KiB": {
+            "allocs_op_min": 22.0,
+            "b_op_min": 225807.0,
+            "ns_op_min": 9407.0,
+            "ns_op_samples": [
+              9452.0,
+              9407.0,
+              9473.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkNewPayloadFinalizerWithoutRules": {
+            "allocs_op_min": 5.0,
+            "b_op_min": 816.0,
+            "ns_op_min": 221.2,
+            "ns_op_samples": [
+              226.7,
+              221.2,
+              223.8
+            ],
+            "runs": 3
+          },
+          "BenchmarkPayloadReplace/ChatAllMatch": {
+            "allocs_op_min": 877.0,
+            "b_op_min": 399098.0,
+            "ns_op_min": 148095.0,
+            "ns_op_samples": [
+              150057.0,
+              156351.0,
+              148095.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkPayloadReplace/ChatAllNoMatch": {
+            "allocs_op_min": 4.0,
+            "b_op_min": 320.0,
+            "ns_op_min": 219677.0,
+            "ns_op_samples": [
+              219934.0,
+              223615.0,
+              219677.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkPayloadReplace/ChatLongFirstTwo": {
+            "allocs_op_min": 26.0,
+            "b_op_min": 504784.0,
+            "ns_op_min": 72560.0,
+            "ns_op_samples": [
+              78807.0,
+              76047.0,
+              72560.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkPayloadReplace/ChatLongFirstTwoNoMatch": {
+            "allocs_op_min": 4.0,
+            "b_op_min": 320.0,
+            "ns_op_min": 12741.0,
+            "ns_op_samples": [
+              12828.0,
+              12741.0,
+              12857.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkPayloadReplace/ChatLongLast": {
+            "allocs_op_min": 12.0,
+            "b_op_min": 501611.0,
+            "ns_op_min": 148416.0,
+            "ns_op_samples": [
+              154182.0,
+              148416.0,
+              151374.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkPayloadReplace/ChatShortFirstTwo": {
+            "allocs_op_min": 26.0,
+            "b_op_min": 9168.0,
+            "ns_op_min": 3855.0,
+            "ns_op_samples": [
+              3855.0,
+              4119.0,
+              3920.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkPayloadReplace/GeminiAllMatch": {
+            "allocs_op_min": 2237.0,
+            "b_op_min": 825043.0,
+            "ns_op_min": 380135.0,
+            "ns_op_samples": [
+              383542.0,
+              380135.0,
+              384427.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkPayloadReplace/GeminiAllNoMatch": {
+            "allocs_op_min": 4.0,
+            "b_op_min": 320.0,
+            "ns_op_min": 576554.0,
+            "ns_op_samples": [
+              579245.0,
+              577665.0,
+              576554.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkPayloadReplace/GeminiLongFirstTwo": {
+            "allocs_op_min": 48.0,
+            "b_op_min": 1002016.0,
+            "ns_op_min": 181031.0,
+            "ns_op_samples": [
+              202764.0,
+              192000.0,
+              181031.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkStreamUsageBufferObserveOpenAIStream100Chunks": {
+            "allocs_op_min": 2.0,
+            "b_op_min": 32.0,
+            "ns_op_min": 44382.0,
+            "ns_op_samples": [
+              44390.0,
+              44382.0,
+              44385.0
+            ],
+            "runs": 3
+          }
+        },
+        "ok": true
+      },
+      "./internal/translator": {
+        "benchmarks": {
+          "BenchmarkRequestTranslationLargeHistory/claude_to_antigravity": {
+            "allocs_op_min": 4769.0,
+            "b_op_min": 3059563.0,
+            "ns_op_min": 1410342.0,
+            "ns_op_samples": [
+              1497727.0,
+              1530413.0,
+              1410342.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkRequestTranslationLargeHistory/claude_to_codex": {
+            "allocs_op_min": 3207.0,
+            "b_op_min": 2070541.0,
+            "ns_op_min": 662851.0,
+            "ns_op_samples": [
+              690475.0,
+              662851.0,
+              668783.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkRequestTranslationLargeHistory/claude_to_gemini": {
+            "allocs_op_min": 3847.0,
+            "b_op_min": 2205110.0,
+            "ns_op_min": 776681.0,
+            "ns_op_samples": [
+              796212.0,
+              776681.0,
+              829268.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkRequestTranslationLargeHistory/claude_to_interactions": {
+            "allocs_op_min": 2674.0,
+            "b_op_min": 1731402.0,
+            "ns_op_min": 576837.0,
+            "ns_op_samples": [
+              576837.0,
+              596871.0,
+              590846.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkRequestTranslationLargeHistory/claude_to_openai": {
+            "allocs_op_min": 4329.0,
+            "b_op_min": 2449122.0,
+            "ns_op_min": 879965.0,
+            "ns_op_samples": [
+              899560.0,
+              909249.0,
+              879965.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkRequestTranslationLargeHistory/gemini_to_antigravity": {
+            "allocs_op_min": 6096.0,
+            "b_op_min": 2824755.0,
+            "ns_op_min": 1588906.0,
+            "ns_op_samples": [
+              1588906.0,
+              1601205.0,
+              1589761.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkRequestTranslationLargeHistory/gemini_to_claude": {
+            "allocs_op_min": 4655.0,
+            "b_op_min": 2836369.0,
+            "ns_op_min": 994406.0,
+            "ns_op_samples": [
+              994406.0,
+              994720.0,
+              1002084.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkRequestTranslationLargeHistory/gemini_to_codex": {
+            "allocs_op_min": 2520.0,
+            "b_op_min": 1916956.0,
+            "ns_op_min": 712039.0,
+            "ns_op_samples": [
+              723694.0,
+              746304.0,
+              712039.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkRequestTranslationLargeHistory/gemini_to_gemini": {
+            "allocs_op_min": 1935.0,
+            "b_op_min": 797376.0,
+            "ns_op_min": 908978.0,
+            "ns_op_samples": [
+              908978.0,
+              997304.0,
+              973979.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkRequestTranslationLargeHistory/gemini_to_interactions": {
+            "allocs_op_min": 1722.0,
+            "b_op_min": 1227448.0,
+            "ns_op_min": 615199.0,
+            "ns_op_samples": [
+              615199.0,
+              620545.0,
+              632867.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkRequestTranslationLargeHistory/gemini_to_openai": {
+            "allocs_op_min": 2473.0,
+            "b_op_min": 1936128.0,
+            "ns_op_min": 837788.0,
+            "ns_op_samples": [
+              837788.0,
+              845743.0,
+              877234.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkRequestTranslationLargeHistory/interactions_to_antigravity": {
+            "allocs_op_min": 5169.0,
+            "b_op_min": 2851945.0,
+            "ns_op_min": 1194597.0,
+            "ns_op_samples": [
+              1199682.0,
+              1194597.0,
+              1262439.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkRequestTranslationLargeHistory/interactions_to_claude": {
+            "allocs_op_min": 4544.0,
+            "b_op_min": 2680361.0,
+            "ns_op_min": 802513.0,
+            "ns_op_samples": [
+              858203.0,
+              802513.0,
+              832567.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkRequestTranslationLargeHistory/interactions_to_codex": {
+            "allocs_op_min": 2294.0,
+            "b_op_min": 1760216.0,
+            "ns_op_min": 654532.0,
+            "ns_op_samples": [
+              654532.0,
+              665441.0,
+              668833.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkRequestTranslationLargeHistory/interactions_to_gemini": {
+            "allocs_op_min": 3059.0,
+            "b_op_min": 1981565.0,
+            "ns_op_min": 699231.0,
+            "ns_op_samples": [
+              699231.0,
+              742982.0,
+              712834.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkRequestTranslationLargeHistory/interactions_to_openai": {
+            "allocs_op_min": 2213.0,
+            "b_op_min": 1550392.0,
+            "ns_op_min": 670209.0,
+            "ns_op_samples": [
+              695758.0,
+              691475.0,
+              670209.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkRequestTranslationLargeHistory/interactions_to_openai-response": {
+            "allocs_op_min": 2484.0,
+            "b_op_min": 1645274.0,
+            "ns_op_min": 570999.0,
+            "ns_op_samples": [
+              590106.0,
+              570999.0,
+              593103.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkRequestTranslationLargeHistory/openai-response_to_claude": {
+            "allocs_op_min": 3604.0,
+            "b_op_min": 1550477.0,
+            "ns_op_min": 996930.0,
+            "ns_op_samples": [
+              1064153.0,
+              996930.0,
+              1001573.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkRequestTranslationLargeHistory/openai-response_to_codex": {
+            "allocs_op_min": 157.0,
+            "b_op_min": 209505.0,
+            "ns_op_min": 327906.0,
+            "ns_op_samples": [
+              327906.0,
+              331361.0,
+              341698.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkRequestTranslationLargeHistory/openai-response_to_gemini": {
+            "allocs_op_min": 4838.0,
+            "b_op_min": 2094665.0,
+            "ns_op_min": 1430338.0,
+            "ns_op_samples": [
+              1430338.0,
+              1432382.0,
+              1457330.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkRequestTranslationLargeHistory/openai-response_to_interactions": {
+            "allocs_op_min": 1917.0,
+            "b_op_min": 1044952.0,
+            "ns_op_min": 477331.0,
+            "ns_op_samples": [
+              477331.0,
+              500015.0,
+              493291.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkRequestTranslationLargeHistory/openai-response_to_openai": {
+            "allocs_op_min": 3556.0,
+            "b_op_min": 1586589.0,
+            "ns_op_min": 930192.0,
+            "ns_op_samples": [
+              974207.0,
+              932540.0,
+              930192.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkRequestTranslationLargeHistory/openai_to_antigravity": {
+            "allocs_op_min": 4470.0,
+            "b_op_min": 2561209.0,
+            "ns_op_min": 1113900.0,
+            "ns_op_samples": [
+              1115994.0,
+              1131369.0,
+              1113900.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkRequestTranslationLargeHistory/openai_to_claude": {
+            "allocs_op_min": 4375.0,
+            "b_op_min": 1994926.0,
+            "ns_op_min": 1023067.0,
+            "ns_op_samples": [
+              1023067.0,
+              1074598.0,
+              1089840.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkRequestTranslationLargeHistory/openai_to_codex": {
+            "allocs_op_min": 2964.0,
+            "b_op_min": 1606320.0,
+            "ns_op_min": 587322.0,
+            "ns_op_samples": [
+              587322.0,
+              595034.0,
+              592498.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkRequestTranslationLargeHistory/openai_to_gemini": {
+            "allocs_op_min": 3335.0,
+            "b_op_min": 1626673.0,
+            "ns_op_min": 756747.0,
+            "ns_op_samples": [
+              760739.0,
+              763769.0,
+              756747.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkRequestTranslationLargeHistory/openai_to_interactions": {
+            "allocs_op_min": 1903.0,
+            "b_op_min": 1070288.0,
+            "ns_op_min": 525142.0,
+            "ns_op_samples": [
+              525142.0,
+              538491.0,
+              539390.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkRequestTranslationLargeHistory/openai_to_openai": {
+            "allocs_op_min": 0.0,
+            "b_op_min": 0.0,
+            "ns_op_min": 90979.0,
+            "ns_op_samples": [
+              91088.0,
+              90979.0,
+              94532.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkResponseTranslationLargePayload/claude_to_openai": {
+            "allocs_op_min": 21.0,
+            "b_op_min": 16795800.0,
+            "ns_op_min": 2744193.0,
+            "ns_op_samples": [
+              2830223.0,
+              2932303.0,
+              2744193.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkResponseTranslationLargePayload/claude_to_openai-response": {
+            "allocs_op_min": 50.0,
+            "b_op_min": 50379219.0,
+            "ns_op_min": 6427077.0,
+            "ns_op_samples": [
+              6486313.0,
+              6427077.0,
+              6932967.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkResponseTranslationLargePayload/codex_to_openai": {
+            "allocs_op_min": 22.0,
+            "b_op_min": 16861032.0,
+            "ns_op_min": 6448314.0,
+            "ns_op_samples": [
+              6611320.0,
+              6448314.0,
+              6788019.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkResponseTranslationLargePayload/gemini_to_openai": {
+            "allocs_op_min": 25.0,
+            "b_op_min": 50374429.0,
+            "ns_op_min": 9728351.0,
+            "ns_op_samples": [
+              10137674.0,
+              9728351.0,
+              10521680.0
+            ],
+            "runs": 3
+          }
+        },
+        "ok": true
+      },
+      "./sdk/cliproxy/auth": {
+        "benchmarks": {
+          "BenchmarkManagerPickNext1000": {
+            "allocs_op_min": 5.0,
+            "b_op_min": 2416.0,
+            "ns_op_min": 448755.0,
+            "ns_op_samples": [
+              450902.0,
+              448755.0,
+              451546.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkManagerPickNextMixed500": {
+            "allocs_op_min": 259.0,
+            "b_op_min": 6528.0,
+            "ns_op_min": 267324.0,
+            "ns_op_samples": [
+              267927.0,
+              267324.0,
+              268043.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkSessionAffinitySelectorPickLCP": {
+            "allocs_op_min": 113.0,
+            "b_op_min": 4359.0,
+            "ns_op_min": 8164.0,
+            "ns_op_samples": [
+              8381.0,
+              8252.0,
+              8164.0
+            ],
+            "runs": 3
+          },
+          "BenchmarkSessionCacheConcurrentHighQPS": {
+            "allocs_op_min": 8.0,
+            "b_op_min": 513.0,
+            "ns_op_min": 763.4,
+            "ns_op_samples": [
+              776.7,
+              763.4,
+              776.8
+            ],
+            "runs": 3
+          }
+        },
+        "ok": true
+      }
+    },
+    "build": {
+      "binary_bytes": 133715288,
+      "condition": "isolated fresh GOCACHE per run",
+      "max_rss_kb_min": 974040.0,
+      "ok": true,
+      "runs": 2,
+      "samples": [
+        {
+          "max_rss_kb": 1232064.0,
+          "sys_s": 18.05,
+          "user_s": 175.94,
+          "wall_s": 23.98
+        },
+        {
+          "max_rss_kb": 974040.0,
+          "sys_s": 17.97,
+          "user_s": 176.07,
+          "wall_s": 19.88
+        }
+      ],
+      "sys_s_min": 17.97,
+      "user_s_min": 175.94,
+      "wall_s_min": 19.88
+    },
+    "init_trace": {
+      "init_ms_total_min": 12.59899999999999,
+      "ok": true,
+      "packages_inited": 380,
+      "runs": 5,
+      "top": [
+        {
+          "ms": 2.6,
+          "package": "github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
+        },
+        {
+          "ms": 2.5,
+          "package": "github.com/go-playground/validator/v10"
+        },
+        {
+          "ms": 2.3,
+          "package": "github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
+        },
+        {
+          "ms": 0.92,
+          "package": "github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor"
+        },
+        {
+          "ms": 0.84,
+          "package": "github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+        },
+        {
+          "ms": 0.32,
+          "package": "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
+        },
+        {
+          "ms": 0.29,
+          "package": "encoding/gob"
+        },
+        {
+          "ms": 0.19,
+          "package": "github.com/router-for-me/CLIProxyAPI/v8/internal/cache"
+        },
+        {
+          "ms": 0.12,
+          "package": "google.golang.org/protobuf/reflect/protodesc"
+        },
+        {
+          "ms": 0.1,
+          "package": "github.com/klauspost/compress/internal/snapref"
+        }
+      ]
+    },
+    "requests": {
+      "healthz": {
+        "median_ms": 0.12090150266885757,
+        "min_ms": 0.11302903294563293,
+        "n": 100
+      },
+      "management_config_read": {
+        "median_ms": 0.21731620654463768,
+        "min_ms": 0.19295699894428253,
+        "n": 20
+      },
+      "models": {
+        "median_ms": 0.14620181173086166,
+        "min_ms": 0.13275910168886185,
+        "n": 30
+      },
+      "ok": true,
+      "post_load_rss_kb": 88128.0
+    },
+    "startup": {
+      "completed_runs": 5,
+      "failures": [],
+      "idle_rss_kb_min": 84096.0,
+      "ok": true,
+      "runs": 5,
+      "startup_cpu_s_min": 0.05,
+      "startup_ms_median": 237.35499382019043,
+      "startup_ms_min": 227.4776343256235,
+      "startup_ms_samples": [
+        398.77732936292887,
+        227.4776343256235,
+        237.35499382019043,
+        230.3945804014802,
+        313.8869311660528
+      ]
+    }
+  },
+  "schema": 2,
+  "timestamp": "2027-01-02T17:12:33+0900"
+}
