@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
 """Repeatable baseline for the CLIProxyAPIPlus hot paths.
 
-The mass-ulw loop ranks work by how often a path is hit in a normal session
-times what one hit costs. This script measures the top of that ranking on the
-current host, with a minimum-of-N for every timing, and writes one JSON report
-that before/after runs can be compared on:
+Measures the top of the ranked hot-path list on this host and writes one JSON
+report that before/after runs compare on:
 
-  1. build wall/CPU/RSS and the server binary size
+  1. build wall/CPU/RSS (isolated fresh GOCACHE per run) and binary size
   2. process startup (min of N) and Go package init cost (GODEBUG=inittrace)
-  3. idle process memory and latency of the probe, model list, and config read
+  3. idle RSS and latency of the probe, model list, and config read
   4. Go micro-benchmarks of request translation, payload finalization, stream
      decoding, auth selection/session affinity, and response compression
 
@@ -16,8 +14,8 @@ Usage:
     python3 scripts/mass-ulw/baseline.py [--out PATH] [--runs N]
 
 Only the Python standard library and the Go toolchain are required. The server
-is started with a throwaway config under a temporary directory and no network
-credentials, bound to 127.0.0.1 on an ephemeral port.
+runs from a throwaway directory with a minimal environment, bound to 127.0.0.1
+on an ephemeral port, with no upstream credentials.
 """
 
 from __future__ import annotations
@@ -62,12 +60,15 @@ BENCHMARKS: dict[str, list[str]] = {
 }
 
 BENCH_RUNS = 3
-BENCHTIME = "100ms"
+DEFAULT_BENCHTIME = "200ms"
+
+_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def repo_root() -> str:
     out = subprocess.run(
         ["git", "rev-parse", "--show-toplevel"],
+        cwd=os.path.dirname(os.path.abspath(__file__)),
         check=True,
         capture_output=True,
         text=True,
@@ -99,9 +100,8 @@ def host_info() -> dict[str, Any]:
         ["go", "version"], check=True, capture_output=True, text=True
     ).stdout.strip()
     return {
-        "hostname": socket.gethostname(),
-        "platform": platform.platform(),
-        "kernel": platform.release(),
+        "hostname": socket.gethostname().split(".")[0],
+        "platform": sys.platform,
         "cpu_model": cpu_model,
         "cpu_count": os.cpu_count(),
         "go_version": go_version,
@@ -131,27 +131,63 @@ def parse_time_v(stderr: str) -> dict[str, Any]:
     }
 
 
-def measure_build(root: str, workdir: str) -> dict[str, Any]:
+def measure_build(root: str, workdir: str, runs: int) -> dict[str, Any]:
     binary = os.path.join(workdir, "cpa-baseline-bin")
-    time_bin = shutil.which("time") or "/usr/bin/time"
-    cmd = [time_bin, "-v", "go", "build", "-o", binary, "./cmd/server"]
-    proc = subprocess.run(cmd, cwd=root, capture_output=True, text=True)
-    if proc.returncode != 0:
-        # Some hosts have no /usr/bin/time; fall back to a plain build.
+    time_bin = shutil.which("time") or ("/usr/bin/time" if os.path.exists("/usr/bin/time") else None)
+    samples: list[dict[str, Any]] = []
+    for index in range(runs):
+        gocache = os.path.join(workdir, f"gocache-{index}")
+        os.makedirs(gocache, exist_ok=True)
+        env = os.environ.copy()
+        env["GOCACHE"] = gocache
         start = time.perf_counter()
-        proc = subprocess.run(
-            ["go", "build", "-o", binary, "./cmd/server"],
-            cwd=root,
-            capture_output=True,
-            text=True,
-        )
-        proc.check_returncode()
-        wall = time.perf_counter() - start
-        res: dict[str, Any] = {"wall_s": wall, "user_s": None, "sys_s": None, "max_rss_kb": None}
-    else:
-        res = parse_time_v(proc.stderr)
-    res["binary_bytes"] = os.path.getsize(binary)
-    return {"binary": binary, "build": res}
+        if time_bin:
+            proc = subprocess.run(
+                [time_bin, "-v", "go", "build", "-o", binary, "./cmd/server"],
+                cwd=root,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            proc.check_returncode()
+            sample = parse_time_v(proc.stderr)
+            if sample["wall_s"] is None:
+                sample["wall_s"] = time.perf_counter() - start
+        else:
+            proc = subprocess.run(
+                ["go", "build", "-o", binary, "./cmd/server"],
+                cwd=root,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            proc.check_returncode()
+            sample = {
+                "wall_s": time.perf_counter() - start,
+                "user_s": None,
+                "sys_s": None,
+                "max_rss_kb": None,
+            }
+        samples.append(sample)
+
+    def minimum(key: str) -> float | None:
+        values = [s[key] for s in samples if s.get(key) is not None]
+        return min(values) if values else None
+
+    return {
+        "binary": binary,
+        "build": {
+            "ok": True,
+            "condition": "isolated fresh GOCACHE per run",
+            "runs": runs,
+            "wall_s_min": minimum("wall_s"),
+            "user_s_min": minimum("user_s"),
+            "sys_s_min": minimum("sys_s"),
+            "max_rss_kb_min": minimum("max_rss_kb"),
+            "samples": samples,
+            "binary_bytes": os.path.getsize(binary),
+        },
+    }
 
 
 def free_port() -> int:
@@ -194,17 +230,17 @@ observability:
     return cfg_path
 
 
-def wait_ready(pid: int, port: int, proc: subprocess.Popen[bytes], deadline_s: float) -> float | None:
-    start = time.perf_counter()
-    while time.perf_counter() - start < deadline_s:
+def wait_ready(port: int, proc: subprocess.Popen[bytes], started_at: float, deadline_s: float) -> float | None:
+    while time.perf_counter() - started_at < deadline_s:
         if proc.poll() is not None:
             return None
         try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=0.5) as resp:
+            with _opener.open(f"http://127.0.0.1:{port}/healthz", timeout=0.5) as resp:
                 if resp.status == 200:
-                    return time.perf_counter() - start
+                    return time.perf_counter() - started_at
         except (urllib.error.URLError, OSError):
             pass
+        time.sleep(0.001)
     return None
 
 
@@ -223,84 +259,113 @@ def read_proc(pid: int) -> dict[str, float]:
     return {"rss_kb": rss_kb, "cpu_user_s": utime, "cpu_sys_s": stime}
 
 
-def stop_proc(proc: subprocess.Popen[bytes]) -> str:
+def stop_proc(proc: subprocess.Popen[bytes], log_path: str) -> str:
     if proc.poll() is None:
         proc.send_signal(signal.SIGTERM)
         try:
-            out, _ = proc.communicate(timeout=5)
+            proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             proc.kill()
-            out, _ = proc.communicate(timeout=5)
-    else:
-        out = proc.stdout.read() if proc.stdout else b""
-    return out.decode("utf-8", "replace")
+            proc.wait(timeout=5)
+    try:
+        with open(log_path, encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return ""
 
 
-def start_server(binary: str, cfg: str, port: int, env_extra: dict[str, str] | None = None) -> tuple[subprocess.Popen[bytes], float | None, float]:
-    env = os.environ.copy()
-    env["HOME"] = os.path.join(os.path.dirname(cfg), "home")
+def start_server(
+    binary: str, cfg: str, port: int, workdir: str, env_extra: dict[str, str] | None = None
+) -> tuple[subprocess.Popen[bytes], float | None, float, str]:
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
+        "HOME": os.path.join(workdir, "home"),
+        "TMPDIR": workdir,
+        "LANG": os.environ.get("LANG", "C.UTF-8"),
+        "TZ": os.environ.get("TZ", "UTC"),
+    }
     if env_extra:
         env.update(env_extra)
-    proc = subprocess.Popen(
-        [binary, "-config", cfg, "-local-model"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        env=env,
-    )
-    ready = wait_ready(proc.pid, port, proc, 30.0)
-    return proc, ready, time.perf_counter()
+    log_path = os.path.join(workdir, "server.log")
+    log_file = open(log_path, "wb")
+    started_at = time.perf_counter()
+    try:
+        proc = subprocess.Popen(
+            [binary, "-config", cfg, "-local-model"],
+            cwd=workdir,
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
+            env=env,
+        )
+    finally:
+        log_file.close()
+    ready = wait_ready(port, proc, started_at, 30.0)
+    return proc, ready, started_at, log_path
 
 
 def measure_startup(binary: str, workdir: str, runs: int) -> dict[str, Any]:
     samples: list[float] = []
     rss: list[float] = []
     cpu: list[float] = []
-    last_log = ""
+    failures: list[str] = []
     port = free_port()
     cfg = write_config(workdir, port)
     for _ in range(runs):
-        proc, ready, _ = start_server(binary, cfg, port)
-        if ready is None:
-            last_log = stop_proc(proc)
-            continue
-        stats = read_proc(proc.pid)
-        samples.append(ready * 1000.0)
-        rss.append(stats["rss_kb"])
-        cpu.append(stats["cpu_user_s"] + stats["cpu_sys_s"])
-        stop_proc(proc)
-    if not samples:
-        return {"ok": False, "log_tail": last_log[-2000:]}
-    return {
-        "ok": True,
-        "runs": len(samples),
-        "startup_ms_min": min(samples),
-        "startup_ms_median": statistics.median(samples),
-        "startup_ms_samples": samples,
-        "idle_rss_kb_min": min(rss),
-        "startup_cpu_s_min": min(cpu),
+        proc, ready, _, log_path = start_server(binary, cfg, port, workdir)
+        try:
+            if ready is None:
+                failures.append(stop_proc(proc, log_path)[-1500:])
+                continue
+            stats = read_proc(proc.pid)
+            samples.append(ready * 1000.0)
+            rss.append(stats["rss_kb"])
+            cpu.append(stats["cpu_user_s"] + stats["cpu_sys_s"])
+        finally:
+            stop_proc(proc, log_path)
+    result: dict[str, Any] = {
+        "ok": len(samples) == runs and runs > 0,
+        "runs": runs,
+        "completed_runs": len(samples),
+        "failures": failures,
     }
+    if samples:
+        result.update(
+            {
+                "startup_ms_min": min(samples),
+                "startup_ms_median": statistics.median(samples),
+                "startup_ms_samples": samples,
+                "idle_rss_kb_min": min(rss),
+                "startup_cpu_s_min": min(cpu),
+            }
+        )
+    return result
 
 
-def measure_init_trace(binary: str, workdir: str) -> dict[str, Any]:
+def measure_init_trace(binary: str, workdir: str, runs: int) -> dict[str, Any]:
     port = free_port()
     cfg = write_config(workdir, port)
-    proc, ready, _ = start_server(binary, cfg, port, {"GODEBUG": "inittrace=1"})
-    log = stop_proc(proc)
-    entries: list[tuple[float, str]] = []
-    for line in log.splitlines():
-        m = re.match(r"init\s+(\S+)\s+@[\d.]+ ms,\s+([\d.]+) ms clock", line)
-        if m:
-            entries.append((float(m.group(2)), m.group(1)))
-    if not entries:
-        return {"ok": False, "ready": ready is not None}
-    total = sum(e[0] for e in entries)
-    top = sorted(entries, reverse=True)[:10]
-    return {
-        "ok": True,
-        "packages_inited": len(entries),
-        "init_ms_total": total,
-        "top": [{"ms": ms, "package": pkg} for ms, pkg in top],
-    }
+    best: dict[str, Any] | None = None
+    for _ in range(runs):
+        proc, _, _, log_path = start_server(binary, cfg, port, workdir, {"GODEBUG": "inittrace=1"})
+        log = stop_proc(proc, log_path)
+        entries: list[tuple[float, str]] = []
+        for line in log.splitlines():
+            m = re.match(r"init\s+(\S+)\s+@[\d.]+ ms,\s+([\d.]+) ms clock", line)
+            if m:
+                entries.append((float(m.group(2)), m.group(1)))
+        if not entries:
+            continue
+        total = sum(e[0] for e in entries)
+        if best is None or total < best["init_ms_total_min"]:
+            top = sorted(entries, reverse=True)[:10]
+            best = {
+                "packages_inited": len(entries),
+                "init_ms_total_min": total,
+                "top": [{"ms": ms, "package": pkg} for ms, pkg in top],
+            }
+    if best is None:
+        return {"ok": False, "runs": runs}
+    return {"ok": True, "runs": runs, **best}
 
 
 def http_latency(url: str, headers: dict[str, str], n: int) -> dict[str, float]:
@@ -308,7 +373,7 @@ def http_latency(url: str, headers: dict[str, str], n: int) -> dict[str, float]:
     for _ in range(n):
         req = urllib.request.Request(url, headers=headers)
         start = time.perf_counter()
-        with urllib.request.urlopen(req, timeout=5) as resp:
+        with _opener.open(req, timeout=5) as resp:
             resp.read()
             if resp.status >= 400:
                 raise RuntimeError(f"HTTP {resp.status} for {url}")
@@ -323,9 +388,9 @@ def http_latency(url: str, headers: dict[str, str], n: int) -> dict[str, float]:
 def measure_requests(binary: str, workdir: str) -> dict[str, Any]:
     port = free_port()
     cfg = write_config(workdir, port)
-    proc, ready, _ = start_server(binary, cfg, port)
+    proc, ready, _, log_path = start_server(binary, cfg, port, workdir)
     if ready is None:
-        return {"ok": False, "log_tail": stop_proc(proc)[-2000:]}
+        return {"ok": False, "log_tail": stop_proc(proc, log_path)[-2000:]}
     base = f"http://127.0.0.1:{port}"
     result: dict[str, Any] = {"ok": True}
     try:
@@ -339,20 +404,18 @@ def measure_requests(binary: str, workdir: str) -> dict[str, Any]:
             20,
         )
         stats = read_proc(proc.pid)
-        result["idle_rss_kb"] = stats["rss_kb"]
-    except Exception as exc:  # noqa: BLE001 - recorded in the report, not swallowed
+        result["post_load_rss_kb"] = stats["rss_kb"]
+    except Exception as exc:  # recorded in the report, not swallowed
         result["ok"] = False
         result["error"] = repr(exc)
     finally:
-        stop_proc(proc)
+        stop_proc(proc, log_path)
     return result
 
 
-def measure_benchmarks(root: str) -> dict[str, Any]:
+def measure_benchmarks(root: str, benchtime: str) -> dict[str, Any]:
     out: dict[str, Any] = {}
-    bench_line = re.compile(
-        r"^(Benchmark\S+?)(?:-\d+)?\s+\d+\s+([\d.]+) ns/op(?:\s+([\d.]+) B/op)?(?:\s+([\d.]+) allocs/op)?"
-    )
+    bench_line = re.compile(r"^(Benchmark\S+?)(?:-\d+)?\s+\d+\s+(.*)$")
     for pkg, names in BENCHMARKS.items():
         pattern = "^(" + "|".join(names) + ")$"
         cmd = [
@@ -363,7 +426,7 @@ def measure_benchmarks(root: str) -> dict[str, Any]:
             "-bench",
             pattern,
             "-benchmem",
-            f"-benchtime={BENCHTIME}",
+            f"-benchtime={benchtime}",
             f"-count={BENCH_RUNS}",
             pkg,
         ]
@@ -371,29 +434,38 @@ def measure_benchmarks(root: str) -> dict[str, Any]:
         if proc.returncode != 0:
             out[pkg] = {"ok": False, "error": (proc.stdout + proc.stderr)[-1500:]}
             continue
-        samples: dict[str, list[dict[str, float | None]]] = {}
+        samples: dict[str, list[dict[str, float]]] = {}
         for line in proc.stdout.splitlines():
             m = bench_line.match(line.strip())
             if not m:
                 continue
             name = m.group(1)
+            rest = m.group(2)
+
+            def metric(pattern: str) -> float | None:
+                found = re.search(pattern, rest)
+                return float(found.group(1)) if found else None
+
+            ns_op = metric(r"([\d.]+) ns/op")
+            b_op = metric(r"([\d.]+) B/op")
+            allocs_op = metric(r"([\d.]+) allocs/op")
+            if ns_op is None or b_op is None or allocs_op is None:
+                continue
             samples.setdefault(name, []).append(
-                {
-                    "ns_op": float(m.group(2)),
-                    "b_op": float(m.group(3)) if m.group(3) else None,
-                    "allocs_op": float(m.group(4)) if m.group(4) else None,
-                }
+                {"ns_op": ns_op, "b_op": b_op, "allocs_op": allocs_op}
             )
+        missing = [n for n in names if not any(s == n or s.startswith(n + "/") for s in samples)]
+        if missing:
+            out[pkg] = {"ok": False, "missing": missing}
+            continue
         pkg_out: dict[str, Any] = {"ok": True, "benchmarks": {}}
         for name, runs in samples.items():
             pkg_out["benchmarks"][name] = {
                 "runs": len(runs),
-                "ns_op_min": min(r["ns_op"] for r in runs if r["ns_op"] is not None),
+                "ns_op_min": min(r["ns_op"] for r in runs),
                 "ns_op_samples": [r["ns_op"] for r in runs],
-                "b_op_min": min((r["b_op"] for r in runs if r["b_op"] is not None), default=None),
-                "allocs_op_min": min(
-                    (r["allocs_op"] for r in runs if r["allocs_op"] is not None), default=None
-                ),
+                "b_op_min": min(r["b_op"] for r in runs),
+                "allocs_op_min": min(r["allocs_op"] for r in runs),
             }
         out[pkg] = pkg_out
     return out
@@ -401,36 +473,56 @@ def measure_benchmarks(root: str) -> dict[str, Any]:
 
 def print_summary(report: dict[str, Any]) -> None:
     print(f"commit: {report['git']['commit']} dirty={report['git']['dirty']}")
-    print(f"host: {report['host']['hostname']} {report['host']['platform']}")
+    print(f"host: {report['host']['hostname']} {report['host']['platform']} cpu={report['host']['cpu_model']}")
     b = report["results"]["build"]
-    print(f"build: wall={b['wall_s']}s user={b['user_s']}s sys={b['sys_s']}s rss={b['max_rss_kb']}KB binary={b['binary_bytes']}B")
+    print(
+        f"build: runs={b['runs']} wall_min={b['wall_s_min']}s user_min={b['user_s_min']}s "
+        f"sys_min={b['sys_s_min']}s rss_min={b['max_rss_kb_min']}KB binary={b['binary_bytes']}B"
+    )
     st = report["results"]["startup"]
     if st.get("ok"):
-        print(f"startup: min={st['startup_ms_min']:.1f}ms median={st['startup_ms_median']:.1f}ms rss={st['idle_rss_kb_min']:.0f}KB")
+        print(
+            f"startup: min={st['startup_ms_min']:.1f}ms median={st['startup_ms_median']:.1f}ms "
+            f"rss={st['idle_rss_kb_min']:.0f}KB"
+        )
+    else:
+        print(f"startup: FAILED completed={st.get('completed_runs')}/{st.get('runs')}")
     it = report["results"]["init_trace"]
     if it.get("ok"):
-        print(f"init: packages={it['packages_inited']} total={it['init_ms_total']:.2f}ms")
+        print(
+            f"init: packages={it['packages_inited']} total_min={it['init_ms_total_min']:.2f}ms "
+            f"runs={it['runs']}"
+        )
+    else:
+        print("init: FAILED")
     rq = report["results"]["requests"]
     if rq.get("ok"):
         for k in ("healthz", "models", "management_config_read"):
             v = rq[k]
             print(f"{k}: min={v['min_ms']:.3f}ms median={v['median_ms']:.3f}ms")
-        print(f"idle rss: {rq['idle_rss_kb']:.0f}KB")
+        print(f"post-load rss: {rq['post_load_rss_kb']:.0f}KB")
+    else:
+        print(f"requests: FAILED {rq.get('error', '')}")
     for pkg, pv in report["results"]["benchmarks"].items():
         if not pv.get("ok"):
-            print(f"bench {pkg}: FAILED")
+            print(f"bench {pkg}: FAILED {pv.get('missing') or ''}")
             continue
         for name, bv in pv["benchmarks"].items():
-            print(f"bench {name}: {bv['ns_op_min']:.1f} ns/op {bv['b_op_min']} B/op {bv['allocs_op_min']} allocs/op")
+            print(
+                f"bench {name}: {bv['ns_op_min']:.1f} ns/op {bv['b_op_min']} B/op "
+                f"{bv['allocs_op_min']} allocs/op"
+            )
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", default="", help="write the JSON report to this path")
-    parser.add_argument("--runs", type=int, default=5, help="startup timing runs (min-of-N)")
+    parser.add_argument("--runs", type=int, default=5, help="startup and init timing runs (min-of-N)")
+    parser.add_argument("--build-runs", type=int, default=2, help="isolated-cache build runs (min-of-N)")
     parser.add_argument(
-        "--skip-bench", action="store_true", help="skip the Go micro-benchmarks"
+        "--benchtime", default=DEFAULT_BENCHTIME, help="go test -benchtime value for the micro-benchmarks"
     )
+    parser.add_argument("--skip-bench", action="store_true", help="skip the Go micro-benchmarks")
     args = parser.parse_args()
 
     root = repo_root()
@@ -438,20 +530,36 @@ def main() -> int:
     try:
         info = host_info()
         git = git_state(root)
-        built = measure_build(root, workdir)
+        built = measure_build(root, workdir, args.build_runs)
         binary = built["binary"]
         results: dict[str, Any] = {
             "build": built["build"],
             "startup": measure_startup(binary, workdir, args.runs),
-            "init_trace": measure_init_trace(binary, workdir),
+            "init_trace": measure_init_trace(binary, workdir, args.runs),
             "requests": measure_requests(binary, workdir),
-            "benchmarks": {} if args.skip_bench else measure_benchmarks(root),
+            "benchmarks": {}
+            if args.skip_bench
+            else measure_benchmarks(root, args.benchtime),
         }
+        failures = [
+            name
+            for name, section in results.items()
+            if name != "benchmarks" and not section.get("ok")
+        ]
+        if not args.skip_bench:
+            failures.extend(
+                f"benchmarks.{pkg}"
+                for pkg, section in results["benchmarks"].items()
+                if not section.get("ok")
+            )
         report = {
-            "schema": 1,
+            "schema": 2,
             "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "host": info,
             "git": git,
+            "benchtime": None if args.skip_bench else args.benchtime,
+            "ok": not failures,
+            "failures": failures,
             "results": results,
         }
         print_summary(report)
@@ -460,7 +568,7 @@ def main() -> int:
                 json.dump(report, fh, indent=2, sort_keys=True)
                 fh.write("\n")
             print(f"report: {args.out}")
-        return 0
+        return 0 if not failures else 1
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
 

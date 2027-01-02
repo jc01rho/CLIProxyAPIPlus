@@ -1,8 +1,10 @@
-// Model of internal/redisqueue/queue.go: Enqueue -> publishToSubscribers ->
-// enqueue (retention) -> PopOldest, plus consumer Buffer reads.
-// Bounds: one subscriber, subscriber buffer capacity 1, at most 2 enqueued records.
-// The subscriber is dropped on overflow exactly like publishToSubscribers deletes a
-// full subscriber and reports delivered=false so Enqueue keeps the record in the queue.
+// Run: npx -y tla@0.0.37 scripts/mass-ulw/models/usage_queue_overflow.tla.ts -workers auto
+// Model of internal/redisqueue/queue.go overflow retention: Enqueue ->
+// publishToSubscribers drop of a full subscriber -> queue retention -> PopOldest,
+// plus consumer buffer reads. Bounds: one subscriber, subscriber buffer capacity 1,
+// at most 2 enqueued records. The TTL prune (pruneLocked) and the EnqueueError path
+// are not modeled; this proves only that an overflowed subscriber's record is kept
+// in the queue instead of being lost.
 
 type Rec = 0 | 1;
 
