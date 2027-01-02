@@ -20,7 +20,7 @@ func ComputeOpenAICompatModelsHash(models []config.OpenAICompatibilityModel) str
 			if name == "" && alias == "" {
 				continue
 			}
-			out(strings.ToLower(name) + "|" + strings.ToLower(alias) + "|" + strings.TrimSpace(model.DisplayName) + "|" + fmt.Sprintf("image=%t", model.Image) + "|" + fmt.Sprintf("force-mapping=%t", model.ForceMapping) + "|" + fmt.Sprintf("is-compat=%t", model.IsCompat) + "|" + fmt.Sprintf("use-max-completion-tokens=%t", model.UseMaxCompletionTokens) + maxContextHashSuffix(model.MaxContextLength) + routingContextHashSuffix(model.RoutingMaxContextLength) + "|input=" + strings.Join(normalizeModalities(model.InputModalities), ",") + "|output=" + strings.Join(normalizeModalities(model.OutputModalities), ",") + "|endpoints=" + strings.Join(model.SupportedEndpoints, ",") + thinkingHashSuffix(model.Thinking))
+			out(strings.ToLower(name) + "|" + strings.ToLower(alias) + "|" + strings.TrimSpace(model.DisplayName) + "|" + fmt.Sprintf("image=%t", model.Image) + "|" + fmt.Sprintf("force-mapping=%t", model.ForceMapping) + "|" + fmt.Sprintf("is-compat=%t", model.IsCompat) + "|" + fmt.Sprintf("use-max-completion-tokens=%t", model.UseMaxCompletionTokens) + maxContextHashSuffix(model.MaxContextLength) + completionTokensHashSuffix(model.MaxCompletionTokens) + routingContextHashSuffix(model.RoutingMaxContextLength) + "|input=" + strings.Join(normalizeModalities(model.InputModalities), ",") + "|output=" + strings.Join(normalizeModalities(model.OutputModalities), ",") + "|endpoints=" + strings.Join(model.SupportedEndpoints, ",") + thinkingHashSuffix(model.Thinking))
 		}
 	})
 	return hashJoined(keys)
@@ -114,6 +114,15 @@ func maxContextHashSuffix(limit int) string {
 		return ""
 	}
 	return fmt.Sprintf("|max-context-length=%d", limit)
+}
+
+// completionTokensHashSuffix keeps hashes of models without an explicit output limit
+// unchanged, so adding the field does not re-register every compat provider.
+func completionTokensHashSuffix(limit int) string {
+	if limit <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("|max-completion-tokens=%d", limit)
 }
 
 // routingContextHashSuffix keeps hashes of models without a routing limit

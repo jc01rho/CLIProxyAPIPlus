@@ -212,9 +212,21 @@ func applyCodexClientModelsDevLimit(entry map[string]any, id string, model map[s
 		entry["context_window"] = limit.Context
 		entry["max_context_window"] = limit.Context
 	}
-	if limit.Output > 0 {
+	if limit.Output > 0 && !codexClientHasExplicitMaxCompletionTokens(id) {
 		entry["max_tokens"] = limit.Output
 	}
+}
+
+func codexClientHasExplicitMaxCompletionTokens(id string) bool {
+	if info := registry.LookupModelInfo(id); info != nil && info.MaxCompletionTokensExplicit {
+		return true
+	}
+	if idx := strings.Index(id, "/"); idx != -1 {
+		if info := registry.LookupModelInfo(strings.TrimSpace(id[idx+1:])); info != nil && info.MaxCompletionTokensExplicit {
+			return true
+		}
+	}
+	return false
 }
 
 func maxCodexClientTemplatePriority(templates map[string]map[string]any) int {

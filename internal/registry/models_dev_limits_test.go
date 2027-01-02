@@ -209,4 +209,15 @@ func TestApplyModelsDevLimitPreservesExplicitMaxContextLength(t *testing.T) {
 	if configured.MaxCompletionTokens != 384000 {
 		t.Fatalf("output limit = %d, want 384000", configured.MaxCompletionTokens)
 	}
+
+	explicitOutput := &ModelInfo{
+		ID:                          "rain-deepseek",
+		MetadataModelID:             "deepseek-v4.1-flash",
+		MaxCompletionTokens:         132000,
+		MaxCompletionTokensExplicit: true,
+	}
+	ApplyModelsDevLimit(explicitOutput)
+	if explicitOutput.MaxCompletionTokens != 132000 {
+		t.Fatalf("explicit max-completion-tokens was overwritten: %d", explicitOutput.MaxCompletionTokens)
+	}
 }

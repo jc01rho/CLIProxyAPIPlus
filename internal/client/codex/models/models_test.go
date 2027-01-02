@@ -72,6 +72,19 @@ func TestCodexClientModelsModelsDevLimitsOverrideTemplateAndHomeMetadata(t *test
 		t.Fatalf("explicit max_tokens = %#v, want 128000", explicitOverride["max_tokens"])
 	}
 
+	modelRegistry := registry.GetGlobalRegistry()
+	modelRegistry.RegisterClient("codex-explicit-output-test", "openai-compatibility", []*registry.ModelInfo{{
+		ID: modelID, Object: "model", OwnedBy: "test", Type: "openai-compatibility",
+		MaxCompletionTokens: 132000, MaxCompletionTokensExplicit: true,
+	}})
+	t.Cleanup(func() { modelRegistry.UnregisterClient("codex-explicit-output-test") })
+	configuredOutput := BuildResponseForClientWithCPACapabilities([]map[string]any{
+		{"id": modelID, "max_completion_tokens": 132000},
+	}, nil, nil, false, "cpa")["models"].([]map[string]any)[0]
+	if configuredOutput["max_tokens"] != 132000 {
+		t.Fatalf("configured max_tokens overwritten = %#v, want 132000", configuredOutput["max_tokens"])
+	}
+
 	templatedOverride := BuildResponseForClientWithCPACapabilities([]map[string]any{
 		{"id": "gpt-6-sol", "context_length": 265000, "max_context_length": 265000},
 	}, nil, nil, false, "cpa")["models"].([]map[string]any)[0]
